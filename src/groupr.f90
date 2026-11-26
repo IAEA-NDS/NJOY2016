@@ -10257,8 +10257,23 @@ contains
    endif
    aed(1,ig)=1
    enext=egn(ig+1)
+
+   !--end the panel at the next bragg edge inside the group
+   !  modified (W. Zywiec, NJOY2016 PR #430, 26 Nov 2026): getaed
+   !  returned the group upper boundary and nq=0, so panel evaluated the
+   !  legendre coefficients only at the panel end points (group mean
+   !  cosine off by up to 1.5e-2 in groups with bragg edges)
+   if (jbrag.ne.0) then
+      if (ib.le.jbrag) then
+         if (aes(ib).lt.enext) enext=aes(ib)
+      endif
+   endif
    idis=1
-   nq=0
+
+   !--the legendre coefficients vary as p(1-2*ebrag/e) between
+   !--edges: use the 10-point lobatto rule in panel
+   !  (W. Zywiec, NJOY2016 PR #430, 26 Nov 2026)
+   nq=8
    return
    end subroutine getaed
 
