@@ -1,6 +1,42 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 28 November 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 28Nov26. ACER changes
+(acefc: products given with MF6 LAW=6, mean laboratory energies of LEP=1 data; acer: new input option no61).
+
+This update fixes the following issues:
+  - ACER (acefc, acelcp, heating of MF6 LAW=6 products): the mean laboratory energy of a phase-space product was
+    integrated over the laboratory cosine with 11 points. When the product goes into a forward cone this integration
+    fails, and the heating jumps when the edge of the cone crosses a grid point (d+H-3 MT51 triton: heating number times
+    total cross section 1.072 -> 0.924 MeV-b between 8.6 and 9 MeV). It is now the exact value, <E_lab> = E_cm + <E'>
+    (isotropic emission in the centre of mass), with <E'> from the x-table written to the ACE file. The same code is in
+    LANL NJOY2016.80. A message is given when NPSX is outside 3-5, the range for which ENDF-102 (Section 6.2.8) defines
+    the phase-space law.
+  - ACER (acefc, acelf6 and acelcp, MF6 LAW=6 two-step reactions): every LAW=6 product was written as ACE law 66, with
+    the maximum energy from the whole available energy. For a two-step reaction (APSX < AWR+AWI) ENDF-102 (Section 6.2.8)
+    gives the phase-space particles only the fraction (M-APSX)/M of it (M = AWR+AWI), which ACE law 66 cannot carry (the
+    transport code computes the maximum energy with its own formula). Such products, and those with NPSX outside 3-5
+    (n=2 as a delta at the maximum energy), are now written as law 67 in the laboratory system (isotropic phase space in
+    the centre of mass, Newtonian transformation with the incident and product masses), with an angular-distribution
+    entry for the product, and their heating uses the same energy. ENDF/B-VIII.1 and JEFF-4.0 d+H-3 MT51: mean proton
+    energy 0.691 MeV at 6 MeV instead of 1.381 MeV; mean energy of the tables within 1.2e-5 of the exact value. One-step
+    reactions with NPSX = 3-5 (n+H-2 MT16, p+H-2 MT28, p+He-3) keep law 66.
+  - ACER (acefc, aveep, ef0int, IAEA routine): for LEP=1 (histogram in the outgoing energy) the upper end of each energy
+    interval used the cosine of the next point; the ENDF-6 rule for INT=1 (y = y(i) for x(i) <= x < x(i+1)) gives the
+    value of the lower point. Production heating of MF6 LAW=1, LEP=1 data in the centre of mass changes by 1e-6 to 1e-4
+    (tests 14, 55 and 71: largest change 1.6e-4 in test 14; their reference tapes are updated, all other tests are
+    unchanged).
+
+New input option:
+  - ACER card 6, no61 (sixth entry after newfor, iopp, ismooth, no7, icpel; default 0 = as NJOY2016): MF6 LAW=1 data in
+    the centre of mass with Legendre (LANG=1) or tabulated (LANG>=11) angular distributions, written as ACE law 61 by
+    default, are written as law 67 in the laboratory system. no61=1: for incident charged particles (production blocks
+    and the outgoing particle of the incident type); no61=2: also the charged products of incident neutrons. Outgoing
+    neutrons are never converted. The mean energy of the tables agrees with the exact value within 1e-6 to 6e-4. The
+    option is echoed only when it is not 0; with no61=0 the ACE files are identical to those of vers 14Nov26 except for
+    the changes above.
+
 ## NJOY2016.80+ (IAEA-NDS, 14 November 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 14Nov26. ACER
 changes (acepa, photo-atomic data; acefc, incident charged particles and generalized yields); BROADR change (MT4 of
