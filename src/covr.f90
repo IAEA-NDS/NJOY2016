@@ -23,6 +23,20 @@ module covm
    character(21)::hdescr
    integer::mat,mt,mat1,mt1
    integer::mfflg,mf3,mf5,mf35
+   ! added (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026): errorr
+   ! mf40 tapes (flag -14) with several products (final states) per
+   ! mt: one mf3 and one mf40 section per product (the mt repeated),
+   ! c2 being the izam of the product as on the groupr gendf tape
+   ! (za*10+lfs, zzzaaa.sss or -1 for fission products); c2 of a matrix
+   ! is the izam of the second reaction (0 on tapes written before).
+   ! cq,cq1: izam of the reactions of the current pair (0: the first
+   ! section of the mt, as before); cqx,cqx1: those of the pair list.
+   ! izq,lfq (izq1,lfq1): izap and lfs of the products from l1 and l2
+   ! of the mf3 sections (0 on tapes written before).
+   real(kr)::cq,cq1
+   real(kr),dimension(:),allocatable::cqx,cqx1
+   integer::izq,lfq,izq1,lfq1
+   integer,dimension(:),allocatable::izqx,lfqx,izqx1,lfqx1
 
    ! other common variables
 
@@ -31,6 +45,13 @@ module covm
    integer::nrow,ncol,itype,nvf,ncf
    integer::ixmin,ixmax
    integer::izero,ismall
+   ! (DLA, IAEA, 1 Dec 2026) invalid matrix: negative variances and
+   ! correlations |r|>1 found in corr, warned on the plot (plotit)
+   integer::nnegv,ncor1,nnege
+   real(kr)::eigmn
+   ! eigenvalue threshold relative to the largest one (as epsreg in
+   ! errorr) (DLA, IAEA, 1 Dec 2026)
+   real(kr),parameter::epseig=1.e-3_kr
    integer::ishade
    integer::nlev
    integer::nexp
@@ -351,6 +372,18 @@ contains
    allocate(imtx(max))
    allocate(imtx1(max))
    allocate(imatx1(max))
+   allocate(cqx(max))
+   allocate(cqx1(max))
+   allocate(izqx(max))
+   allocate(lfqx(max))
+   allocate(izqx1(max))
+   allocate(lfqx1(max))
+   cqx(1)=0
+   cqx1(1)=0
+   izqx(1)=0
+   lfqx(1)=0
+   izqx1(1)=0
+   lfqx1(1)=0
    nexp=1
    imtx(1)=imt(n)
    imatx1(1)=imat1(n)
@@ -366,7 +399,18 @@ contains
    call repoz(nscr)
 
    !--expand the mt-mt1 list
-   if (imt(n).le.0) call expndo(nscr)
+   if (mfflg.eq.-14.and.nout.le.0) then
+      ! all the products of the requested mt-mt1 (or of all mts)
+      ! (DLA, IAEA, 30 Nov 2026)
+      call expn40(nscr)
+   else if (imt(n).le.0) then
+      call expndo(nscr)
+   else if (imt(n).ge.291.and.imt(n).le.299) then
+      ! errorr lab legendre moments: all the blocks (l,l1) of the mt
+      ! (DLA, IAEA, 1 Dec 2026)
+      nexp=0
+      call exp29x(nscr,imt(n))
+   endif
 
    !--loop over mt-mt1 pairs
    do 191 ne=1,nexp
@@ -375,9 +419,22 @@ contains
    if (mat1.le.0) mat1=mat
    mt1=imtx1(ne)
    if (mt1.eq.0) mt1=mt
+   cq=cqx(ne)
+   cq1=cqx1(ne)
+   izq=izqx(ne)
+   lfq=lfqx(ne)
+   izq1=izqx1(ne)
+   lfq1=lfqx1(ne)
+   if (mfflg.eq.-14.and.nout.le.0) then
+      ! (DLA, IAEA, 30 Nov 2026)
+      write(nsyso,'(/'' reaction-pairs processed '',i4,2x,i3,1x,a,3x,&
+        &i4,2x,i3,1x,a)') mat,mt,trim(zamlab(cq,izq,lfq)),mat1,mt1,&
+        trim(zamlab(cq1,izq1,lfq1))
+   else
    write(nsyso,'(/&
      &'' reaction-pairs processed '',i4,2x,i3,3x,i4,2x,i3)')&
      mat,mt,mat1,mt1
+   endif
 
    !--read through input errorr file, calculating relative standard
    !--deviations and correlation coefficients
@@ -471,6 +528,12 @@ contains
    deallocate(imtx)
    deallocate(imtx1)
    deallocate(imatx1)
+   deallocate(cqx)
+   deallocate(cqx1)
+   deallocate(izqx)
+   deallocate(lfqx)
+   deallocate(izqx1)
+   deallocate(lfqx1)
   130 continue
    if (nout.eq.0) go to 310
    nscr1=-nscr1
@@ -516,9 +579,9 @@ contains
    ! externals
    integer::nin
    ! internals
-   integer::nlstm,nb,nw,nmt,l,mtn,istr,im,jm
+   integer::nlstm,nb,nw,nmt,l,mtn,istr,im,jm,n29,i29
    character(60)::strng
-   integer::mstrip(3)
+   integer::mstrip(3),m29(9)
    integer,dimension(:),allocatable::lstm
 
    nlstm=ncasemx
@@ -529,6 +592,7 @@ contains
    mstrip(1)=-imtx(1)
    mstrip(2)=-imatx1(1)
    mstrip(3)=-imtx1(1)
+   n29=0
    call finds(mat,mf35,0,nin)
   130 continue
    call listio(nin,0,0,scr,nb,nw)
@@ -542,7 +606,16 @@ contains
       call moreio(nin,0,0,scr(l),nb,nw)
    enddo
    ! read send card
-   call contio(nin,0,0,scr,nb,nw)
+   ! modified (DLA, IAEA, 1 Dec 2026): to the send card (errorr mt291/
+   ! mt292, lab legendre moments for legord>1, have one list record
+   ! per order); these mts are not plotted
+   call tosend(nin,0,0,scr)
+   if (mtn.ge.291.and.mtn.le.299) then
+      ! blocks added after the other pairs
+      n29=n29+1
+      m29(n29)=mtn
+      go to 130
+   endif
    do 155 istr=1,3
    if (mstrip(istr).eq.0) go to 155
    if (mtn.eq.1) go to 180
@@ -565,9 +638,28 @@ contains
          imtx(nexp)=lstm(im)
          imatx1(nexp)=0
          imtx1(nexp)=lstm(jm)
+         ! (DLA, IAEA, 1 Dec 2026) no product/order for these pairs
+         cqx(nexp)=0
+         cqx1(nexp)=0
+         izqx(nexp)=0
+         lfqx(nexp)=0
+         izqx1(nexp)=0
+         lfqx1(nexp)=0
       enddo
    enddo
    deallocate(lstm)
+   ! errorr mt291-299 (lab legendre moments, legord>1): all the blocks
+   ! (l,l1), l<=l1, as pairs with the orders in cqx, cqx1; not in the
+   ! boxer format (DLA, IAEA, 1 Dec 2026)
+   do i29=1,n29
+      if (nout.gt.0) then
+         write(strng,'(''mt='',i3,'' (lab legendre moments) not in'',&
+           &'' the boxer format'')') m29(i29)
+         call mess('expndo',strng,'use the errorr tape')
+      else
+         call exp29x(nin,m29(i29))
+      endif
+   enddo
    return
   180 continue
    write(strng,'(''mt='',i3,'' stripped from list.'')') mtn
@@ -575,36 +667,296 @@ contains
    go to 130
    end subroutine expndo
 
+   subroutine exp29x(nin,mtl)
+   !--------------------------------------------------------------------
+   ! Add the blocks (l,l1), l<=l1, of an errorr mt291-299 section (lab
+   ! legendre moments for legord>1) to the mt-mt1 list, with the orders
+   ! in cqx and cqx1 (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   use util ! provides error,mess,repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nin,mtl
+   ! internals
+   integer::nb,nw,nl,l,l1
+   character(60)::strng
+
+   if (nout.gt.0) then
+      write(strng,'(''mt='',i3,'' (lab legendre moments) not in'',&
+        &'' the boxer format'')') mtl
+      call mess('exp29x',strng,'use the errorr tape')
+      return
+   endif
+   call finds(mat,mf35,mtl,nin)
+   call listio(nin,0,0,scr,nb,nw)
+   nl=l2h
+   ! errorr il0=1: blocks (0,l) (magnitude - shape covariances) not
+   ! plotted: the variance of a_0 is in mf33 (DLA, IAEA, 1 Dec 2026)
+   call repoz(nin)
+   call tpidio(nin,0,0,scr,nb,nw)
+   call finds(mat,34,mtl,nin)
+   call contio(nin,0,0,scr,nb,nw)
+   if (n2h.gt.nl*(nl+1)/2) then
+      write(strng,'(''mt='',i3,'' blocks (0,l) (il0=1) not plotted'')') mtl
+      call mess('exp29x',strng,'(variance of a_0 in mf33)')
+   endif
+   do l=1,nl
+      do l1=l,nl
+         nexp=nexp+1
+         if (nexp.gt.max) call error('exp29x','storage exceeded.',' ')
+         imtx(nexp)=mtl
+         imatx1(nexp)=0
+         imtx1(nexp)=mtl
+         cqx(nexp)=l
+         cqx1(nexp)=l1
+         izqx(nexp)=0
+         lfqx(nexp)=0
+         izqx1(nexp)=0
+         lfqx1(nexp)=0
+      enddo
+   enddo
+   return
+   end subroutine exp29x
+
+   subroutine expn40(nin)
+   !--------------------------------------------------------------------
+   ! mf40 tapes: expand the mt-mt1 request into pairs of reactions
+   ! (mt,izam)-(mt1,izam1), one per mf3 section (product).  mt>0: all
+   ! the products of mt and mt1; mt<=0: all the reactions of the
+   ! material (with the strip rules of expndo), in tape order.
+   ! (DLA, IAEA, 30 Nov 2026)
+   !--------------------------------------------------------------------
+   use util ! provides error,mess,repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nin
+   ! internals
+   integer::nb,nw,nr,i,j,istr,mtn,mtq,mtq1,matq1
+   integer::mstrip(3)
+   integer,dimension(:),allocatable::lmt,liz,llf
+   real(kr),dimension(:),allocatable::lzp
+   real(kr)::c2n
+   integer::izn,lfn
+   character(60)::strng
+   logical::strip
+
+   allocate(lmt(ncasemx))
+   allocate(lzp(ncasemx))
+   allocate(liz(ncasemx))
+   allocate(llf(ncasemx))
+   mtq=imtx(1)
+   matq1=imatx1(1)
+   mtq1=imtx1(1)
+   mstrip(1)=-mtq
+   mstrip(2)=-matq1
+   mstrip(3)=-mtq1
+   nr=0
+   call repoz(nin)
+   call tpidio(nin,0,0,scr,nb,nw)
+   call finds(mat,mf35,0,nin)
+   do
+      call listio(nin,0,0,scr,nb,nw)
+      if (mfh.ne.mf35) exit
+      mtn=mth
+      c2n=c2h
+      izn=l1h
+      lfn=l2h
+      do while (nb.ne.0)
+         call moreio(nin,0,0,scr,nb,nw)
+      enddo
+      call contio(nin,0,0,scr,nb,nw)
+      strip=.false.
+      if (mtq.le.0) then
+         do istr=1,3
+            if (mstrip(istr).eq.0) cycle
+            if (mtn.eq.1.or.mtn.eq.mstrip(istr)) strip=.true.
+            if (mtn.eq.3.and.mstrip(istr).eq.4) strip=.true.
+            if (mstrip(istr).ge.51.and.mstrip(istr).le.90.and.&
+              mtn.gt.mstrip(istr).and.mtn.le.90) strip=.true.
+         enddo
+      endif
+      if (strip) then
+         write(strng,'(''mt='',i3,'' stripped from list.'')') mtn
+         call mess('expn40',strng,' ')
+      else
+         nr=nr+1
+         if (nr.gt.ncasemx) call error('expn40','storage exceeded.',' ')
+         lmt(nr)=mtn
+         lzp(nr)=c2n
+         liz(nr)=izn
+         llf(nr)=lfn
+      endif
+   enddo
+   nexp=0
+   do i=1,nr
+      if (mtq.gt.0.and.lmt(i).ne.mtq) cycle
+      do j=1,nr
+         if (mtq.gt.0) then
+            if (lmt(j).ne.mtq1.and.(mtq1.ne.0.or.lmt(j).ne.mtq)) cycle
+            if (lmt(j).eq.lmt(i).and.j.lt.i) cycle
+         else
+            if (j.lt.i) cycle
+         endif
+         nexp=nexp+1
+         if (nexp.gt.max) call error('expn40','storage exceeded.',' ')
+         imtx(nexp)=lmt(i)
+         cqx(nexp)=lzp(i)
+         izqx(nexp)=liz(i)
+         lfqx(nexp)=llf(i)
+         imatx1(nexp)=matq1
+         if (mtq.le.0) imatx1(nexp)=0
+         imtx1(nexp)=lmt(j)
+         cqx1(nexp)=lzp(j)
+         izqx1(nexp)=liz(j)
+         lfqx1(nexp)=llf(j)
+      enddo
+   enddo
+   if (nexp.eq.0) then
+      write(strng,'(''mt='',i3,'' mt1='',i3,'' not found'')') mtq,mtq1
+      call error('expn40',strng,' ')
+   endif
+   deallocate(lmt)
+   deallocate(lzp)
+   deallocate(liz)
+   deallocate(llf)
+   return
+   end subroutine expn40
+
+   logical function c2ok(c2,cw)
+   !--------------------------------------------------------------------
+   ! mf40 tapes: c2 (izam) matches the wanted izam cw; cw=0 matches
+   ! any value.  (DLA, IAEA, 30 Nov 2026)
+   !--------------------------------------------------------------------
+   real(kr)::c2,cw
+   real(kr),parameter::small=2.e-4_kr
+   c2ok=cw.eq.0.or.abs(c2-cw).lt.small
+   return
+   end function c2ok
+
+   character(16) function zamlab(c,izl,lfl)
+   !--------------------------------------------------------------------
+   ! mf40 tapes: label of a product as zzzaaa.sss (izap and lfs, the
+   ! groupr form of card 9a), from l1 (izl) and l2 (lfl) of its mf3
+   ! section.  Tapes written before have l1=l2=0: the izam c is
+   ! decoded; an integer value is read as za*10+lfs (errorr before, and
+   ! groupr mfd=1zzzaaam..4zzzaaam and auto mode), or as zzzaaa (card 9a
+   ! with lfs=0) when only that reading is a nuclide (z<=120,
+   ! z<=a<=3z+10).  (DLA, IAEA, 30 Nov 2026)
+   !--------------------------------------------------------------------
+   real(kr)::c
+   integer::izl,lfl
+   integer::iz,lf,n
+   real(kr),parameter::small=2.e-4_kr
+   if (izl.ne.0.or.lfl.ne.0) then
+      iz=izl
+      lf=lfl
+   else if (c.lt.0) then
+      iz=nint(c)
+      lf=0
+   else if (abs(c-nint(c)).ge.small) then
+      iz=int(c+small)
+      lf=nint((c-iz)*1000)
+   else
+      n=nint(c)
+      if (zaok(n/10).or..not.zaok(n)) then
+         iz=n/10
+         lf=mod(n,10)
+      else
+         iz=n
+         lf=0
+      endif
+   endif
+   write(zamlab,'(i0,''.'',i3.3)') iz,lf
+   return
+   end function zamlab
+
+   logical function zaok(iza)
+   !--------------------------------------------------------------------
+   ! iza is a nuclide za: 1<=z<=120, z<=a<=3z+10.
+   ! (DLA, IAEA, 30 Nov 2026)
+   !--------------------------------------------------------------------
+   integer::iza,iz,ia
+   iz=iza/1000
+   ia=mod(iza,1000)
+   zaok=iz.ge.1.and.iz.le.120.and.ia.ge.iz.and.ia.le.3*iz+10
+   return
+   end function zaok
+
+   subroutine rd3c(nin,mat,mt,cw,v)
+   !--------------------------------------------------------------------
+   ! mf40 tapes: group means of (mt, izam cw) from the mf3 sections.
+   ! (DLA, IAEA, 30 Nov 2026)
+   !--------------------------------------------------------------------
+   use util ! provides error
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nin,mat,mt
+   real(kr)::cw,v(*)
+   ! internals
+   integer::nb,nw,l,i
+   character(60)::strng
+
+   call finds(mat,mf35,mt,nin)
+   do
+      call listio(nin,0,0,scr,nb,nw)
+      if (mfh.ne.mf35.or.mth.ne.mt) exit
+      l=1
+      do while (nb.ne.0)
+         l=l+nw
+         if (l.gt.nwscr) call error('rd3c','storage exceeded.',' ')
+         call moreio(nin,0,0,scr(l),nb,nw)
+      enddo
+      if (c2ok(c2h,cw)) then
+         do i=1,ixmax
+            v(i)=scr(i+6)
+         enddo
+         return
+      endif
+      call contio(nin,0,0,scr,nb,nw)
+   enddo
+   write(strng,'(''mf3 mt'',i4,'' izam '',1p,e12.5,'' not found'')') mt,cw
+   call error('rd3c',strng,' ')
+   end subroutine rd3c
+
    subroutine corr(nin,mat,mt,mat1,mt1,izap)
    !--------------------------------------------------------------------
    ! Convert relative covariances to standard deviations
    ! and correlations.
    !--------------------------------------------------------------------
    use util ! provides error,repoz
+   use mathm ! provides eigsym (DLA, IAEA, 1 Dec 2026)
    ! externals
    integer::nin,mat,mt,mat1,mt1,izap
    ! internals
    integer::icall,ixtest,ixp,i,ig,ii,j,nswap
+   integer::np,jj,ier
    real(kr)::epmn,xcycle
-   character(60)::strng
+   real(kr),dimension(:,:),allocatable::rr
+   real(kr),dimension(:),allocatable::ww
+   character(60)::strng,strng2
    real(kr),parameter::zp4=0.4e0_kr
    real(kr),parameter::xsize=4.25e0_kr
    real(kr),parameter::epmn0=0.499999e-4_kr
    real(kr),parameter::zero=0
 
    ismall=0
+   nnegv=0
+   ncor1=0
+   nnege=0
+   eigmn=0
 
    !--for cross-reaction matrices, check to see if the matrix
    !--is null before proceeding with the correlation calculation
    icall=0
-   if (mat.ne.mat1.or.mt.ne.mt1) then
-      call covard(nin,mat,mt,mat1,mt1,izap,icall)
+   ! cq,cq1: products on mf40 tapes (DLA, IAEA, 30 Nov 2026)
+   if (mat.ne.mat1.or.mt.ne.mt1.or.cq.ne.cq1) then
+      call covard(nin,mat,mt,cq,mat1,mt1,cq1,izap,icall)
       icall=1
       if (izero.eq.0) return
    endif
 
   110 continue
-   call covard(nin,mat1,mt1,mat1,mt1,izap,icall)
+   call covard(nin,mat1,mt1,cq1,mat1,mt1,cq1,izap,icall)
    ixtest=ixmax
    if (icall.eq.0) icall=1
    allocate(rsdx(ixmax))
@@ -636,6 +988,9 @@ contains
          if (cf(ixmax*(i-1)+i).gt.0) then
             rsdy(i)=sqrt(cf(ixmax*(i-1)+i))
          else
+            ! negative variance: counted, sd 0 in the plot (DLA, IAEA,
+            ! 1 Dec 2026)
+            if (cf(ixmax*(i-1)+i).lt.0) nnegv=nnegv+1
             rsdy(i)=0
          endif
          rsdx(i)=rsdy(i)
@@ -644,29 +999,38 @@ contains
       call repoz(-nscr2)
       do i=1,ixmax
          read(nscr2) ig,(cf(ii),ii=1,ixmax)
-         rsdy(i)=sqrt(cf(i))
+         ! (DLA, IAEA, 1 Dec 2026) no sqrt of a negative variance
+         if (cf(i).gt.0) then
+            rsdy(i)=sqrt(cf(i))
+         else
+            if (cf(i).lt.0) nnegv=nnegv+1
+            rsdy(i)=0
+         endif
          rsdx(i)=rsdy(i)
       enddo
    endif
-   if (mat.eq.mat1.and.mt.eq.mt1) go to 190
+   if (mat.eq.mat1.and.mt.eq.mt1.and.cq.eq.cq1) go to 190
    icall=icall+1
-   call covard(nin,mat,mt,mat,mt,izap,icall)
+   call covard(nin,mat,mt,cq,mat,mt,cq,izap,icall)
    if (icall.lt.0) go to 110
 
   165 continue
+   ! (DLA, IAEA, 1 Dec 2026) no sqrt of a negative variance
    if (nout.le.0) then
       do i=1,ixmax
-         rsdx(i)=sqrt(cf(ixmax*(i-1)+i))
+         rsdx(i)=0
+         if (cf(ixmax*(i-1)+i).gt.zero) rsdx(i)=sqrt(cf(ixmax*(i-1)+i))
       enddo
    else
       call repoz(-nscr2)
       do i=1,ixmax
          read(nscr2) ig,(cf(ii),ii=1,ixmax)
-         rsdx(i)=sqrt(cf(i))
+         rsdx(i)=0
+         if (cf(i).gt.zero) rsdx(i)=sqrt(cf(i))
       enddo
    endif
    icall=icall+1
-   call covard(nin,mat,mt,mat1,mt1,izap,icall)
+   call covard(nin,mat,mt,cq,mat1,mt1,cq1,izap,icall)
    if (icall.lt.0) go to 110
 
   190 continue
@@ -678,6 +1042,8 @@ contains
                  rsdx(i)*rsdy(j).ne.zero) then
                   cf(ixmax*(i-1)+j)=cf(ixmax*(i-1)+j)/&
                     (rsdx(i)*rsdy(j))
+                  if (abs(cf(ixmax*(i-1)+j)).gt.1.000001e0_kr.and.j.gt.i)&
+                    ncor1=ncor1+1
                   ! test for the presence of any significant (i.e.,
                   ! plotable) values of the correlation coefficient
                   if (abs(cf(ixmax*(i-1)+j)).ge.xlev(1)) ismall=1
@@ -696,6 +1062,8 @@ contains
                   if (cf(j).ne.zero.and.&
                     rsdx(i)*rsdy(j).ne.zero) then
                      cf(j)=cf(j)/(rsdx(i)*rsdy(j))
+                     if (abs(cf(j)).gt.1.000001e0_kr.and.j.gt.i)&
+                       ncor1=ncor1+1
                   else
                      cf(j)=0
                   endif
@@ -714,20 +1082,59 @@ contains
    ! finished
    if (ixmax.ne.ixtest)&
      call error('corr','group structures do not agree.',' ')
+   ! (DLA, IAEA, 1 Dec 2026) eigenvalues of the correlation matrix of a
+   ! reaction (groups with sd>0); below -epseig of the largest: invalid
+   if (nout.le.0.and.mat.eq.mat1.and.mt.eq.mt1.and.cq.eq.cq1.and.&
+     izero.ne.0) then
+      np=0
+      do i=1,ixmax
+         if (rsdy(i).gt.zero) np=np+1
+      enddo
+      if (np.gt.0) then
+         allocate(rr(np,np),ww(np))
+         ii=0
+         do i=1,ixmax
+            if (rsdy(i).le.zero) cycle
+            ii=ii+1
+            jj=0
+            do j=1,ixmax
+               if (rsdy(j).le.zero) cycle
+               jj=jj+1
+               rr(ii,jj)=cf(ixmax*(i-1)+j)
+            enddo
+         enddo
+         call eigsym(np,rr,ww,ier)
+         eigmn=ww(1)
+         do i=1,np
+            if (ww(i).lt.-epseig*ww(np)) nnege=nnege+1
+         enddo
+         deallocate(rr,ww)
+      endif
+   endif
+   if (nnegv.gt.0.or.ncor1.gt.0.or.nnege.gt.0) then
+      write(strng,'(''mat'',i5,'' mt'',i4,'':'',i4,'' negative variances,'',&
+        &i6,'' |r|>1'')') mat,mt,nnegv,ncor1
+      write(strng2,'(i5,'' negative eigenvalues (min'',1p,e10.3,&
+        &''), see plot'')') nnege,eigmn
+      call mess('corr',strng,strng2)
+   endif
    return
    end subroutine corr
 
-   subroutine covard(nin,mat,mt,mat1,mt1,izap,icall)
+   subroutine covard(nin,mat,mt,ca,mat1,mt1,cb,izap,icall)
    !--------------------------------------------------------------------
    ! Read covariance data in the ENDF-like format output by
    ! njoy/errorr and transform it into engineering format,
    ! that is, with full matrices (zeroes included).
+   ! ca, cb: izam of the products of mt and mt1 on an mf40 tape (0: the
+   ! first section of the mt) (DLA, IAEA, 30 Nov 2026).
    !--------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso,nsyse
    use util ! provides repoz,finds,error,mess
    use endf ! provides ENDF routines and variables
    ! externals
    integer::nin,mat,mt,mat1,mt1,izap,icall
+   real(kr)::ca,cb
    ! internals
    integer::nb,nw,l,i,k,nmt,imt,k1,mat1x,mtx,kgp,kl,lgp1
    integer::j1,j2,kj,j,ir,ipflag,ind,kk,n,mf3x,ixp,ixpo
@@ -784,6 +1191,25 @@ contains
    ixpo=ixp
 
    !--read cross sections for mt and mt1
+   if (mfflg.eq.-14) then
+      ! one mf3 section per product (DLA, IAEA, 30 Nov 2026)
+      call rd3c(nin,mat,mt,ca,xx)
+      if (mat.eq.mat1.and.mt.eq.mt1.and.ca.eq.cb) then
+         do i=1,ixmax
+            xy(i)=xx(i)
+         enddo
+      else
+         call rd3c(nin,mat1,mt1,cb,xy)
+      endif
+      go to 270
+   endif
+   ! errorr mt291-299 (lab legendre moments): the list records of the
+   ! orders ca and cb (DLA, IAEA, 1 Dec 2026)
+   if (mt.ge.291.and.mt.le.299) then
+      call rd29x(nin,mat,mt,nint(ca),xx)
+      call rd29x(nin,mat1,mt1,nint(cb),xy)
+      go to 270
+   endif
    k=1
    call finds(mat,mf35,mt,nin)
   200 continue
@@ -820,9 +1246,24 @@ contains
    mf3x=33
    if (mfflg.eq.-14) mf3x=40
    if (mf35.eq.5) mf3x=35
-   if (mt.eq.251) mf3x=34
+   ! mt254 = lab mu-bar of mt51 from errorr mfcov=34, mt34=51
+   ! (DLA, IAEA, 1 Dec 2026)
+   if (mt.eq.251.or.mt.eq.254) mf3x=34
+   if (mt.ge.291.and.mt.le.299) mf3x=34
    call finds(mat,mf3x,mt,nin)
    call contio(nin,0,0,scr,nb,nw)
+   if (mf3x.eq.40) then
+      ! the section of the product ca (DLA, IAEA, 30 Nov 2026)
+      do while (.not.c2ok(c2h,ca))
+         call tosend(nin,0,0,scr)
+         call contio(nin,0,0,scr,nb,nw)
+         if (mfh.ne.40.or.mth.ne.mt) then
+            write(strng,'(''mf40 mt'',i4,'' izam '',1p,e12.5,&
+              &'' not found'')') mt,ca
+            call error('covard',strng,' ')
+         endif
+      enddo
+   endif
    nmt=n2h
    if (nmt.eq.0) go to 450
    imt=0
@@ -848,7 +1289,15 @@ contains
       mtx=l2h
       if (mf3x.eq.34) mtx=l1h
       kgp=n2h
-      if (mat1x.eq.mat1.and.mtx.eq.mt1) exit
+      ! mf40: c2 is the izam of the second reaction (0 before, and for
+      ! an mf3 reaction) (DLA, IAEA, 30 Nov 2026)
+      ! mt291-299: the block (l,l1)=(ca,cb) (DLA, IAEA, 1 Dec 2026)
+      if (mt.ge.291.and.mt.le.299) then
+         if (mtx.eq.mt.and.l2h.eq.nint(ca).and.n1h.eq.nint(cb)) exit
+      else if (mat1x.eq.mat1.and.mtx.eq.mt1.and.(mf3x.ne.40.or.&
+        c2h.eq.zero.or.c2ok(c2h,cb))) then
+         exit
+      endif
       do
          call listio(nin,0,0,scr,nb,nw)
          kl=n2h
@@ -936,6 +1385,43 @@ contains
   450 return
    end subroutine covard
 
+   subroutine rd29x(nin,mat,mt,l,xv)
+   !--------------------------------------------------------------------
+   ! Read the group values of order l from an errorr mf3/mt291-299
+   ! section (one list record per order) (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   use util ! provides error,repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nin,mat,mt,l
+   real(kr)::xv(*)
+   ! internals
+   integer::nb,nw,k,i,ll
+   character(60)::strng
+
+   ! from the start of the tape (finds searches forward)
+   call repoz(nin)
+   call tpidio(nin,0,0,scr,nb,nw)
+   call finds(mat,mf35,mt,nin)
+   do k=1,l
+      call listio(nin,0,0,scr,nb,nw)
+      ll=1
+      do while (nb.ne.0)
+         ll=ll+nw
+         if (ll.gt.nwscr) call error('rd29x','storage exceeded.',' ')
+         call moreio(nin,0,0,scr(ll),nb,nw)
+      enddo
+      if (mth.ne.mt) then
+         write(strng,'(''mt'',i4,'' order'',i3,'' not found'')') mt,l
+         call error('rd29x',strng,' ')
+      endif
+   enddo
+   do i=1,ixmax
+      xv(i)=scr(i+6)
+   enddo
+   return
+   end subroutine rd29x
+
    subroutine truncg(epmin,x,y,xx,xy,ixmin,ixmax)
    !--------------------------------------------------------------------
    ! Truncate the lower end of the MT and MT1 energy group
@@ -1020,6 +1506,7 @@ contains
    real(kr)::x(*),y(*),xig(*),yig(*),rsdx(*),rsdy(*),xlev(*)
    ! internals
    integer::i,ii,j,jj,npts,mtflg,iwarn
+   logical::ineg
    real(kr)::xmin,xmax,ymin,ymax,t,t1,xpos,ypos,wa,yyy
    real(kr)::ydec,yymin,yrange,de,xmin1
    character(80)::strng
@@ -1045,7 +1532,10 @@ contains
    !--check if mat=mat1 and mt=mt1
    !--if true, move nu-bar, few-group cross section or spectrum/eV into rsdx
    mtflg=0
-   if (mat.eq.mat1.and.mt.eq.mt1) then
+   ! modified (DLA, IAEA, 1 Dec 2026): also the same product (mf40) or
+   ! order (mt291-299, cq=l), so that a cross block shows the two
+   ! standard deviations, as a pair of different mts
+   if (mat.eq.mat1.and.mt.eq.mt1.and.cq.eq.cq1) then
       mtflg=1
       if (mf35.ne.5) then
          do i=1,ixn
@@ -1059,11 +1549,24 @@ contains
       endif
    endif
 
+   !--lab mu-bar or legendre moments (mt251, mt254, mt291-299): linear
+   !--ordinate scale for the mean, always (values within -1 and 1 that
+   !--can be negative; the log scale dropped them) (DLA, IAEA, 1 Dec 2026)
+   ineg=.false.
+   if (mtflg.ne.0.and.(mt.eq.251.or.mt.eq.254.or.&
+     (mt.ge.291.and.mt.le.299))) ineg=.true.
+
    !--determine first rsdx array index with non-zero data
    ii=1
+   if (ineg) then
+      do while (ii.le.ixn.and.rsdx(ii).eq.zero)
+         ii=ii+1
+      enddo
+   else
    do while (ii.le.ixn.and.rsdx(ii).le.zero)
       ii=ii+1
    enddo
+   endif
    !if (ii.gt.1) ii=ii-1
 
    !--determine first rsdy array index with non-zero data
@@ -1095,6 +1598,7 @@ contains
    else
       yrange=0
    endif
+   if (ineg) yrange=0
    ydec=log10(ymin)
    if (ydec.lt.zero) ydec=ydec-1
    yymin=ten**int(ydec)
@@ -1125,7 +1629,7 @@ contains
    wa=0
    write(nplot,'(''1 0 1. 1.'',5f8.3,''/'')')&
      xpos,ypos,xsize,ysize,wa
-   call smilab(iza,mat,mt,izap,mtflg,strng)
+   call smilab(iza,mat,mt,izap,cq,izq,lfq,mtflg,strng)
    write(nplot,'(a,a,a,''/'')') qu,strng,qu
    write(nplot,'(''/'')')
    if (yrange.gt.yrtest) then
@@ -1225,7 +1729,7 @@ contains
    wa=90
    write(nplot,'(''-1 0 1. 1.'',5f8.3,''/'')')&
      xpos,ypos,xsize,ysize,wa
-   call smilab(iza1,mat1,mt1,izap,0,strng)
+   call smilab(iza1,mat1,mt1,izap,cq1,izq1,lfq1,0,strng)
    write(nplot,'(a,a,a,''/'')') qu,strng,qu
    write(nplot,'(''/'')')
    if (yrange.gt.yrtest) then
@@ -1269,9 +1773,14 @@ contains
    if (mtflg.eq.0) then
       write(nplot,'(a,''#H.75<o>rdinate scale is %'',a,''/'')') qu,qu
       write(nplot,'(a,''#H.75<>relative standard deviation.'',a,''/'')') qu,qu
-   else if (mt.eq.251) then
+   else if (mt.eq.251.or.mt.eq.254) then
       write(nplot,'(a,''#H.75<o>rdinate scales are % relative'',a,''/'')') qu,qu
       write(nplot,'(a,''#H.75<>standard deviation and mu-bar.'',a,''/'')') qu,qu
+   else if (mt.ge.291.and.mt.le.299) then
+      ! (DLA, IAEA, 1 Dec 2026)
+      write(nplot,'(a,''#H.75<o>rdinate scales are % relative'',a,''/'')') qu,qu
+      write(nplot,'(a,''#H.75<>standard deviation and a#LH>l#HXLX#H.75>(lab).'',&
+        &a,''/'')') qu,qu
    else if (mt.ge.452.and.mt.le.456) then
       write(nplot,'(a,''#H.75<o>rdinate scales are % relative'',a,''/'')') qu,qu
       write(nplot,'(a,''#H.75<>standard deviation and nu-bar.'',a,''/'')') qu,qu
@@ -1291,10 +1800,37 @@ contains
    write(nplot,'(''/'')')
    if (iwarn.ne.0) then
        xpos=xpos+0.45e0_kr
+       ! closer when the invalid-matrix warning follows (DLA, IAEA,
+       ! 1 Dec 2026)
+       if (nnegv.gt.0.or.ncor1.gt.0.or.nnege.gt.0) xpos=xpos-0.12e0_kr
        write(nplot,'(''0/'')')
        write(nplot,'(''-1 0 1. 1.'',5f8.3,''/'')')xpos,ypos,ysize,1.,wa
        write(nplot,'(a,''#H.75<w>arning:  some uncertainty'',a,''/'')') qu,qu
        write(nplot,'(a,''#H.75<>data were suppressed.'',a,''/'')') qu,qu
+   endif
+   ! (DLA, IAEA, 1 Dec 2026) invalid covariance matrix on the plot
+   if (nnegv.gt.0.or.ncor1.gt.0.or.nnege.gt.0) then
+       ! closer, in a smaller font, after the suppressed-data warning,
+       ! so that it stays out of the plot frame (DLA, IAEA, 1 Dec 2026)
+       if (iwarn.ne.0) then
+          xpos=xpos+0.42e0_kr
+       else
+          xpos=xpos+0.45e0_kr
+       endif
+       write(nplot,'(''0/'')')
+       write(nplot,'(''-1 0 1. 1.'',5f8.3,''/'')')xpos,ypos,ysize,1.,wa
+       ! viewr takes two lines of text here
+       if (iwarn.ne.0) then
+          write(nplot,'(a,''#H.6<w>arning: invalid covariance:'',&
+            &a,''/'')') qu,qu
+          write(nplot,'(a,''#H.6<>'',i3,'' neg.var.'',i4,'' |r|>1'',i3,&
+            &'' neg.eig.'',a,''/'')') qu,nnegv,ncor1,nnege,qu
+       else
+          write(nplot,'(a,''#H.75<w>arning: invalid covariance:'',&
+            &a,''/'')') qu,qu
+          write(nplot,'(a,''#H.75<>'',i3,'' neg.var.'',i4,'' |r|>1'',i3,&
+            &'' neg.eig.'',a,''/'')') qu,nnegv,ncor1,nnege,qu
+       endif
    endif
    write(nplot,'(''0/'')')
 
@@ -1646,12 +2182,15 @@ contains
    return
    end subroutine patlev
 
-   subroutine smilab(iza,mat,mt,izap,mtflg,strng)
+   subroutine smilab(iza,mat,mt,izap,c,izl,lfl,mtflg,strng)
    !--------------------------------------------------------------------
    ! Prepare a label for the semi-log plots.
+   ! c, izl, lfl: izam, izap and lfs of the product on an mf40 tape
+   ! (DLA, IAEA, 30 Nov 2026).
    !--------------------------------------------------------------------
    ! externals
-   integer::iza,mat,mt,izap,mtflg
+   integer::iza,mat,mt,izap,mtflg,izl,lfl
+   real(kr)::c
    character strng*(*)
    ! internals
    integer::l1,l2,lstr3
@@ -1662,14 +2201,33 @@ contains
        write(str1,'(''[d]n/n'')')
    else if (mt.ge.452.and.mt.le.456.and.mtflg.ne.0) then
        write(str1,'(''    ]n'')')
-   else if (mt.eq.251.and.mtflg.ne.0) then
+   else if ((mt.eq.251.or.mt.eq.254).and.mtflg.ne.0) then
        write(str1,'(''    ]m'')')
+   else if (mt.ge.291.and.mt.le.299) then
+       ! lab legendre moment a_l, l=c (DLA, IAEA, 1 Dec 2026)
+       if (mtflg.ne.0) then
+          if (nint(c).lt.10) then
+             write(str1,'(''a#LH>'',i1,''#HXLX'')') nint(c)
+             l1=11
+          else
+             write(str1,'(''a#LH>'',i2,''#HXLX'')') nint(c)
+             l1=12
+          endif
+       else
+          if (nint(c).lt.10) then
+             write(str1,'(''[d]>a/a l='',i1)') nint(c)
+             l1=11
+          else
+             write(str1,'(''[d]>a/a l='',i2)') nint(c)
+             l1=12
+          endif
+       endif
    else if (mtflg.ne.0.and.mf35.eq.5) then
        write(str1,'(''Grp-average ]f'')')
        l1=14
    else if (mtflg.eq.0.and.mf35.eq.5) then
        write(str1,'(''[d]f/f'')')
-   else if (mtflg.eq.0.and.mt.eq.251) then
+   else if (mtflg.eq.0.and.(mt.eq.251.or.mt.eq.254)) then
           write(str1,'(''[d]m/m'')')
    else if (mtflg.ne.0) then
        write(str1,'(''    ]s'')')
@@ -1692,6 +2250,10 @@ contains
    call matmes(iza,mat,mt,str3,lstr3)
    if (mfflg.ne.-14) then
       strng=str1(1:l1)//str2(1:l2)//str3(1:lstr3)
+   elseif (mfflg.eq.-14.and.c.ne.0) then
+      ! product as zzzaaa.sss; the label must stay within 60
+      ! characters for viewr (DLA, IAEA, 30 Nov 2026)
+      strng=str1(1:l1)//str2(1:l2)//str3(1:lstr3)//', '//trim(zamlab(c,izl,lfl))
    elseif (mfflg.eq.-14.and.izap.eq.0) then
       strng=str1(1:l1)//str2(1:l2)//str3(1:lstr3)//', MF40'
    else
@@ -1848,7 +2410,7 @@ contains
    else if (mt.eq.456) then
       lnamel=nmef1
       inamel=7
-   else if (mt.eq.251) then
+   else if (mt.eq.251.or.mt.eq.254) then
       lnamel=nmeh1
       inamel=3
    else if (mt.eq.261) then
