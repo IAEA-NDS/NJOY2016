@@ -1,6 +1,45 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 1 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 01Dec26. ERRORR
+covariance processing (MF31, MF32+MF33, MF34, MF35, MF40), COVR, GROUPR angular distributions, SAMM, new MATHM
+routine eigsym, and two LANL pull requests (W. Zywiec).
+
+LANL pull requests taken unchanged (author W. Zywiec, njoy/NJOY2016):
+  - [#429](https://github.com/njoy/NJOY2016/pull/429) THERMR (rdelas): the nearest coherent elastic temperature is
+    used; every MF7/MT2 table within temp/1000+5 K was accepted and the last one read was kept; error when the
+    nearest one is outside that tolerance.
+  - [#430](https://github.com/njoy/NJOY2016/pull/430) GROUPR (getaed): coherent elastic angular data integrated
+    across the Bragg edges inside a group (10-point Lobatto rule); the group mean cosine was off by up to 1.5e-2.
+
+This update fixes the following issues and adds the following options:
+  - GROUPR (getdis, getco, getfle): Gauss points of the elastic/discrete feed functions not reduced with the width
+    of the cosine sub-intervals; tabulated angular distributions converted panel by panel (new routine tableg) and
+    normalized; stale Legendre coefficients when their number decreases with energy.  MT251 at 34-55 MeV was up to
+    2.7 % low (FENDL-3.2d), elastic matrix P1-P6 up to 3.4e-2.  The three issues are also in LANL NJOY2016.80.
+  - ERRORR MF34: MT251 covariance with the mean from MF4 and the PENDF (sigma_el*phi weighting) or the GENDF; new
+    card 7 entries ireg (8th), mt34 (9th, MF34/MT51 -> MT254) and il0 (10th, L=0 blocks; il0=2 not coded yet);
+    legord (4th) > 1 adds the lab Legendre moments a_l and their joint covariance (MF3 and MF34 MT291, MT292 for
+    MT51).  Defaults give the previous results.
+  - ERRORR covariance checks for every mfcov: negative variances, |r|>1 and eigenvalues of the correlation matrix
+    (MATHM eigsym; invalid below -1e-3 of the largest eigenvalue), reported; with ireg=1 an invalid diagonal block is
+    regularized, R' = (R + delta I)/(1 + delta), a valid matrix but not a corrected evaluation.
+  - ERRORR MF31: nu-bar weighted with sigma_f*phi (it was phi); no GENDF tape required (nu-bar from MF1 and the
+    PENDF); spontaneous fission printed only.
+  - ERRORR MF32+MF33: total/partial terms of MT1, SAMMY cross-reaction matrices, explicit MT1, MT1 derived from the
+    MF33 partials when missing; relative covariances divided by sigma*sigma' without the 1e-20 clamp.  At tempin
+    the MF32 relative covariances are the 0 K ones in both resonance methods (errorj: 0 K sensitivities were
+    divided by the cross sections at tempin; sammy: the MF3 background was missing from the denominator, also at
+    0 K, and the groups at the range limits used an approximation); message where Doppler broadening matters.
+  - ERRORR MF35: no 1e-20 clamp, chi at efmean, zero-sum test, spectra from MF6 (LAW=1, LAW=7), absolute values
+    written down to 1e-38.  MF40: several subsections and products per MT.
+  - COVR: MF40 products, MF34 MT254 and MT291-299, eigenvalue checks and warnings, mean of mu-bar and a_l on a
+    linear scale.
+  - SAMM: bigeta precision (LANL fix #415 used a single-precision literal); background R-matrix (LRF=7, KBK>0).
+  - Reference tapes of tests 02, 04, 11, 15, 16, 17, 18, 20, 27, 30, 34, 46, 47, 65 and 88 updated (numbers changed);
+    all other tests unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 28 November 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 28Nov26. ACER changes
 (acefc: products given with MF6 LAW=6, mean laboratory energies of LEP=1 data; acer: new input option no61).

@@ -70,9 +70,21 @@ module errorm
 
    integer,parameter::nmtmax=150
    integer::nmt,nmt1,mats(nmtmax),mts(nmtmax)
+   ! added (DLA, IAEA, 30 Nov 2026): mt1 derived when missing in mf33
+   ! (see addmt1): nc1 components mt1c, nendf0 = original endf unit
+   integer::nc1,nendf0
+   integer::mt1c(nmtmax)
 
    integer::mzap(nmtmax)
    integer::lfs
+   ! added (DLA, IAEA, 30 Nov 2026): mf40, one reaction entry per
+   ! subsection (mt, final state): mzap = izap of the product, mlfs =
+   ! lfs, c2zap = c2 (izam) of the gendf section of the product, written
+   ! in c2 of the output mf3 and mf40 sections; c2gend = c2 of the last
+   ! gendf section found by rdgout
+   integer::mlfs(nmtmax)
+   real(kr)::c2zap(nmtmax)
+   real(kr)::c2gend
 
    integer,parameter::nkmax=50
    integer::nek
@@ -96,9 +108,8 @@ module errorm
 
    integer,parameter::ngmax=2501 ! max number groups in union grid
    integer,parameter::lomax=10   ! max legendre order
-   real(kr),dimension(:,:),allocatable::plele
-
-   real(kr)::u1lele(10)
+   ! (DLA, IAEA, 30 Nov 2026): plele, u1lele, egtlgc, matrixin and
+   ! matrixej removed; replaced by grpav4/rdmf4/u1mex (mf34 -> mt251)
    integer::nr,nbt(20),jnt(20)
 
    ! globals for resonance processing
@@ -112,10 +123,102 @@ module errorm
    real(kr)::ap,arat,ra,spifac,cwaven
    real(kr)::abn,ehr,elr,ehg,elg,spi,ral,apl
    real(kr)::ajmin,gj(10),diff
+   ! mf32 errorj method at tempin: sig_g(tempin)/sig_g(tlow) factors of
+   ! the group sensitivities (rpx32t), original gendf unit (DLA, IAEA,
+   ! 1 Dec 2026)
+   real(kr),dimension(:,:),allocatable::fct32,fcm32
+   integer::ngout0=0
 
    integer,parameter::ndig=6
 
    integer::nscr4
+
+   ! mf34/mt2 -> mt251 (elastic mu-bar, laboratory system)
+   ! added (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026)
+   ! lmxp 20 -> 32 (DLA, IAEA, 1 Dec 2026): JENDL-5 and JEFF-4.0 Pb
+   ! give mf34 up to l=23 (in cm: all orders enter the lab mu-bar)
+   integer,parameter::lmxp=32    ! max mf34 legendre order used
+   integer,parameter::mxu1=64    ! max order of the exact U_1m
+   integer::nl34                 ! nl of mf34/mt2
+   integer::lct11                ! lct of the mf34 (1,1) sub-subsection
+   integer::lctlo,lcthi          ! range of lct of mf34 l,l1>=1 blocks
+   integer::lfr34                ! frame used for mf34 (1 lab, 2 cm)
+   integer::lmx34                ! max legendre order used for mt251
+   integer::li4,lvt4,iso4        ! mf4/mt2 flags (iso4=1 isotropic)
+   integer::ne41,ne42            ! mf4 legendre / tabulated energies
+   integer::nr41,nr42
+   integer::nbt41(20),jnt41(20),nbt42(20),jnt42(20)
+   integer::nnrm4                ! tabulated mf4: renormalized energies
+   integer::nout4                ! union groups outside the mf4 range
+   integer::nnegm                ! union groups with negative mu-bar
+   real(kr)::awr4,dnrm4,u1m(0:mxu1)
+   ! added (DLA, IAEA, 1 Dec 2026): mf34 reaction mt34 (2 or 51) and
+   ! output mt mto34 (251 for mt2, as the lanl code; 254 for mt51, an
+   ! mt not used by ENDF-6 nor by NJOY: lab mu-bar of the first
+   ! inelastic level), q34 = QI of mt34 (0 for mt2)
+   integer::mt34=2,mto34=251
+   ! added (DLA, IAEA, 1 Dec 2026): optional entries 8-10 of card 7
+   ! (order: ireg, mt34, il0; mt34 is declared above); the highest lab
+   ! Legendre order for mfcov=34 is legord (4th entry, default 1)
+   ! ireg   = 1: regularization of invalid correlation matrices
+   !          (diagonal blocks), see covout; 0 = none (lanl, default)
+   ! il0    = cross section - angle correlation (mf34 l=0 blocks):
+   !          0 none (lanl, default); 1 the (0,l) blocks in mf34/mt291;
+   !          2 covariance of sigma*a_l with the mf33 tape on nin (not
+   !          coded yet)
+   ! epsreg = eigenvalue threshold (relative to the largest one) for the
+   !          warning on non positive semi-definite correlation matrices
+   !          and margin of the regularization
+   integer::ireg=0,il0=0
+   real(kr),parameter::epsreg=1.e-3_kr
+   integer::ipb34=0              ! 1: mean from the gendf mt251 (path B)
+   real(kr)::q34=0
+   real(kr),dimension(:,:),allocatable::cbm  ! mt51, cm: <U_1l(E) a_l>
+   real(kr),dimension(:),allocatable::eleg,etab
+   real(kr),dimension(:,:),allocatable::mleg,mtab
+   real(kr),dimension(:),allocatable::amul,amulf
+   real(kr),dimension(:),allocatable::wunion   ! int sigma_el*phi
+   real(kr),dimension(:,:),allocatable::covsum
+   ! added (DLA, IAEA, 1 Dec 2026): lab legendre moments of mt34 up to
+   ! nlab34=legord (>1); output mf3 and mf34 under mtl34 (291 for mt2,
+   ! 292 for mt51; mts not used by ENDF-6 nor by NJOY), with mf3/mf34
+   ! under mto34 (251/254) kept as before (the (1,1) block).
+   ! lmom34: number of mf4 moments in the frame of mf4 stored in
+   ! mleg/mtab; rows lmom34+1..lmom34+nlab34 hold the lab moments.
+   ! nlg34: legendre order (nl-1) of mf6/mt34 on the gendf tape (-1 none)
+   integer::mtl34=291,nlab34=0,lmom34=0,nlg34=-1
+   real(kr),dimension(:,:,:),allocatable::clab34 ! c(L,k,union group)
+   real(kr),dimension(:,:),allocatable::mlab34   ! union lab moments
+   real(kr),dimension(:,:,:),allocatable::covl34 ! union blocks (L,L1)
+   real(kr),dimension(:),allocatable::w34        ! union weights
+   real(kr),dimension(:,:),allocatable::amg34    ! group lab moments
+   real(kr),dimension(:,:,:),allocatable::gbl34  ! group blocks (output)
+   ! il0=1 (DLA, IAEA, 1 Dec 2026): union and group blocks (0,l),
+   ! l=1..nlab34 (cov of the relative magnitude a_0 with a_l(lab));
+   ! z00m34: largest |value| of the mf34 (0,0) blocks (null by the
+   ! ENDF-6 convention, ENDF-102 section 34.3)
+   real(kr),dimension(:,:,:),allocatable::covz34,gz34
+   real(kr)::z00m34=0
+   integer::nz034=0
+   ! mf31 (DLA, IAEA, 1 Dec 2026): union-group fission cross section
+   ! (weight sigma_f*phi of nu-bar) and flag for rdgout to return the
+   ! sigma_f word of the nu-bar records
+   real(kr),dimension(:),allocatable::sfu31
+   integer::irdnf=0
+   ! wsf31: union-group weight int sigma_f*phi of nu-bar: from the
+   ! nu-bar records (flux*sigma_f), or from the pendf tape when a
+   ! gendf tape is used (igd31=1) and npend is given: the gendf gives
+   ! the group nu-bar, the pendf the weight inside the groups
+   real(kr),dimension(:),allocatable::wsf31
+   integer::igd31=0
+   ! with gendf and pendf: int nu sigma_f phi of mt 452, 455, 456 and
+   ! int sigma_f phi on the union grid (from mf1 and the pendf tape),
+   ! computed before the mf31 sections are read (nuint repositions
+   ! nendf)
+   real(kr),dimension(:,:),allocatable::vnu31
+   real(kr),dimension(:),allocatable::sfp31
+   real(kr)::dreg34=0
+   integer::nabs34=0
 
    integer::nmtres
    integer::mmtres(10)
@@ -176,8 +279,13 @@ contains
    !    npend   unit for pendf tape
    !    ngout   unit for input group xsec (gendf) tape
    !            (if zero, group xsecs will be calculated)
-   !            (if iread eq 2 or if mfcov eq 31, 35 or 40 (see
+   !            (if iread eq 2 or if mfcov eq 35 or 40 (see
    !             card 7), then ngout cannot be zero)
+   !            (modified (DLA, IAEA, 1 Dec 2026): mfcov=31 also with
+   !             ngout=0: nu-bar from mf1 and sigma_f from npend,
+   !             weight sigma_f*phi; the gendf tape is used when it has
+   !             all the mf31 mts (452, 455, 456).  Spontaneous fission
+   !             (no energy dependence): nu-bar and sd printed only.)
    !            (if mfcov eq 35 (see card 7),
    !              ngout cannot be zero)
    !            (default=0)
@@ -231,6 +339,27 @@ contains
    !            1 = 1% sensitivity method
    !    l       Legendre order for reaction MT (default=1)
    !            (if mfcov is not 34, legord is ignored)
+   !            (modified (DLA, IAEA, 1 Dec 2026): for mfcov=34, l is
+   !            the highest lab Legendre order of the output, all the
+   !            blocks (l,l1) up to l are given (the lanl code wrote
+   !            only the block (l,l1=ifissp)); default 1 = mu-bar, as
+   !            lanl.  l1 is not used.  For l>1 the tape has, besides
+   !            mf3/mt251 and mf34/mt251 (unchanged, the (1,1) block),
+   !            mf3/mt291 (lab moments a_l, l=1..legord, one list per
+   !            order; l=1 = mt251, l>=2 from mf4 weighted with
+   !            sigma*phi) and mf34/mt291 (blocks (l,l1), l<=l1, of the
+   !            lab moments, from all the mf34 orders, cm->lab with the
+   !            exact U_lk); mt292 and mt254 for mt34=51.  mts 291 and
+   !            292 are not used by ENDF-6 nor by NJOY.  legord is
+   !            limited to the legendre order of mf6/mt34 when it is on
+   !            the gendf tape.  Do not add mt251 to mt291 (the same
+   !            (1,1) block).  irelco=0 advised (a_l can be ~0).)
+   !            (modified (DLA, IAEA, 30 Nov 2026): for l=1 the output
+   !            is the covariance of
+   !            mt251, the elastic mu-bar in the laboratory system,
+   !            obtained from all the mf34/mt2 sub-subsections l,l1>=1
+   !            (cm: cov_lab = U cov_cm U^T; lab: (1,1) directly).
+   !            ngout is optional for mfcov=34 (any mf4 ltt).)
    ! l1/ifissp  if mfcov is 34: Legendre order for reaction MT1 (default=1)
    !            if mfcov is 35: matrix to process (default=-1 which means process
    !            the subsection that includes efmean).  The value
@@ -252,6 +381,37 @@ contains
    !            zero.  This variable is only defined for mfcov=33
    !            and if non-zero will be used in lieu of any data
    !            that might have been read from the nendf tape.
+   !    ireg    (added DLA, IAEA, 1 Dec 2026) regularization of
+   !            invalid correlation matrices (8th entry of card 7):
+   !            0 = none, warning only (default, lanl values)
+   !            1 = for each reaction (diagonal block) whose correlation
+   !                matrix R (groups with variance>0) has an eigenvalue
+   !                below -epsreg*largest (epsreg=1e-3),
+   !                R'=(R+delta*I)/(1+delta), delta=-lowest+epsreg*
+   !                largest: variances unchanged, correlations divided
+   !                by 1+delta.  Negative variances are first taken
+   !                in absolute value (listed).  Cross-reaction blocks
+   !                are not changed.
+   !                Not done for mfcov=35 (zero-sum rule).
+   !    mt34    (mfcov=34 only; added DLA, IAEA, 1 Dec 2026) mf34
+   !            reaction: 2 = elastic, output mt251 (default, lanl);
+   !            51 = first inelastic level, output mt254 (lab mu-bar
+   !            of mt51, sigma_51*phi weighted; mt254 is not used by
+   !            ENDF-6 nor by NJOY).  It is the 9th entry of card 7
+   !            (e.g. 0 34 1 1 1 0 0 0 51/)
+   !    il0     (mfcov=34 only; added DLA, IAEA, 1 Dec 2026) cross
+   !            section - angle correlation from the mf34 l=0 blocks
+   !            (ENDF-102 34.1-34.3: the magnitude-shape covariances
+   !            are given with a_0; the (0,0) blocks are null, the
+   !            cross section covariances being in mf33).  10th entry
+   !            of card 7.
+   !            0 = not processed (default, lanl)
+   !            1 = the (0,l) blocks, l=1..legord, cov(a_0,a_l(lab)),
+   !                written in mf34/mt291 (mt292) before the (l,l1)
+   !                blocks; cm->lab: sum_k U_lk cov(a_0,a_k), k>=1
+   !                (the magnitude does not depend on the frame)
+   !            2 = covariance of sigma*a_l combined with the mf33
+   !                tape of mt34 on nin (not coded yet)
    !
    !  following cards only if iread eq 1
    !  card 8
@@ -369,6 +529,7 @@ contains
    integer::lim,ii,ntape,nek1,idone,iadd,nwscr
    integer::ng,ngp,iwtt,iw,np,nr
    integer::mat,nfissp,is
+   integer::idum,isf31
    integer::iaddmt(5)
    real(kr)::dmy,time
    character(60)::strng
@@ -518,7 +679,45 @@ contains
       ifissp=-1000
       isru=0
       dap=0
-      read(nsysi,*) iread,mfcov,irespr,legord,ifissp,efmean,dap
+      mt34=2
+      ireg=0
+      il0=0
+      ! (DLA, IAEA, 1 Dec 2026) optional entries 8-10: ireg, mt34, il0
+      ! (defaults: lanl behaviour)
+      read(nsysi,*) iread,mfcov,irespr,legord,ifissp,efmean,dap,&
+        ireg,mt34,il0
+      if (ireg.lt.0.or.ireg.gt.1) then
+         write(strng,'(''illegal ireg='',i3)') ireg
+         call error('errorr',strng,'(0 or 1)')
+      endif
+      if (mfcov.eq.35.and.ireg.ne.0) then
+         ireg=0
+         call mess('errorr','ireg=1 ignored for mfcov=35: the zero-sum'//&
+           ' rule of mf35',&
+           'would be broken by the regularization (warnings only)')
+      endif
+      if (mfcov.eq.34.and.(il0.lt.0.or.il0.gt.2)) then
+         write(strng,'(''illegal il0='',i3)') il0
+         call error('errorr',strng,'(0, 1 or 2)')
+      endif
+      if (mfcov.eq.34.and.il0.eq.2) then
+         if (nin.eq.0) call error('errorr','il0=2 needs on nin the errorr'//&
+           ' tape with mf33',' of the reaction mt34')
+         call error('errorr','il0=2 not coded yet',&
+           '(0: no l=0 blocks, 1: (0,l) blocks in mt291)')
+      endif
+      ! added (DLA, IAEA, 1 Dec 2026): mt34 = mf34 reaction (2 default,
+      ! lanl; 51 = first inelastic level, output as mt254)
+      if (mfcov.eq.34) then
+         if (mt34.eq.2) then
+            mto34=251
+         else if (mt34.eq.51) then
+            mto34=254
+         else
+            write(strng,'(''mt34='',i4,'' not coded for mfcov=34'')') mt34
+            call error('errorr',strng,'(2 or 51)')
+         endif
+      endif
       if (mfcov.eq.35.and.ifissp.eq.-1000) ifissp=-1
       if (mfcov.eq.34.and.ifissp.eq.-1000) ifissp=1
 
@@ -531,6 +730,30 @@ contains
          write(strng,'(''Legendre order l1 for mf34 cannot be less than zero'')')
          call error('errorr',strng,' ')
       endif
+      ! modified (DLA, IAEA, 30 Nov 2026): the mf34 output is the lab
+      ! covariance of mt251 (mu-bar, l=l1=1); other orders are not
+      ! processed (the lanl code wrote them as mt251 relative to the
+      ! lab mu-bar, which is not meaningful).
+      ! (DLA, IAEA, 1 Dec 2026) legord = highest lab order of the
+      ! output (all blocks l,l1<=legord); l1 (ifissp) is not used
+      if (mfcov.eq.34.and.(legord.lt.1.or.legord.gt.lmxp)) then
+         write(strng,'(''legord='',i3,'' for mfcov=34'')') legord
+         call error('errorr',strng,'(1 to 32)')
+      endif
+      ! legord>1: lab moments l=1..legord under mt291 (mt2) or mt292
+      ! (mt51), in addition to mt251/mt254 (DLA, IAEA, 1 Dec 2026)
+      nlab34=0
+      if (mfcov.eq.34.and.(legord.gt.1.or.il0.ge.1)) then
+         ! il0>=1: mt291/mt292 also with legord=1 (DLA, IAEA, 1 Dec 2026)
+         nlab34=legord
+         mtl34=291
+         if (mt34.eq.51) mtl34=292
+      endif
+      if (mfcov.eq.34.and.ifissp.ne.1) then
+         write(strng,'(''l1='',i3,'' not used for mfcov=34;'')') ifissp
+         call mess('errorr',strng,'all blocks (l,l1) up to l=legord are given')
+         ifissp=1
+      endif
 
       !--input check for legal and/or consistent options
       if (iread.lt.0.or.iread.gt.2) then
@@ -540,7 +763,16 @@ contains
 
       if (mfcov.eq.33.and.dap.ne.0) isru=1
 
-      if ((mfcov.eq.31.or.mfcov.eq.35.or.mfcov.eq.40).and.ngout.eq.0)&
+      ! mfcov=31 also without gendf tape: nu-bar from mf1 and sigma_f
+      ! from the pendf tape (DLA, IAEA, 1 Dec 2026)
+      ! spontaneous fission (no energy dependence): nu-bar and its
+      ! standard deviation printed, no multigroup output (sf31)
+      isf31=0
+      if (mfcov.eq.31) call sf31(isf31)
+      if (mfcov.eq.31.and.isf31.eq.0.and.ngout.eq.0.and.npend.eq.0)&
+        call error('errorr',&
+        'mfcov=31 needs ngout (groupr mt452/455/456) or npend',' ')
+      if ((mfcov.eq.35.or.mfcov.eq.40).and.ngout.eq.0)&
       then
          write(strng,'('' ngout must be nonzero when mfcov ='',i2)')&
                mfcov
@@ -656,6 +888,27 @@ contains
          enddo
          if (math.ne.10000) call error('errorj',&
            'nendf-to-nendf2 copy for matd failed',' ')
+         ! added (DLA, IAEA, 1 Dec 2026): when the endf fission spectrum
+         ! is only in mf6/mt18 (no mf5/mt18, e.g. FENDL-3.2 U-235 and
+         ! U-238), the gendf spectrum must be the groupr mf6 matrix made
+         ! from mf6 (groupr card "8 18"): groupr mfd=5 and 6 need mf5.
+         call repoz(nendf2)
+         call tpidio(nendf2,0,0,scr,nb,nw)
+         i=0
+         do
+            call contio(nendf2,0,0,scr,nb,nw)
+            if (math.eq.-1.or.mfh.gt.5) exit
+            if (math.le.0.or.mth.eq.0) cycle
+            if (mfh.eq.5.and.mth.eq.18) then
+               i=1
+               exit
+            endif
+            call tosend(nendf2,0,0,scr)
+         enddo
+         call repoz(nendf2)
+         if (i.eq.0.and.mffis.ne.6) call error('errorr',&
+           'the endf mt18 spectrum is only in mf6 (no mf5):',&
+           'run groupr with "8 18" (mf6 matrix) for mfcov=35')
          deallocate(scr)
          call repoz(nendf)
       endif
@@ -684,13 +937,87 @@ contains
         iread,mfcov
       if (mfcov.eq.33) write(nsyso,&
         '('' irespr processing option for mf=33 ... '',i10)') irespr
+      ! added (DLA, IAEA, 30 Nov 2026): the area sensitivity method
+      ! (irespr=0, subroutine resprp) read NER from the wrong field of
+      ! the ENDF-6 mf32 isotope record, so it processed no energy range
+      ! and the mf32 contribution was silently zero; it is also limited
+      ! to resolved slbw/mlbw with lcomp=0 and no unresolved range.  The
+      ! 1% sensitivity method (irespr=1) is used instead, so that the
+      ! mf32 contribution the user asks for is added.
+      if (mfcov.eq.33.and.irespr.eq.0) then
+         irespr=1
+         call mess('errorr','irespr=0 (area sensitivity method) is not'//&
+           ' available for ENDF-6 mf32;',&
+           'irespr=1 (1% sensitivity, errorj/sammy) is used instead')
+      endif
       if (isru.ne.0) write(nsyso,&
         '('' user dap for scat radius unc override '',f11.4)') dap
+      ! (DLA, IAEA, 1 Dec 2026)
+      write(nsyso,&
+        '('' regularization option ireg ........... '',i10)') ireg
       if (mfcov.eq.34) then
         write(nsyso,&
         '('' legendre order l for mf=34 ........... '',i10)') legord
         write(nsyso,&
         '('' legendre order l1 for mf=34 .......... '',i10)') ifissp
+        ! (DLA, IAEA, 1 Dec 2026) optional entries 9-10 of card 7
+        write(nsyso,&
+        '('' mf34 reaction mt34 (output mt) ....... '',i10,'' ('',i3,&
+        &'')'')') mt34,mto34
+        write(nsyso,&
+        '('' xs-angle correlation il0 ............. '',i10)') il0
+        ! added (DLA, IAEA, 30 Nov 2026)
+        write(nsyso,'(/&
+          &'' mfcov=34: the output (mt251) is the covariance of the'',&
+          &'' elastic mu-bar in the''/&
+          &'' laboratory system, by any path. a cm mf34 is transformed'',&
+          &'' with cov_lab = U cov_cm U^t''/&
+          &'' (U_1l, all mf34 orders l,l1>=1 and cross terms); a lab'',&
+          &'' mf34 is used directly.''/&
+          &'' a_l and mu-bar are weighted with sigma_el*phi (as groupr'',&
+          &'' mt251); tabulated mf4''/&
+          &'' data are integrated over mu (no gendf tape needed). with'',&
+          &'' a gendf tape the mean''/&
+          &'' is the gendf mt251; the mf4 value is printed for'',&
+          &'' comparison. see the mf34 summary below.'')')
+        ! added (DLA, IAEA, 1 Dec 2026)
+        write(nsyso,'(/&
+          &'' mt34 (9th entry of card 7, default 2): reaction of mf34.''/&
+          &''   2: elastic, output mt251 (lanl).''/&
+          &''  51: first inelastic level, output mt254 (lab mu-bar of'',&
+          &'' mt51, weighted with sigma_51*phi; mt254 is not used by''/&
+          &''      ENDF-6 nor by NJOY); cm->lab with the two-body'',&
+          &'' kinematics of the level (mass ratio''/&
+          &''      a(E)=awr*sqrt(1+(awr+1)*qi/(awr*E))); the mean is'',&
+          &'' always from mf4 (path A).''/&
+          &'' the mt251 text below applies to mt254 with mt51 in'',&
+          &'' place of the elastic.'')')
+        ! added (DLA, IAEA, 1 Dec 2026)
+        write(nsyso,'(/&
+          &'' legord (4th entry of card 7, default 1): highest lab'',&
+          &'' legendre order. legord>1: in''/&
+          &'' addition mf3/mt291 (lab moments a_l, l=1..legord; l=1 ='',&
+          &'' mt251, l>=2 from mf4''/&
+          &'' weighted with sigma*phi) and mf34/mt291 (all the blocks'',&
+          &'' (l,l1), l<=l1, joint''/&
+          &'' covariance of the lab moments, cm->lab with the exact'',&
+          &'' U_lk and all the mf34''/&
+          &'' orders); mt292 for mt34=51. mt251/mt254 unchanged (=the'',&
+          &'' (1,1) block, not to be''/&
+          &'' added). limited to the order of mf6/mt34 on the gendf'',&
+          &'' tape. irelco=0 advised.'')')
+        ! added (DLA, IAEA, 1 Dec 2026)
+        write(nsyso,'(/&
+          &'' il0 (10th entry of card 7, default 0): l=0 blocks of mf34'',&
+          &'' (magnitude-shape, ENDF-102''/&
+          &'' 34.1-34.3; (0,0) null by convention, the cross section'',&
+          &'' covariance is in mf33).''/&
+          &'' 0: not processed (lanl). 1: blocks (0,l), cov(a_0,a_l(lab)),'',&
+          &'' a_0 = relative magnitude,''/&
+          &'' in mf34/mt291 before the (l,l1) blocks (not in the joint'',&
+          &'' check, not regularized).''/&
+          &'' 2: covariance of sigma*a_l with the mf33 tape on nin'',&
+          &'' (not coded yet).'')')
       endif
       if (mfcov.eq.35) then
          write(nsyso,&
@@ -707,6 +1034,22 @@ contains
          write(strng,'(''not coded for mfcov='',i3)') mfcov
          call error('errorr',strng,' ')
       endif
+      ! (DLA, IAEA, 1 Dec 2026) explanation of ireg
+      write(nsyso,'(/&
+        &'' ireg (8th entry of card 7, default 0): for each reaction the'',&
+        &'' eigenvalues of the''/&
+        &'' correlation matrix in the user groups (groups with'',&
+        &'' variance>0; not the evaluated''/&
+        &'' matrix) are printed; invalid if the lowest is below'',&
+        &'' -epsreg*largest (epsreg='',1p,e8.1,'').''/&
+        &'' 0: warning only (lanl values). 1: warning, negative'',&
+        &'' variances taken in absolute''/&
+        &'' value and R''''=(R+delta*I)/(1+delta),'',&
+        &'' delta=-lowest+epsreg*largest: the other''/&
+        &'' variances unchanged, correlations divided by 1+delta'',&
+        &'' (diagonal blocks only;''/&
+        &'' not for mfcov=35). the result is a valid matrix, not a'',&
+        &'' corrected evaluation.'')') epsreg
       write(nsyso,'(/'' using endf-'',i1,'' format'')') iverf
    endif
 
@@ -740,7 +1083,8 @@ contains
    mf33=0
    nga=0
    nwi=200
-   if (ngout.eq.0.or.mfcov.eq.34) allocate(iga(nwi))
+   ! mfcov=31: list also with a gendf tape (chk31g) (DLA, IAEA, 1 Dec 2026)
+   if (ngout.eq.0.or.mfcov.eq.34.or.mfcov.eq.31) allocate(iga(nwi))
    nlump=0
    nwl=nlmt*2
    allocate(lump(nwl))
@@ -766,7 +1110,7 @@ contains
             cycle
          endif
          if (mt.gt.850.and.mt.le.870) go to 121
-         if (ngout.ne.0.and.mfcov.ne.34) go to 125
+         if (ngout.ne.0.and.mfcov.ne.34.and.mfcov.ne.31) go to 125
          nga=nga+1
          if (nga.gt.nwi) call error('errorr','too many reactions for mf34.',' ')
          iga(nga)=mt
@@ -794,7 +1138,8 @@ contains
 
    !--check MF2 for the use of the sammy method
    nmtres=0
-   if (isammy.gt.0) then
+   ! no mf2 for spontaneous fission (sf31) (DLA, IAEA, 1 Dec 2026)
+   if (isammy.gt.0.and.isf31.eq.0) then
       allocate(a(maxa))
       call s2sammy(nendf,a,maxa,mmtres,nmtres)
       if (nmtres.gt.0) then
@@ -938,9 +1283,15 @@ contains
    endif
 
    !--check if there are data on file to process
-   if (icov.eq.0) then
+   ! (DLA, IAEA, 1 Dec 2026) spontaneous fission mf31: printed by sf31
+   if (icov.eq.0.or.isf31.eq.1) then
+      if (isf31.eq.1) then
+         call mess('errorr','mf31 of spontaneous fission (no energy'//&
+           ' dependence):','nu-bar and sd printed, no multigroup output')
+      else
       write(strng,'(''no data on file for mfcov='',i3)') mfcov
       call mess('errorr',strng,'processing terminated')
+      endif
       !--skip remaining errorr input (if any)
       if (abs(ign).eq.1) then
          read(nsysi,*) ng
@@ -967,13 +1318,36 @@ contains
    !    materials from card 10 at tempin, infinitely dilute and p1.
    !  - if mfcov=35, we already did this.
    if (ngout.ne.0 .and. mfcov.ne.35) then
+      nlg34=-1
+      ngout0=ngout  ! original gendf tape, for rpx32t (DLA, IAEA, 1 Dec 2026)
       call ngchk
       ngout=nscr5  !make ngout point to condensed gendf tape
+      ! (DLA, IAEA, 1 Dec 2026) legord>1: the lab orders are limited to
+      ! the legendre order of the gendf mf6/mt34 scattering matrix, if
+      ! it is on the tape (the order used by the transport calculation)
+      if (nlab34.ge.1.and.nlg34.ge.0.and.nlg34.lt.nlab34) then
+         write(strng,'(''legord='',i3,'' > gendf mf6/mt'',i2,&
+           &'' order'',i3)') nlab34,mt34,nlg34
+         nlab34=max(nlg34,1)
+         if (nlab34.eq.1.and.il0.eq.0) nlab34=0
+         call mess('errorr',strng,'lab orders limited to the gendf order')
+      else if (nlab34.gt.1.and.nlg34.lt.0) then
+         write(strng,'(''no mf6/mt'',i2,'' on the gendf tape:'')') mt34
+         call mess('errorr',strng,&
+           'lab orders up to legord, means of l>=2 from mf4')
+      endif
    endif
+
+   !--mt1 derived from the mf33 partials when missing (DLA, IAEA,
+   !  30 Nov 2026)
+   nc1=0
+   nendf0=nendf
+   if (mfcov.eq.33.and.iread.ne.1) call addmt1
 
    !--construct the union energy grid and akxy array
    call gridd(neki)
    if (nlump.gt.0) call lumpmt
+   if (nc1.gt.0) call expmt1  ! (DLA, IAEA, 1 Dec 2026)
 
    !--print the akxy array
   280 continue
@@ -1010,21 +1384,62 @@ contains
 
    !--if an mfcov=34 job, check various mf4 and mf34 flags to see
    !  whether a gendf tape is required.
+   ! modified (DLA, IAEA, 30 Nov 2026): the mf4 data are processed for
+   ! any ltt (tabulated distributions are integrated over mu), so a
+   ! gendf tape is no longer required. resolve the mf34 frame
+   ! (lct=0: as mf4) and the legendre orders used for mt251.
    if (mfcov.eq.34) then
       need1=.false.           !Assumed default, no input gendf tape
-      need2=.false.           !Assumed default, no gendf tape required
+      need2=.false.           !gendf tape no longer required
       if (ngout.ne.0) need1=.true. !User has supplied a gendf tape
-      if (ltt4.eq.0.or.ltt4.eq.2) need2=.true.     !gendf tape required
-      if (ltt4.eq.3.and.&
-          (eltt4+elo).lt.egn(ngn+1)) need2=.true.  !gendf tape required
-      if (need2 .and. .not.need1) call error('errorr',&
-                                 'ngout input tape is required','')
+      if (lct11.lt.0) call error('errorr',&
+        'no mf34 sub-subsection for l=l1=1 of mt34',' ')
+      lfr34=lct11
+      if (lfr34.eq.0) lfr34=lct4
+      if (lfr34.ne.1) lfr34=2
+      if (lfr34.eq.1) then
+         lmx34=1
+         ! legord>1: lab blocks up to legord (DLA, IAEA, 1 Dec 2026)
+         if (nlab34.gt.1) lmx34=min(nl34,nlab34)
+         if (nlab34.gt.nl34) then
+            write(strng,'(''lab mf34/mt'',i2.2,'' has orders up to'',i3)')&
+              mt34,nl34
+            call mess('errorr',strng,&
+              'the lab blocks with higher l are zero (no data)')
+         endif
+      else
+         lmx34=min(nl34,lmxp)
+      endif
+      ! (DLA, IAEA, 1 Dec 2026) warning for very high mf34 orders (above
+      ! 20, the former limit): unusual for covariance data
+      if (nl34.gt.20) then
+         write(strng,'(''mf34/mt'',i2.2,'' gives legendre orders up to'',&
+           &i3,'' (> 20)'')') mt34,nl34
+         call mess('errorr',strng,'unusual orders for covariances, check')
+      endif
    endif
 
    !--compute group constants on union grid, either from pointwise
    !  input (npend) or multigroup input (ngout).
    !  - net result is an ngout=-10 "gendf" tape with multigroup data
    !    collapsed to the union energy grid.
+   ! mfcov=31 (DLA, IAEA, 1 Dec 2026): the gendf tape is used when it
+   ! has all the nu-bar sections of mf31; otherwise nu-bar and sigma_f
+   ! are computed from mf1 and the pendf tape (grpav)
+   if (mfcov.eq.31.and.ngout.ne.0) then
+      call chk31g(ngout,idum)
+      if (idum.ne.0) then
+         if (npend.eq.0) then
+            write(strng,'(''mt'',i3,'' not on the gendf tape'')') idum
+            call error('errorr',strng,'run groupr with it, or give npend')
+         endif
+         write(strng,'(''mt'',i3,'' not on the gendf tape:'')') idum
+         call mess('errorr',strng,'nu-bar and sigma_f from mf1 and pendf')
+         ngout=0
+      endif
+   endif
+   igd31=0
+   if (mfcov.eq.31.and.ngout.ne.0) igd31=1
    if (ngout.eq.0) then
       call grpav(mprint,tempin)
    else
@@ -1078,6 +1493,7 @@ contains
    call repoz(nstan)
    call closz(nstan)
    call closz(nendf)
+   if (nendf.ne.nendf0) nendf=nendf0  ! (DLA, IAEA, 30 Nov 2026)
    if (mfcov.eq.35) call closz(nendf2)
    call closz(npend)
    call closz(ngout)
@@ -1087,6 +1503,368 @@ contains
    write(nsyso,'(69x,f8.1,''s''/1x,77(''*''))') time
    return
    end subroutine errorr
+
+   subroutine addmt1
+   !--------------------------------------------------------------------
+   ! added (DLA, IAEA, 30 Nov 2026): when mf33 has no mt1 but has mt2,
+   ! mt1 is added as a derived reaction (nc-type sub-subsection, lty=0,
+   ! over the energy range of mf3/mt1) = the sum of the mf33 reactions
+   ! that are partials of mt1, each one counted once (mt3 if present,
+   ! else the partials; a sum, 4, 18, 103-107, replaces its components;
+   ! a lumped reaction 851-870 replaces its components (MTL of their
+   ! mf33 heads, no data of their own), unless they are inside a sum
+   ! present; 27 and 101 are not used).  The reactions without
+   ! mf33 enter with zero covariance, so mt1 is added only when the
+   ! partials with mf33 give at least 99 % of sigma_1 at 0.0253 eV
+   ! (pendf tape); otherwise, and without mt2 (dosimetry-type mf33, as in
+   ! IRDFF-II), a message.  The mf32 contribution to mt1 is the one of an
+   ! mt1 given in mf33.  The endf material is copied to a scratch tape
+   ! (unit 18) with the mt1 section added before the first mf33 section.
+   ! The coverage per group is printed by covmt1.  Before, errorr gave
+   ! only the mts of mf33 (ENDF/B-VIII.1 Rh-103, Ru, Pd, Xe, Sm, Er, ...).
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util ! provides openz,repoz,error,mess
+   use endf ! provides endf routines and variables
+   ! internals
+   integer::nb,nw,i,j,nm,ip,ir,idis,newu,k,mts0,nr,np,ntt
+   real(kr),dimension(:),allocatable::t
+   integer::lst(nmtmax),mtl(999)
+   logical::have(999),done,inl
+   real(kr)::s1,sc,e1,e2,y,enext,cov
+   real(kr),dimension(:),allocatable::b
+   character(60)::strng
+   real(kr),parameter::eth=0.0253e0_kr
+   real(kr),parameter::cmin=0.99e0_kr
+
+   allocate(b(max(npage+50,20000)))
+   !--mts of mf33
+   have=.false.
+   mtl=0
+   call repoz(nendf)
+   call tpidio(nendf,0,0,b,nb,nw)
+   call findf(matd,33,0,nendf)
+   do
+      call contio(nendf,0,0,b,nb,nw)
+      if (mfh.ne.33) exit
+      if (mth.gt.0.and.mth.lt.1000) then
+         have(mth)=.true.
+         mtl(mth)=l2h
+      endif
+      call tosend(nendf,0,0,b)
+   enddo
+   if (have(1)) then
+      deallocate(b)
+      return
+   endif
+   if (.not.have(2)) then
+      call mess('addmt1','no mt1 and no mt2 in mf33:',&
+        'mt1 not derived (dosimetry-type mf33)')
+      deallocate(b)
+      return
+   endif
+   if (npend.eq.0) then
+      call mess('addmt1','no mt1 in mf33: no pendf tape',&
+        'to check the coverage, mt1 not derived')
+      deallocate(b)
+      return
+   endif
+
+   !--partials of mt1, each one counted once
+   nm=0
+   if (have(3)) then
+      nm=2
+      lst(1)=2
+      lst(2)=3
+   else
+      do i=2,999
+         if (.not.have(i)) cycle
+         if (i.eq.3.or.i.eq.27.or.i.eq.101) cycle
+         if (mtl(i).ne.0) cycle  ! component of a lumped reaction
+         if (i.ge.851.and.i.le.870) then
+            ! lump: not used if its components are inside a sum present
+            inl=.false.
+            do j=1,999
+               if (mtl(j).ne.i) cycle
+               if (j.ge.50.and.j.le.91.and.have(4)) inl=.true.
+               if ((j.eq.19.or.j.eq.20.or.j.eq.21.or.j.eq.38).and.&
+                 have(18)) inl=.true.
+               if (j.ge.600.and.j.le.649.and.have(103)) inl=.true.
+               if (j.ge.650.and.j.le.699.and.have(104)) inl=.true.
+               if (j.ge.700.and.j.le.749.and.have(105)) inl=.true.
+               if (j.ge.750.and.j.le.799.and.have(106)) inl=.true.
+               if (j.ge.800.and.j.le.849.and.have(107)) inl=.true.
+            enddo
+            if (inl) cycle
+            nm=nm+1
+            lst(nm)=i
+            cycle
+         endif
+         if (i.ge.50.and.i.le.91.and.have(4)) cycle
+         if ((i.eq.19.or.i.eq.20.or.i.eq.21.or.i.eq.38).and.have(18)) cycle
+         if (i.ge.600.and.i.le.649.and.have(103)) cycle
+         if (i.ge.650.and.i.le.699.and.have(104)) cycle
+         if (i.ge.700.and.i.le.749.and.have(105)) cycle
+         if (i.ge.750.and.i.le.799.and.have(106)) cycle
+         if (i.ge.800.and.i.le.849.and.have(107)) cycle
+         if (i.gt.200.and.i.lt.600) cycle
+         nm=nm+1
+         lst(nm)=i
+      enddo
+   endif
+
+   !--coverage at 0.0253 eV from the pendf tape
+   call rdtab1(npend,matd,1,t,ntt)
+   nr=nint(t(5))
+   np=nint(t(6))
+   e1=t(7+2*nr)
+   e2=t(5+2*nr+2*np)
+   ip=2
+   ir=1
+   call terpa(s1,eth,enext,idis,t,ip,ir)
+   sc=0
+   do j=1,nm
+      do k=1,999
+         if (lst(j).lt.851) then
+            if (k.gt.1) exit
+            i=lst(j)
+         else
+            ! lump: sum of its components
+            if (mtl(k).ne.lst(j)) cycle
+            i=k
+         endif
+         call rdtab1(npend,matd,i,t,ntt)
+         ip=2
+         ir=1
+         y=0
+         if (eth.ge.t(7+2*nint(t(5)))) call terpa(y,eth,enext,idis,t,ip,ir)
+         sc=sc+y
+      enddo
+   enddo
+   cov=0
+   if (s1.gt.0) cov=sc/s1
+   if (cov.lt.cmin) then
+      write(strng,'(''no mt1 in mf33; mf33 partials give'',f7.2,&
+        &''% of sigma1'')') 100*cov
+      call mess('addmt1',strng,'at 0.0253 eV: mt1 not derived')
+      deallocate(b)
+      return
+   endif
+   write(nsyso,'(/'' mt1 derived (no mt1 in mf33) from the mf33 '',&
+     &''reactions'',20i4/(5x,20i4))') (lst(j),j=1,nm)
+   write(nsyso,'('' coverage of sigma1 at 0.0253 eV'',f8.3,'' %'')')&
+     100*cov
+
+   !--copy the material to unit 18 with the mt1 section
+   newu=18
+   if (nendf.lt.0) newu=-newu
+   call openz(newu,1)
+   call repoz(nendf)
+   call repoz(newu)
+   call tpidio(nendf,0,0,b,nb,nw)
+   call tpidio(0,newu,0,b,nb,nw)
+   call findf(matd,1,451,nendf)
+   done=.false.
+   do
+      call contio(nendf,0,0,b,nb,nw)
+      if (math.ne.matd) exit
+      if (mfh.eq.33.and.mth.gt.0.and..not.done) then
+         ! [ZA AWR 0 0 0 NL=1], [0 0 0 1 NC=1 NI=0],
+         ! [0 0 0 LTY=0 0 0], [E1 E2 0 0 2*NCI NCI / C MT ...]
+         do k=1,6
+            b(k+100)=b(k)
+         enddo
+         mts0=mth
+         mth=1
+         b(3)=0
+         b(4)=0
+         b(5)=0
+         b(6)=1
+         call contio(0,newu,0,b,nb,nw)
+         b(1)=0
+         b(2)=0
+         b(3)=0
+         b(4)=1
+         b(5)=1
+         b(6)=0
+         call contio(0,newu,0,b,nb,nw)
+         b(4)=0
+         b(5)=0
+         call contio(0,newu,0,b,nb,nw)
+         b(1)=e1
+         b(2)=e2
+         b(3)=0
+         b(4)=0
+         b(5)=2*nm
+         b(6)=nm
+         do j=1,nm
+            b(5+2*j)=1
+            b(6+2*j)=lst(j)
+         enddo
+         call listio(0,newu,0,b,nb,nw)
+         do while (nb.ne.0)
+            call moreio(0,newu,0,b,nb,nw)
+         enddo
+         call asend(newu,0)
+         done=.true.
+         do k=1,6
+            b(k)=b(k+100)
+         enddo
+         mth=mts0
+      endif
+      call contio(0,newu,0,b,nb,nw)
+      if (mth.eq.0) cycle
+      call tosend(nendf,newu,0,b)
+   enddo
+   call amend(newu,0)
+   call atend(newu,0)
+   nendf=newu
+   call repoz(nendf)
+   nc1=nm
+   do j=1,nm
+      mt1c(j)=lst(j)
+   enddo
+   ! mt1 also group-averaged by grpav when no gendf tape is given
+   if (allocated(iga)) then
+      if (nga+1.gt.size(iga)) call error('addmt1','too many reactions',' ')
+      do j=nga,1,-1
+         iga(j+1)=iga(j)
+      enddo
+      iga(1)=1
+      nga=nga+1
+   endif
+   deallocate(b)
+   return
+   end subroutine addmt1
+
+   subroutine rdtab1(itape,mat,mt,t,ntt)
+   !--------------------------------------------------------------------
+   ! Read the whole mf3 TAB1 of (mat,mt) from itape into the
+   ! allocatable t (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   use util ! provides repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::itape,mat,mt,ntt
+   real(kr),dimension(:),allocatable::t
+   ! internals
+   integer::nb,nw,nx,nr,np
+   real(kr),dimension(:),allocatable::p
+
+   allocate(p(npage+50))
+   call repoz(itape)
+   call tpidio(itape,0,0,p,nb,nw)
+   call findf(mat,3,mt,itape)
+   call contio(itape,0,0,p,nb,nw)
+   call tab1io(itape,0,0,p,nb,nw)
+   nr=nint(p(5))
+   np=nint(p(6))
+   ntt=6+2*nr+2*np+npage+50
+   if (allocated(t)) deallocate(t)
+   allocate(t(ntt))
+   t(1:nw)=p(1:nw)
+   nx=nw
+   do while (nb.ne.0)
+      call moreio(itape,0,0,t(nx+1),nb,nw)
+      nx=nx+nw
+   enddo
+   deallocate(p)
+   return
+   end subroutine rdtab1
+
+   subroutine expmt1
+   !--------------------------------------------------------------------
+   ! added (DLA, IAEA, 1 Dec 2026): in the row of a derived mt1 (addmt1)
+   ! a component that is itself derived in mf33 (akxy(j,j,k)=0, e.g.
+   ! mt4 = mt51 + lump 851 in ENDF/B-VIII.1 U-238) is replaced by its
+   ! own formula, so that mt1 is given in terms of reactions with
+   ! covariance data (a derived component kept in the row has no
+   ! covariance of its own: Var(mt1) was 36 % too low in U-238).
+   !--------------------------------------------------------------------
+   ! internals
+   integer::i1,k,j,l,it
+   logical::chg
+   real(kr)::c
+   real(kr),parameter::zero=0
+
+   i1=0
+   do j=1,nmt1
+      if (mts(j).eq.1.and.mats(j).eq.0) i1=j
+   enddo
+   if (i1.eq.0) return
+   do k=1,nek
+      do it=1,10
+         chg=.false.
+         do j=1,nmt1
+            if (j.eq.i1) cycle
+            c=akxy(j,i1,k)
+            if (c.eq.zero.or.akxy(j,j,k).ne.zero) cycle
+            ! j derived in this range: substitute its formula
+            do l=1,nmt1
+               akxy(l,i1,k)=akxy(l,i1,k)+c*akxy(l,j,k)
+            enddo
+            akxy(j,i1,k)=0
+            chg=.true.
+         enddo
+         if (.not.chg) exit
+      enddo
+   enddo
+   return
+   end subroutine expmt1
+
+   subroutine covmt1(csig)
+   !--------------------------------------------------------------------
+   ! added (DLA, IAEA, 30 Nov 2026): coverage of sigma_1 (gendf) by the
+   ! mf33 partials of a derived mt1 (addmt1), per group; groups below
+   ! 99 % are listed (the mt1 covariance is underestimated there: the
+   ! reactions without mf33 have zero covariance).
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util ! provides mess
+   ! externals
+   real(kr)::csig(ngn,*)
+   ! internals
+   integer::i,j,ig,i1,nlow,ig1,ig2
+   real(kr)::s,cmn
+   character(60)::strng
+   real(kr),parameter::cmin=0.99e0_kr
+
+   i1=0
+   do i=1,nmt1
+      if (mts(i).eq.1.and.mats(i).eq.0) i1=i
+   enddo
+   if (i1.eq.0) return
+   nlow=0
+   ig1=0
+   ig2=0
+   cmn=1
+   write(nsyso,'(/'' mt1 derived: coverage of sigma1 by the mf33 '',&
+     &''partials (%)''/'' group  coverage'')')
+   do ig=1,ngn
+      s=0
+      do j=1,nc1
+         do i=1,nmt1
+            if (mts(i).eq.mt1c(j).and.mats(i).eq.0) s=s+csig(ig,i)
+         enddo
+      enddo
+      if (csig(ig,i1).gt.0) then
+         s=s/csig(ig,i1)
+         write(nsyso,'(i6,f10.3)') ig,100*s
+         if (s.lt.cmin) then
+            nlow=nlow+1
+            if (ig1.eq.0) ig1=ig
+            ig2=ig
+            cmn=min(cmn,s)
+         endif
+      endif
+   enddo
+   if (nlow.gt.0) then
+      write(strng,'(''mt1:'',i4,'' groups ('',i4,''-'',i4,&
+        &'') coverage<99%, min'',f6.1,''%'')') nlow,ig1,ig2,100*cmn
+      call mess('covmt1',strng,'mt1 covariance underestimated there')
+   endif
+   return
+   end subroutine covmt1
 
    subroutine gridd(neki)
    !--------------------------------------------------------------------
@@ -1107,7 +1885,8 @@ contains
    integer::jtop,j,ii,nx,lb,nec,iloc,nl
    integer::ik,nr,irs,ilo,ihi,ntr,nim,ixm,ider,nder
    integer::jakj,mat2,ijk,ld1,ld,mt2,nl1
-   integer::ilfs,nfs
+   integer::lres
+   integer::ilfs,nfs,ient
    real(kr)::elh,ehh
    character(60)::strng1,strng2
    integer,parameter::irmax=80
@@ -1133,13 +1912,20 @@ contains
    neni=0
    ir=0
    nmtt=nmt1
+   ! (DLA, IAEA, 30 Nov 2026)
+   ient=0
+   do i=1,nmtmax
+      mzap(i)=0
+      mlfs(i)=0
+      c2zap(i)=0
+   enddo
    call repoz(nendf)
    call tpidio(nendf,0,0,scr,nb,nw)
 
    if (mfcov.eq.34) then
    !--get ltt, lct and (maybe) transition energy, eltt4, between
    !  Legendre and probability distribution representations.
-      call findf(matd,4,2,nendf)
+      call findf(matd,4,mt34,nendf)
       call contio(nendf,0,0,scr,nb,nw)
       ltt4=l2h
       call contio(nendf,0,0,scr,nb,nw)
@@ -1160,6 +1946,11 @@ contains
    ld1=0
    mat2=0
    mt2=0
+   ! modified (DLA, IAEA, 30 Nov 2026): mf34 order and frames
+   nl34=0
+   lct11=-1
+   lctlo=99
+   lcthi=-1
 
    !--loop over sections.
   110 continue
@@ -1168,7 +1959,11 @@ contains
       deallocate(scr)
       go to 610
    endif
-   if (mfcov.eq.34 .and. mth.ne.2) then
+   ! modified (DLA, IAEA, 1 Dec 2026): mf34 reaction mt34
+   if (mfcov.eq.34 .and. mth.gt.0 .and. mth.lt.mt34) then
+     call tosend(nendf,0,0,scr)
+     go to 110
+   elseif (mfcov.eq.34 .and. mth.ne.mt34) then
      call tofend(nendf,0,0,scr)
      go to 450
    elseif (mfcov.eq.34) then
@@ -1183,18 +1978,24 @@ contains
    else
       nsub=n2h  !NMT1 in the manual
       if (mfcov.eq.40) then
+         ! modified (DLA, IAEA, 30 Nov 2026): the ns subsections (final
+         ! states) are read in the loop below, each one a reaction entry
+         ! (mts, mzap=izap, mlfs=lfs); only the first one was read and
+         ! the CONT of the second one was taken as a sub-subsection.
          za=c1h
          nfs=n1h
          nsub=1
-         call contio(nendf,0,0,scr,nb,nw)
-         lfs=l2h
-         izap=10*l1h+l2h
+         if (nfs.gt.1.and.iread.ne.0) call error('gridd',&
+           'mf40 with several final states (ns>1) needs iread=0',' ')
       endif
    endif
    if (nsub.eq.0) go to 410
    if (iread.ne.1) go to 130
    do 120 i=1,nmt
-      if (mth.eq.mts(i)) go to 160
+      if (mth.eq.mts(i)) then
+         ient=i
+         go to 160
+      endif
   120 continue
    go to 420
   130 continue
@@ -1211,6 +2012,7 @@ contains
    mats(nmt)=0
    mts(nmt)=mth
    mzap(nmt)=izap
+   ient=nmt
   160 continue
 
    !--angular distribution covariances
@@ -1221,12 +2023,29 @@ contains
       mt2=l2h   !MT1  in the manual
       nl=n1h
       nl1=n2h
+      nl34=nl  ! (DLA, IAEA, 30 Nov 2026)
       nsub=nl*nl1
       if (mth.eq.mt2) nsub=nl*(nl+1)/2
    endif
 
    !--loop over subsections
    do 310 ilfs=1,nfs
+   if (mfcov.eq.40) then
+      ! subsection [QM QI IZAP LFS 0 NL] (DLA, IAEA, 30 Nov 2026)
+      call contio(nendf,0,0,scr,nb,nw)
+      if (ilfs.gt.1) then
+         nmt=nmt+1
+         nmt1=nmt1+1
+         if (nmt1.gt.nmtmax)&
+           call error('gridd','too many reaction types.',' ')
+         mats(nmt)=0
+         mts(nmt)=mth
+         ient=nmt
+      endif
+      mzap(ient)=l1h
+      mlfs(ient)=l2h
+      nsub=n2h
+   endif
    do 300 isub=1,nsub
    if (mfcov.ne.35) call contio(nendf,0,0,scr,nb,nw)
    if (mfcov.eq.34.and.mth.eq.0) go to 110
@@ -1237,6 +2056,16 @@ contains
       ld=l1h    !L1  in the manual
       ld1=l2h   !L11 in the manual
       lct34=n1h
+      ! modified (DLA, IAEA, 30 Nov 2026): keep the frames
+      if (ld.eq.1.and.ld1.eq.1) lct11=lct34
+      if (ld.ge.1.and.ld1.ge.1) then
+         ! resolved frame (lct=0: as mf4)
+         lres=lct34
+         if (lres.eq.0) lres=lct4
+         if (lres.ne.1) lres=2
+         lctlo=min(lctlo,lres)
+         lcthi=max(lcthi,lres)
+      endif
       ni=n2h
       nc=0
       go to 290
@@ -1246,6 +2075,12 @@ contains
    else
       mat1=l1h
       mt1=l2h
+      ! sub-subsection [XMF1 XLFS1 MAT1 MT1 NC NI]: xmf1=0 (or 10) is
+      ! an mf10 cross section; mf3 partners are not coded
+      ! (DLA, IAEA, 30 Nov 2026)
+      if (mfcov.eq.40.and.nint(c1h).ne.0.and.nint(c1h).ne.10)&
+        call error('gridd','mf40 covariance with an mf3 reaction',&
+        '(xmf1=3) is not coded')
    endif
    if (mt1.eq.0) call error('gridd','illegal mt1=0.',' ')
    if (iread.gt.0) go to 161
@@ -1305,7 +2140,8 @@ contains
       continue
       if (iok.eq.0) go to 210
       if (mfcov.eq.34) then
-         if (ld.gt.legord.or.ld1.gt.legord) go to 210
+         ! modified (DLA, IAEA, 30 Nov 2026): all orders up to lmxp
+         if (ld.gt.lmxp.or.ld1.gt.lmxp) go to 210
       endif
       nt=2
       call merge(scr(1),nt,nxmax,eni,neni,nenimx,ndig,zero,zero)
@@ -1374,12 +2210,18 @@ contains
       enddo
       if (iok.eq.0) go to 350
       if (mfcov.eq.34) then
-         if (ld.gt.legord.or.ld1.gt.legord) go to 350
+         ! modified (DLA, IAEA, 30 Nov 2026): all orders up to lmxp
+         if (ld.gt.lmxp.or.ld1.gt.lmxp) go to 350
       endif
       nx=n2h
       if (nx.gt.nxmax) call error('gridd','nx is too large',&
             'increase nxmax')
       lb=l2h
+      ! added (DLA, IAEA, 30 Nov 2026): lb=9 (ENDF-6 2023, short-range
+      ! variance ~ 1 - dE_j/dE_k) cannot be summed over union groups;
+      ! not coded (no evaluation uses it at present).
+      if (lb.eq.9) call error('gridd','lb=9 is not coded',&
+        'in NJOY2016-IAEA/NDS (ENDF-6 short-range variance)')
       if (lb.lt.5.or.lb.eq.8) then
          do i=1,nx
             x(i)=scr(2*i+5)
@@ -1782,7 +2624,11 @@ contains
    integer::ifloc,nlt,nk,nlt1,locl,lend,loclp4,loclp6
    integer::l2,m,m2,jgend,ih,ibase,ij,kmtb,isrrr,namx
    integer::mat2,mt2,nlg1,nlg2,ld,ld1,izap,izero,ifoundmf34
-   real(kr)::eg,xcv,time,de,flux,dne
+   integer::lctb,n0blk,nskblk,nusblk
+   integer::ib,lx,lx1
+   integer::nfs40,ifs40,lfs40,lfs1,nmatch
+   real(kr)::eg,xcv,time,de,flux,dne,sx
+   real(kr),dimension(:),allocatable::f31,s31,v31
    character(70)::strng,strng2
    integer,parameter::locm=100
    integer::loc(locm)
@@ -1796,6 +2642,10 @@ contains
    !--initialize
    ifoundmf34=0
    izero=0
+   lctb=0
+   n0blk=0
+   nskblk=0
+   nusblk=0
    nscr2=13
    if (ngout.lt.0) nscr2=-nscr2
    nscr1=11*imode
@@ -1816,7 +2666,7 @@ contains
    mt2=0
    nl=0
    ! skip over energy group bounds on ngout
-   call rdgout(ngout,matd,mfd,mtd,izero,b,egt)
+   call rdgout(ngout,matd,mfd,mtd,izero,izero,b,egt)
    if (mtd.gt.nwi)&
      call error('covcal','storage exceeded in egt.',' ')
    deallocate(egt)
@@ -1829,6 +2679,24 @@ contains
    if (mfcov.eq.34) then
       allocate(alp1(nunion))
       allocate(alp2(nunion))
+      ! (DLA, IAEA, 30 Nov 2026) lab mu-bar covariance accumulator
+      if (allocated(covsum)) deallocate(covsum)
+      allocate(covsum(nunion,nunion))
+      covsum=0
+      ! legord>1: union blocks (L,L1), L<=L1 (DLA, IAEA, 1 Dec 2026)
+      if (nlab34.gt.0) then
+         if (allocated(covl34)) deallocate(covl34)
+         allocate(covl34(nunion,nunion,nlab34*(nlab34+1)/2))
+         covl34=0
+         ! il0=1 (DLA, IAEA, 1 Dec 2026)
+         if (allocated(covz34)) deallocate(covz34)
+         if (il0.ge.1) then
+            allocate(covz34(nunion,nunion,nlab34))
+            covz34=0
+         endif
+         z00m34=0
+         nz034=0
+      endif
    endif
    if (mfcov.eq.35) then
       namx=max(npage+6,ncovl)
@@ -1840,9 +2708,65 @@ contains
    mfd=3
    mtd=-1
    ! store flux array for later use
-   call rdgout(ngout,matd,mfd,mtd,izero,b,flx)
+   call rdgout(ngout,matd,mfd,mtd,izero,izero,b,flx)
    nsc=0
-   call rdsig(matd,izero,izero,b,scr)
+   call rdsig(matd,izero,izero,izero,b,scr)
+   ! mfcov=31: union-group sigma_f from the nu-bar records, for the
+   ! weight sigma_f*phi of nu-bar (it was phi) (DLA, IAEA, 1 Dec 2026)
+   if (mfcov.eq.31) then
+      if (allocated(sfu31)) deallocate(sfu31)
+      allocate(sfu31(nunion+1))
+      sfu31=0
+      do i=1,nga
+         if (iga(i).eq.452.or.iga(i).eq.455.or.iga(i).eq.456) then
+            irdnf=1
+            call rdsig(matd,iga(i),izero,izero,b,sfu31)
+            irdnf=0
+            exit
+         endif
+      enddo
+      sx=0
+      do jg=1,nunion
+         sx=max(sx,sfu31(jg))
+      enddo
+      if (sx.le.zero) call error('covcal','no sigma_f in the nu-bar'//&
+        ' records',' ')
+      if (allocated(wsf31)) deallocate(wsf31)
+      allocate(wsf31(nunion))
+      do jg=1,nunion
+         wsf31(jg)=flx(jg)*sfu31(jg)
+      enddo
+      ! gendf and pendf: the weight inside the gendf groups from the
+      ! pendf sigma_f (the gendf sigma_f is flat in each of its groups)
+      if (igd31.eq.1.and.npend.ne.0) then
+         allocate(f31(nunion),s31(nunion),v31(nunion))
+         if (allocated(vnu31)) deallocate(vnu31)
+         if (allocated(sfp31)) deallocate(sfp31)
+         allocate(vnu31(nunion,3),sfp31(nunion))
+         vnu31=0
+         do i=1,nga
+            k=0
+            if (iga(i).eq.452) k=1
+            if (iga(i).eq.455) k=2
+            if (iga(i).eq.456) k=3
+            if (k.eq.0) cycle
+            call nuint(iga(i),f31,s31,v31)
+            do jg=1,nunion
+               vnu31(jg,k)=v31(jg)
+               sfp31(jg)=s31(jg)
+            enddo
+         enddo
+         do jg=1,nunion
+            wsf31(jg)=sfp31(jg)
+         enddo
+         deallocate(f31,s31,v31)
+         call mess('covcal','mfcov=31: group nu-bar from the gendf tape,',&
+           'weight sigma_f*phi inside the groups from the pendf tape')
+         call mess('covcal','the errorr weight function (iwt) and the'//&
+           ' temperature',&
+           'must be those of the groupr run that made the gendf tape')
+      endif
+   endif
 
    !--temporary patch for missing mf33
    if (mf33.eq.0.and.mfcov.eq.33) then
@@ -1877,36 +2801,34 @@ contains
    if (mth.eq.0) go to 140
    if (mfh.lt.mfcov) go to 140
    if (mfh.gt.mfcov) go to 700
-   if (mfcov.eq.34 .and. mth.ne.2) go to 700
+   ! modified (DLA, IAEA, 1 Dec 2026): mf34 reaction mt34
+   if (mfcov.eq.34 .and. mth.lt.mt34) then
+      call tosend(nendf,0,0,scr)
+      go to 140
+   endif
+   if (mfcov.eq.34 .and. mth.ne.mt34) go to 700
    if (iverf.eq.4) then
       nl=l2h
    else if (iverf.gt.4) then
       nl=n2h
    endif
    izap=0
+   lfs40=0
+   lfs1=0
    if (mfcov.eq.34) then
       nl=1
    else if (mfcov.eq.35) then
       nl=n1h
    else if (mfcov.eq.40) then
+      ! modified (DLA, IAEA, 30 Nov 2026): ns subsections (final
+      ! states), read at label 175 (n1h is ns, not the number of
+      ! sub-subsections; the CONT of the second subsection was read as
+      ! a sub-subsection).
       za=c1h
       awr=c2h
-      nl=n1h
-      call contio(nendf,0,0,scr,nb,nw)
-      if (l1h.eq.0) then
-         write(strng,'(''WARNING!  izap=0 for mf40, mt'',i3,&
-                      &'' is nonstandard'')')mth
-         if (l2h.eq.0) then
-            write(strng2,'(''if produced, covr plot title will '',&
-                          &''be ambiguous'')')
-            call mess('covcal',strng,strng2)
-         else
-            write(strng2,'(''covcal may skip this mt, or covr '',&
-                          &''plot title will be ambiguous'')')
-            call mess('covcal',strng,strng2)
-         endif
-      endif
-      izap=10*l1h+l2h
+      nfs40=n1h
+      ifs40=0
+      nl=1
    endif
 
    ! ignore components of a lumped reaction
@@ -1923,15 +2845,35 @@ contains
       za=c1h
       awr=c2h
    endif
+   !--mf40: next subsection [QM QI IZAP LFS 0 NL] (DLA, IAEA, 30 Nov 2026)
+  175 continue
+   if (mfcov.eq.40) then
+      call contio(nendf,0,0,scr,nb,nw)
+      ifs40=ifs40+1
+      izap=l1h
+      lfs40=l2h
+      nl=n2h
+      if (izap.eq.0) then
+         write(strng,'(''WARNING!  izap=0 for mf40, mt'',i3,&
+                      &'' lfs'',i3,'' is nonstandard'')') mth,lfs40
+         call mess('covcal',strng,'covr plot title will be ambiguous')
+      endif
+   endif
    nmts=nmts+1
    if (mts(nmts).ne.mth) call error('covcal',&
      'mfcov mt found not equal to input mt.',' ')
+   if (mfcov.eq.40) then
+      if (mzap(nmts).ne.izap.or.mlfs(nmts).ne.lfs40) call error('covcal',&
+        'mf40 subsection not equal to the gridd one.',' ')
+   endif
    if (mfcov.eq.34) then
       call contio(nendf,0,0,scr,nb,nw)
       mat2=l1h
       mt2=l2h
-      nlg1=min(n1h,legord)
-      nlg2=min(n2h,legord)
+      ! the scratch section holds one matrix, the (1,1) one (mt251),
+      ! whatever legord (DLA, IAEA, 1 Dec 2026)
+      nlg1=min(n1h,1)
+      nlg2=min(n2h,1)
       nl=nlg1*(nlg2+1)/2
       b(1)=za
       b(2)=awr
@@ -1944,8 +2886,12 @@ contains
       b(1)=za
       b(2)=awr
       b(3)=0
+      ! mf40: lfs of the subsection in l1 (DLA, IAEA, 30 Nov 2026)
+      if (mfcov.eq.40) b(3)=lfs40
       b(4)=nl
       b(5)=0
+      ! mf40: reaction entry of the subsection in n1
+      if (mfcov.eq.40) b(5)=nmts
       b(6)=nunion
    endif
    call contio(0,0,nscr1,b,nb,nw)
@@ -1954,7 +2900,11 @@ contains
       if (mfcov.eq.35) then
          call rdchi(math,b,sig)
       else
-         call rdsig(math,mth,izap,b,sig)
+         call rdsig(math,mth,izap,lfs40,b,sig)
+         ! mfcov=31, gendf and pendf: nu-bar inside the gendf groups
+         ! from mf1 (DLA, IAEA, 1 Dec 2026)
+         if (mfcov.eq.31.and.igd31.eq.1.and.npend.ne.0.and.&
+           (mth.eq.452.or.mth.eq.455.or.mth.eq.456)) call nu31(mth,sig)
       endif
    else
       call lumpxs(mtl,mtl,sig,sig1,b,scr2)
@@ -1975,6 +2925,7 @@ contains
          mt1=mt2
          ld=l1h
          ld1=l2h
+         lctb=n1h  ! (DLA, IAEA, 30 Nov 2026)
          nc=0
          ni=n2h
       else
@@ -1982,19 +2933,57 @@ contains
          mt1=l2h
          nc=n1h
          ni=n2h
+         ! mf40: final state of the second reaction (xlfs1)
+         ! (DLA, IAEA, 30 Nov 2026)
+         if (mfcov.eq.40) lfs1=nint(c2h)
       endif
       if (mt1.eq.0) call error('covcal','illegal mt1=0.',' ')
    endif
    if (ni.gt.locm) call error('covcal','storage exceeded in loc.',' ')
    iok=1
+   if (mfcov.eq.40) then
+      ! mf40: the second reaction is (mat1,mt1,xlfs1); the subsection
+      ! itself when they are its own (several subsections of one mt
+      ! may have the same lfs and different izap, e.g. IRDFF-II mt5);
+      ! otherwise the first match, with a message if it is not unique
+      ! (DLA, IAEA, 30 Nov 2026)
+      if (mat1.eq.0.and.mt1.eq.mth.and.lfs1.eq.lfs40) then
+         kmt1=nmts
+         go to 220
+      endif
+      kmt1=0
+      nmatch=0
+      do i=1,nmt1
+         if (mt1.eq.mts(i).and.mat1.eq.mats(i).and.mlfs(i).eq.lfs1) then
+            nmatch=nmatch+1
+            if (kmt1.eq.0) kmt1=i
+         endif
+      enddo
+      if (nmatch.gt.1) then
+         write(strng,'(''mt'',i4,'' lfs'',i3,'' with mt1'',i4,'' lfs1'',&
+           &i3,'' is ambiguous'')') mth,lfs40,mt1,lfs1
+         call mess('covcal',strng,'first subsection with mt1, lfs1 used')
+      endif
+      if (kmt1.gt.0) go to 220
+      kmt1=nmt1
+      go to 215
+   endif
    do 210 i=1,nmt1
    kmt1=i
    if (mt1.eq.mts(i).and.mat1.eq.mats(i)) go to 220
   210 continue
+  215 continue
    ! covariance matrix for mat1-mt1 is present in mfcov, but is
    ! not wanted by user.  flag this by setting iok=0, and later
    ! write a null matrix on the output file.
    iok=0
+   ! (DLA, IAEA, 1 Dec 2026) message for the cross-material ones (e.g.
+   ! FENDL-3.2 U-235 mf31/452 with mat1 = ENDF/B-V mat numbers)
+   if (mat1.ne.0.and.mat1.ne.matd) then
+      write(strng,'(''mt'',i4,'' with mat1'',i5,'' mt1'',i4,&
+        &'' not requested'')') mth,mat1,mt1
+      call mess('covcal',strng,'(iread=2, card 10): ignored')
+   endif
 
    !--if necessary, redefine mat1 and mt1
   220 continue
@@ -2024,7 +3013,8 @@ contains
          enddo
          if (iok.ne.0) then
             if (mfcov.eq.34) then
-               if (ld.gt.legord.or.ld1.gt.legord) cycle
+               ! modified (DLA, IAEA, 30 Nov 2026)
+               if (ld.gt.lmxp.or.ld1.gt.lmxp) cycle
             endif
             if (lty.gt.0.and.lty.lt.4) call stand(li,l,loc,lty,scr)
          endif
@@ -2053,8 +3043,14 @@ contains
    enddo
    locli=loc(li)+5
    if (mfcov.eq.35) then
-      call sumchk(scr(loc(li)))
-      call covbin(scr(loc(li)))
+      ! modified (DLA, IAEA, 1 Dec 2026): the zero-sum test (and its
+      ! messages) only for the subsection that is output (ifissp)
+      if (il.eq.ifissp) then
+         call sumchk(scr(loc(li)))
+         call covbin(scr(loc(li)),1)
+      else
+         call covbin(scr(loc(li)),0)
+      endif
    endif
    do i=1,np
       scr(i+locli)=sigfig(scr(i+locli),ndig,0)
@@ -2063,14 +3059,46 @@ contains
   320 continue
    if (iok.eq.0) go to 600
    if (mfcov.eq.34) then
-      if (.not.(ld.eq.legord.and.ld1.eq.ifissp)) go to 650
-      ifoundmf34=1
+      ! modified (DLA, IAEA, 30 Nov 2026): all the l,l1>=1
+      ! sub-subsections in the frame of the (1,1) one contribute to
+      ! the lab mu-bar covariance (cm: c_l=U_1l*a_l, l<=lmx34; lab:
+      ! (1,1) only); l=0 blocks (mf33-mf34 cross terms) not processed.
+      if (ld.eq.1.and.ld1.eq.1) ifoundmf34=1
+      if (lctb.eq.0) then
+         lctb=lct4
+         if (lctb.ne.1) lctb=2
+      endif
+      if ((ld.eq.0.or.ld1.eq.0).and.il0.eq.0) then
+         n0blk=n0blk+1
+         go to 650
+      endif
+      ! il0=1: the l=0 blocks of the frame of (1,1) are processed
+      ! ((0,0): only checked) (DLA, IAEA, 1 Dec 2026)
+      if (ld.eq.0.or.ld1.eq.0) then
+         if (ld1.gt.lmx34.or.lctb.ne.lfr34) then
+            nskblk=nskblk+1
+            go to 650
+         endif
+         nz034=nz034+1
+         go to 829
+      endif
+      if (ld.gt.lmx34.or.ld1.gt.lmx34.or.lctb.ne.lfr34) then
+         nskblk=nskblk+1
+         go to 650
+      endif
+      nusblk=nusblk+1
    endif
+  829 continue
 
    !--retrieve sigma for mt1, either from ngout or sig.
    if (kmt1.ne.nmts) then
-      if (mt1.lt.851.or.mt1.gt.870) then
-         call rdsig(mat1,mt1,izero,b,sig1)
+      if (mfcov.eq.40) then
+         ! (DLA, IAEA, 30 Nov 2026)
+         call rdsig(mat1,mt1,mzap(kmt1),mlfs(kmt1),b,sig1)
+      else if (mt1.lt.851.or.mt1.gt.870) then
+         call rdsig(mat1,mt1,izero,izero,b,sig1)
+         if (mfcov.eq.31.and.igd31.eq.1.and.npend.ne.0.and.mat1.eq.0.and.&
+           (mt1.eq.452.or.mt1.eq.455.or.mt1.eq.456)) call nu31(mt1,sig1)
       else
          call lumpxs(mt1,mtl,sig,sig1,b,scr2)
       endif
@@ -2083,6 +3111,15 @@ contains
    if (mfcov.eq.34) then
       call rdlgnd(nscr4,matd,mth,ld,b,alp1)
       call rdlgnd(nscr4,matd,mt1,ld1,b,alp2)
+      ! legord>1: cov(jh) is the relative covariance R(jg,jh) of the
+      ! sub-subsection; the coefficients are applied when accumulated
+      ! (DLA, IAEA, 1 Dec 2026)
+      if (nlab34.gt.0) then
+         do jg=1,nunion
+            alp1(jg)=1
+            alp2(jg)=1
+         enddo
+      endif
    endif
 
    !--generate covariance matrix using specified laws.
@@ -2104,6 +3141,14 @@ contains
    else if (mfcov.eq.35.and.lb.ne.7) then
       write(strng,'("unpermitted for lb=",i2)') lb
       call error('covcal',strng,'in mf=35.')
+   endif
+   ! (DLA, IAEA, 1 Dec 2026) legord>1 is coded for the relative lb=1,
+   ! 2, 5 and 6 (all the mf34 data of the evaluated libraries are
+   ! lb=5 or 6); lb=0 and 8 (absolute) would need the coefficients
+   ! U_lk without a_k
+   if (mfcov.eq.34.and.nlab34.gt.0.and.(lb.eq.0.or.lb.eq.8)) then
+      write(strng,'(''mf34 lb='',i2,'' with legord>1'')') lb
+      call error('covcal',strng,'not coded (only lb=1,2,5,6)')
    endif
    if (ltyi.eq.0) go to 345
    if (ltyi.lt.1.or.ltyi.gt.3.or.&
@@ -2310,6 +3355,61 @@ contains
   510 continue
   520 continue
 
+   !--mf34: accumulate cov_lab (DLA, IAEA, 30 Nov 2026).  cov(jh) is
+   !--cov(a_ld(jg),a_ld1(jh)) times U_1ld*U_1ld1; for ld.ne.ld1 the
+   !--symmetric term cov(a_ld1(jg'),a_ld(jh')) is added transposed.
+   if (mfcov.eq.34.and.nlab34.eq.0) then
+      do ih=1,nunion
+         covsum(ih,jg)=covsum(ih,jg)+cov(ih)
+         if (ld.ne.ld1) covsum(jg,ih)=covsum(jg,ih)+cov(ih)
+      enddo
+      go to 570
+   endif
+   !--legord>1 (DLA, IAEA, 1 Dec 2026): cov(ih) = R_k,k1(jg,ih) of the
+   !--sub-subsection (k,k1)=(ld,ld1); with b_L(u) = sum_k c(L,k,u)
+   !--eps_k(u) (clab34; L=1 gives mt251 as above):
+   !--  cov(b_L(jg),b_L1(ih)) += c(L,k,jg) c(L1,k1,ih) R
+   !--and for k.ne.k1 the transposed term
+   !--  cov(b_L(ih),b_L1(jg)) += c(L,k1,ih) c(L1,k,jg) R,
+   !--stored as covl34(column,row,block), blocks L<=L1.
+   !--il0=1: (0,k1) gives cov(a_0(jg),b_L1(ih)) += c(L1,k1,ih) R, the
+   !--magnitude a_0 (relative) being the same in both frames; (0,0) is
+   !--only checked (null by convention) (DLA, IAEA, 1 Dec 2026)
+   if (mfcov.eq.34.and.(ld.eq.0.or.ld1.eq.0)) then
+      do ih=1,nunion
+         if (cov(ih).eq.zero) cycle
+         if (ld1.eq.0) then
+            if (abs(cov(ih)).gt.z00m34) z00m34=abs(cov(ih))
+         else
+            do lx1=1,nlab34
+               covz34(ih,jg,lx1)=covz34(ih,jg,lx1)+&
+                 clab34(lx1,ld1,ih)*cov(ih)
+            enddo
+         endif
+      enddo
+      go to 570
+   endif
+   if (mfcov.eq.34) then
+      do ih=1,nunion
+         if (cov(ih).eq.zero) cycle
+         covsum(ih,jg)=covsum(ih,jg)+&
+           clab34(1,ld,jg)*clab34(1,ld1,ih)*cov(ih)
+         if (ld.ne.ld1) covsum(jg,ih)=covsum(jg,ih)+&
+           clab34(1,ld1,ih)*clab34(1,ld,jg)*cov(ih)
+         ib=0
+         do lx=1,nlab34
+            do lx1=lx,nlab34
+               ib=ib+1
+               covl34(ih,jg,ib)=covl34(ih,jg,ib)+&
+                 clab34(lx,ld,jg)*clab34(lx1,ld1,ih)*cov(ih)
+               if (ld.ne.ld1) covl34(jg,ih,ib)=covl34(jg,ih,ib)+&
+                 clab34(lx,ld1,ih)*clab34(lx1,ld,jg)*cov(ih)
+            enddo
+         enddo
+      enddo
+      go to 570
+   endif
+
    !--write one row of the covariance matrix on scratch tape.
    jgend=0
    do ih=1,nunion
@@ -2328,6 +3428,12 @@ contains
    else
       b(1)=0
       b(2)=0
+      ! mf40: entry of the second reaction in c1, xlfs1 in c2
+      ! (DLA, IAEA, 30 Nov 2026)
+      if (mfcov.eq.40) then
+         b(1)=kmt1
+         b(2)=lfs1
+      endif
    endif
    b(3)=mat1
    b(4)=mt1
@@ -2339,6 +3445,9 @@ contains
       ic=ic+1
       if (mfcov.eq.34) then
          b(ic)=cov(ij)*(sig(jg)*flx(jg))*(sig1(ij)*flx(ij))
+      else if (mfcov.eq.31) then
+         ! weight sigma_f*phi (DLA, IAEA, 1 Dec 2026)
+         b(ic)=cov(ij)*wsf31(jg)*wsf31(ij)
       else
          b(ic)=cov(ij)*flx(jg)*flx(ij)
       endif
@@ -2363,6 +3472,7 @@ contains
    mfh=mfcov
    b(1)=0
    b(2)=0
+   if (mfcov.eq.40) b(2)=lfs1  ! (DLA, IAEA, 30 Nov 2026)
    b(3)=mat1
    b(4)=mt1
    b(5)=1
@@ -2374,7 +3484,71 @@ contains
    !--close loop over subsections of mfcov
   650 continue
   660 continue
+   !--mf34: write the lab mu-bar covariance as the (1,1) matrix
+   !--(DLA, IAEA, 30 Nov 2026)
+   if (mfcov.eq.34.and.ifoundmf34.eq.1) then
+      do jg=1,nunion
+         jgend=0
+         do ih=1,nunion
+            if (covsum(ih,jg).ne.zero) jgend=ih
+         enddo
+         if (jgend.eq.0.and.jg.lt.nunion) cycle
+         if (jgend.eq.0) jgend=1
+         mfh=mfcov
+         math=matd
+         mth=mts(nmts)
+         b(1)=1
+         b(2)=1
+         b(3)=mat1
+         b(4)=mt1
+         b(5)=jgend
+         b(6)=jg
+         ibase=6
+         ic=ibase
+         do ij=1,jgend
+            ic=ic+1
+            if (npend.ne.0) then
+               b(ic)=covsum(ij,jg)*wunion(jg)*wunion(ij)
+            else
+               b(ic)=covsum(ij,jg)*(sig(jg)*flx(jg))*(sig(ij)*flx(ij))
+            endif
+            if ((ic-ibase).ge.npage.or.ij.eq.jgend) then
+               if (ibase.ne.0) then
+                  call listio(0,0,nscr1,b,nb,ic)
+                  ibase=0
+                  ic=0
+               else
+                  call moreio(0,0,nscr1,b,nb,ic)
+                  ic=0
+               endif
+            endif
+         enddo
+      enddo
+      if (lfr34.eq.1) then
+         write(nsyso,'(/'' mf34/mt'',i2.2,'' sub-subsections used for'',&
+           &'' mt'',i3,'':'',i3,'' (lab, l=l1=1)'')') mt34,mto34,nusblk
+      else
+         write(nsyso,'(/'' mf34/mt'',i2.2,'' sub-subsections used for'',&
+           &'' mt'',i3,'':'',i3,'' (cm, l,l1 = 1 to'',i3,'')'')')&
+           mt34,mto34,nusblk,lmx34
+      endif
+      if (n0blk.gt.0) write(nsyso,'('' l=0 sub-subsections not'',&
+        &'' processed (mf33-mf34 cross terms):'',i3)') n0blk
+      ! (DLA, IAEA, 1 Dec 2026)
+      if (nz034.gt.0) write(nsyso,'('' l=0 sub-subsections processed'',&
+        &'' (il0=1, blocks (0,l) of mt'',i3,''):'',i3,&
+        &''; largest |(0,0)| value'',1p,e10.3,'' (null by convention)'')')&
+        mtl34,nz034,z00m34
+      if (nskblk.gt.0.and.lfr34.eq.1) write(nsyso,'('' lab'',&
+        &'' sub-subsections with l or l1 > 1 (not needed for'',&
+        &'' mu-bar):'',i3)') nskblk
+      if (nskblk.gt.0.and.lfr34.eq.2) write(nsyso,'('' sub-subsections'',&
+        &'' ignored (other frame or l >'',i3,''):'',i3)') lmx34,nskblk
+   endif
    call asend(0,nscr1)
+   ! mf40: next subsection, written as its own scratch section
+   ! (DLA, IAEA, 30 Nov 2026)
+   if (mfcov.eq.40.and.ifs40.lt.nfs40) go to 175
 
    !--check if we found the MF34 l,l1 sub-subsection
    if (mfcov.eq.34.and.ifoundmf34.eq.0) then
@@ -2411,6 +3585,7 @@ contains
    if (mfcov.eq.34) then
       deallocate(alp1)
       deallocate(alp2)
+      if (allocated(covsum)) deallocate(covsum)
    endif
    deallocate(b)
    ! call closz(nscr2)  !leave open for covout.
@@ -2429,10 +3604,12 @@ contains
    !                   and the triangular covariance matrix elements).
    !--------------------------------------------------------------------
    use util ! provides error,mess
+   use endf ! provides mth
    ! externals
    real(kr)::covl(*)
    ! internals
-   integer::isym,lb,ibase,ne,ne1,i,j,is
+   character(60)::strng
+   integer::isym,lb,ibase,ne,ne1,i,j,is,mtx
    real(kr)::sumt
    real(kr),dimension(:),allocatable::rcs,spc
    real(kr),parameter::stst=1.0e-5_kr
@@ -2478,21 +3655,27 @@ contains
 
    !--get multigroup spectrum integrals on the covariance matrix
    !--energy grid (needed for zero-sum rule test).
-   call spcint(covl,spc,ne1)
+   ! modified (DLA, IAEA, 1 Dec 2026): spectrum at efmean (the one used
+   ! for the relative covariances), not at the first incident energy
+   ! of mf5 at or above e1 of the subsection
+   mtx=mth
+   call spcint(mtx,efmean,ne1,covl(7),spc)
 
    !--perform zero-sum test on the covariance matrix and apply
    !--correction if needed.
+   ! modified (DLA, IAEA, 1 Dec 2026): |S_k|/Y_k (ENDF-102 eq. 35.1),
+   ! all the ne1 rows; negative row sums and the last row were not
+   ! tested, and Y_k=0 gave a division by zero
    is=0
-   i=1
-   do while (is.eq.0.and.i.lt.ne1)
-      if ((rcs(i)/spc(i)).gt.stst) is=is+1
-      i=i+1
+   do i=1,ne1
+      if (abs(rcs(i)).gt.stst*spc(i)) is=is+1
    enddo
    if (is.eq.0) then
       call mess('sumchk','zero-sum test passed',' ')
    else
-      call mess('sumchk','zero-sum test failed',&
-                'applying normalization correction')
+      write(strng,'(''zero-sum test failed in'',i4,'' of'',i4,&
+        &'' rows'')') is,ne1
+      call mess('sumchk',strng,'applying normalization correction')
       ibase=ne+6
       do i=1,ne1
          do j=i,ne1
@@ -2514,231 +3697,298 @@ contains
 
    end subroutine sumchk
 
-   subroutine spcint(covm,spc,ne1)
+   subroutine spcint(mtt,ein,ne1,eb,spc)
    !-------------------------------------------------------------------
-   ! routine to obtain the spectrum from the input tape (nendf2) and
-   ! compute multigroup integrals on the covariance matrix energy grid
-   !  covm(1:ncovl)  = mf35 list record (header, matrix energy grid
-   !                   and the triangular covariance matrix elements).
+   ! Integrate the normalized secondary energy distribution of
+   ! reaction mtt (MF5, or MF6 when MF5 is absent) at the incident
+   ! energy ein over the ne1 bins eb(1..ne1+1); the data are read from
+   ! the copy of the material on nendf2.
    !
-   ! the spectrum is read from either file5 or file6.  if from file5
-   ! can use intega directly since the data are in a tab1 record.  if
-   ! from file6 must convert the list record into an equivalent tab1
-   ! before using intega for the integration.
-   !
-   ! in this initial version, only support file5, lf=1 and file6,
-   ! law=lang=1.
+   ! Rewritten (DLA, IAEA, 1 Dec 2026): the lanl
+   ! routine used the first incident energy at or above the lower limit
+   ! of the covariance subsection instead of ein, read the MF5
+   ! subsections k>1 from a wrong position (the incident energies of
+   ! subsection k after the match were not skipped), and in the MF6
+   ! branch took the items of the LIST records shifted by one with a
+   ! wrong stride (only nep/(na+2) points) and only the first incident
+   ! energy; MF6 LAW=7 was not coded.  No real evaluated file uses the
+   ! MF5 NK>1 and MF6 LAW=1 branches (MF35 is given for MT18 with MF5
+   ! LF=1, NK=1 in ENDF/B-VIII.1, JEFF-4.0, JENDL-5 and TENDL-2025);
+   ! LAW=7 is used by FENDL-3.2 U-235 and U-238.  The ENDF-6 manual
+   ! (ENDF-102, chapters 5, 6 and 35) and the endf-parserpy recipes
+   ! were followed.
+   !  - MF5: NK subsections LF=1, weighted with p_k(ein)
+   !  - MF6: first subsection ZAP=1, JP=0, angle-integrated:
+   !         LAW=1 f0(E') (ND discrete lines added to their bins);
+   !         LAW=7 f(mu,E') integrated over mu (FENDL-3.2 U-235, U-238)
+   !  - between incident energies: interpolation of the bin integrals
+   !    with the TAB2 law (exact for INT=1,2)
    !-------------------------------------------------------------------
    use util ! provides error,mess
-   use endf ! provides intega,terpa
+   use endf ! provides intega,terpa,terp1
    ! externals
-   integer::ne1
-   real(kr)::covm(*),spc(ne1)
+   integer::mtt,ne1
+   real(kr)::ein,eb(ne1+1),spc(ne1)
    ! internals
    character(60)::strng
-   integer,parameter::nnw=10000
-   integer::mtt,mf56,nk
-   integer::i,nb,nw,k,lf,nr1,nr2,np1,np2,ib,ib2,iloop,ibx,nr12,np12
-   integer::ir,ip,idis,izap,law,lang,lep,ib2x,na,nep,indx1,nnk,nd
-   real(kr)::esp,pe,enext,elow,ehigh,aaa
-   real(kr),dimension(:),allocatable::scr3
-   real(kr),dimension(:),allocatable::b
+   integer,parameter::nnw=500000
+   integer::mf56,nk,k,lf,nb,nw,ib,ne,nr2,ie,i,j,is,int2
+   integer::ip,ir,idis,mats,mfs,mtsv,jp,izap,law,lep,nd,na,nep,nwl,jx
+   integer::ndone
+   real(kr)::pe,enext,el,eh,y,ep
+   real(kr),dimension(:),allocatable::scr3,sl,sh,sa,sb,s7
+   integer,dimension(:),allocatable::nbt2,jnt2,nbtm,jntm
+   integer::nrm,nmu,imu,intm
+   real(kr)::amu,amul
 
-   allocate(b(nnw))
-   b=0.
-
-   !--allocate scratch storage and initialize the spectrum
-   !--integral array
+   mats=math
+   mfs=mfh
+   mtsv=mth
    allocate(scr3(nnw))
-   do i=1,ne1
-      spc(i)=0
-   enddo
-   mtt=mth
+   allocate(sl(ne1),sh(ne1),sa(ne1),sb(ne1),s7(ne1))
+   spc=0
+   law=0
+   ib=1
+   nd=0
+   na=0
+   nep=0
 
-   !--read the endf2 input tape until reach the required mf/mtt
+   !--find mf5 (first) or mf6 for mtt on nendf2
    call repoz(nendf2)
-   call tpidio(nendf2,0,0,b,nb,nw)
-   call contio(nendf2,0,0,b,nb,nw)
-   call findf(math,3,0,nendf2)
+   call tpidio(nendf2,0,0,scr3,nb,nw)
    mf56=0
    do
-      call contio(nendf2,0,0,b,nb,nw)
-      if (mfh.eq.0.and.mth.eq.0)call contio(nendf2,0,0,b,nb,nw)
-      if ((mfh.eq.5.or.mfh.eq.6).and.mth.eq.mtt) mf56=mfh
-      if (mfh.gt.6) mf56=999
-      if (mf56.gt.0) exit
-      call tosend(nendf2,0,0,b)
+      call contio(nendf2,0,0,scr3,nb,nw)
+      if (math.eq.-1) exit
+      if (math.le.0.or.mth.eq.0) cycle
+      if (mfh.gt.6) exit
+      if ((mfh.eq.5.or.mfh.eq.6).and.mth.eq.mtt) then
+         mf56=mfh
+         exit
+      endif
+      call tosend(nendf2,0,0,scr3)
    enddo
-   if (mf56.eq.999) then
-      write(strng,'(''no mf5 or mf6, mt='',i3,'' spectrum on nendf2'')') mtt
+   if (mf56.eq.0) then
+      write(strng,'(''no mf5 or mf6 spectrum for mt='',i3)') mtt
       call error('spcint',strng,' ')
    endif
    nk=n1h
-   if (mf56.eq.5) then
-
-      !--loop over the nk subsections.  First subsection is always a
-      !--tab1 regardless of subsequent lf flag.
-      do k=1,nk
-         call tab1io(nendf2,0,0,scr3,nb,nw)
-         lf=nint(scr3(4))
-         if (lf.ne.1) then
-            write(strng,'(''not ready for lf = '',i2)') lf
-            call error('spcint',strng,' ')
-         endif
-         nr1=nint(scr3(5))
-         np1=nint(scr3(6))
-         ib=6+2*(nr1+np1)
-         if (lf.eq.1) then
-            call tab2io(nendf2,0,0,scr3(ib),nb,nw)
-            nr2=nint(scr3(ib+4))
-            np2=nint(scr3(ib+5))
-            ib2=ib+6+2*nr2
-            iloop=0
-            ibx=0
-
-            !--loop over tab1 spectrum data.  Use the first
-            !--spectrum whose incident energy equals or exceeds
-            !--the covariance matrix lower energy bound.
-            do while (iloop.le.np2)
-               iloop=iloop+1
-               call tab1io(nendf2,0,0,scr3(ib2),nb,nw)
-               if (nb.ne.0) ibx=ib2+nw
-               do while (nb.ne.0)
-                  call moreio(nendf2,0,0,scr3(ibx),nb,nw)
-                  ibx=ibx+nw
-                  if (ibx.ge.nnw) call error('spcint','array overflow',' ')
-               enddo
-               esp=scr3(ib2+1)
-               nr12=nint(scr3(ib2+4))
-               np12=nint(scr3(ib2+5))
-               if (esp.ge.covm(1)) then
-                  ir=1
-                  ip=2
-                  call terpa(pe,esp,enext,idis,scr3,ip,ir)
-                  ir=1
-                  ip=2
-                  do i=1,ne1
-                     elow=covm(i+6)
-                     ehigh=covm(i+7)
-                     call intega(aaa,elow,ehigh,scr3(ib2),ip,ir)
-                     spc(i)=spc(i)+pe*aaa
-                  enddo
-                  iloop=np2+1
-               endif
-            enddo
-         endif
-      enddo
-
-   else if (mf56.eq.6) then
-
-      !--general format is a loop over nk, but the neutron (zap=1)
-      !--should be the first particle defined, therefore restrict
-      !--the do loop to a single iteration.
-      nnk=1
-      do k=1,nnk
-         call tab1io(nendf2,0,0,scr3,nb,nw)
-         izap=nint(scr3(1))
-         if (izap.ne.1) then
-            write(strng,'(''looking for mf=6,mt='',i3,'',izap=1 but '',&
-                         &''found izap ='',i5)') mtt,nint(scr3(1))
-            call error('spcint',strng,' ')
-         endif
-         law=nint(scr3(4))
-         if (law.ne.1) then
-            write(strng,'(''not ready for mf=6, mt='',i3,'', law = '',&
-                          &i2)') mtt,law
-            call error('spcint',strng,' ')
-         endif
-         nr1=nint(scr3(5))
-         np1=nint(scr3(6))
-         ib=6+2*(nr1+np1)
-         if (law.eq.1) then
-            call tab2io(nendf2,0,0,scr3(ib),nb,nw)
-            lang=nint(scr3(ib+2))
-            lep=nint(scr3(ib+3))
-            nr2=nint(scr3(ib+4))
-            np2=nint(scr3(ib+5))
-            ib2=ib+6+2*nr2
-            iloop=0
-
-            !--loop over list spectrum data.  Use the first
-            !--spectrum whose incident energy equals or exceeds
-            !--the covariance matrix lower energy bound.  When
-            !--found, convert into an equivalent tab1 record
-            !--(overwrite the tab2 record starting at a(ib) since
-            !--we don't need these data any longer) and use
-            !--intega to get the spectrum integral.
-            do while (iloop.le.np2)
-               iloop=iloop+1
-               call listio(nendf2,0,0,scr3(ib2),nb,nw)
-               ib2x=ib2+nw
-               do while (nb.ne.0)
-                  call moreio(nendf2,0,0,scr3(ib2x),nb,nw)
-                  ib2x=ib2x+nw
-               enddo
-               esp=scr3(ib2+1)
-               nd=nint(scr3(ib2+2))
-               na=nint(scr3(ib2+3))
-               nw=nint(scr3(ib2+4))
-               nep=nint(scr3(ib2+5))
-               if (esp.ge.covm(1)) then
-                  ir=1
-                  ip=2
-                  call terpa(pe,esp,enext,idis,scr3,ip,ir)
-                  indx1=ib+6
-                  scr3(ib)=0
-                  scr3(ib+1)=0
-                  scr3(ib+2)=0
-                  scr3(ib+3)=0
-                  scr3(ib+4)=1
-                  scr3(ib+5)=nep
-                  scr3(ib+6)=nep
-                  scr3(ib+7)=lep
-                  do i=1,nep,nw/nep
-                     indx1=indx1+2
-                     scr3(indx1)=scr3(ib2+i+6)
-                     scr3(indx1+1)=scr3(ib2+i+7)
-                  enddo
-                  ir=1
-                  ip=2
-                  do i=1,ne1
-                     elow=covm(i+6)
-                     ehigh=covm(i+7)
-                     call intega(aaa,elow,ehigh,scr3(ib),ip,ir)
-                     spc(i)=spc(i)+pe*aaa
-                  enddo
-               endif
-               iloop=np2+1
-            enddo
-         endif
-      enddo
+   jp=l1h
+   if (mf56.eq.6) then
+      if (jp.ne.0) call error('spcint',&
+        'mf6 with jp>0 refers to the mf5 spectrum,','which is absent')
+      nk=1
    endif
 
-   !--release scratch storage
-   deallocate(scr3)
+   !--loop over subsections (mf6: the first one, neutrons)
+   do k=1,nk
+      call tab1io(nendf2,0,0,scr3,nb,nw)
+      is=1
+      do while (nb.ne.0)
+         is=is+nw
+         if (is.gt.nnw) call error('spcint','storage exceeded',' ')
+         call moreio(nendf2,0,0,scr3(is),nb,nw)
+      enddo
+      if (mf56.eq.5) then
+         lf=nint(scr3(4))
+         if (lf.ne.1) then
+            write(strng,'(''not coded for mf5 lf='',i2)') lf
+            call error('spcint',strng,' ')
+         endif
+         ! fractional probability p_k(ein)
+         ip=2
+         ir=1
+         call terpa(pe,ein,enext,idis,scr3,ip,ir)
+         if (nk.eq.1) pe=1
+      else
+         izap=nint(scr3(1))
+         law=nint(scr3(4))
+         if (izap.ne.1.or.(law.ne.1.and.law.ne.7)) then
+            write(strng,'(''mf6 mt='',i3,'': first subsection zap='',i6,&
+              &'' law='',i3)') mtt,izap,law
+            call error('spcint',strng,'only zap=1, law=1 or 7 is coded')
+         endif
+         pe=1
+      endif
+      ! tab2 with the incident energies
+      call tab2io(nendf2,0,0,scr3,nb,nw)
+      lep=nint(scr3(4))
+      nr2=nint(scr3(5))
+      ne=nint(scr3(6))
+      if (allocated(nbt2)) deallocate(nbt2,jnt2)
+      allocate(nbt2(nr2),jnt2(nr2))
+      do i=1,nr2
+         nbt2(i)=nint(scr3(5+2*i))
+         jnt2(i)=nint(scr3(6+2*i))
+      enddo
+      ndone=0
+      eh=0
+      do ie=1,ne
+         el=eh
+         sl=sh
+         if (mf56.eq.5) then
+            call tab1io(nendf2,0,0,scr3,nb,nw)
+            is=1
+            do while (nb.ne.0)
+               is=is+nw
+               if (is.gt.nnw) call error('spcint','storage exceeded',' ')
+               call moreio(nendf2,0,0,scr3(is),nb,nw)
+            enddo
+            eh=scr3(2)
+         else if (law.eq.7) then
+            ! law=7: f(mu,E') in NMU tab1 records; bin integrals of each
+            ! cosine integrated over mu with the interpolation law of
+            ! the cosine tab2 (DLA, IAEA, 1 Dec 2026)
+            call tab2io(nendf2,0,0,scr3,nb,nw)
+            eh=scr3(2)
+            nrm=nint(scr3(5))
+            nmu=nint(scr3(6))
+            if (allocated(nbtm)) deallocate(nbtm,jntm)
+            allocate(nbtm(nrm),jntm(nrm))
+            do i=1,nrm
+               nbtm(i)=nint(scr3(5+2*i))
+               jntm(i)=nint(scr3(6+2*i))
+            enddo
+            s7=0
+            amul=0
+            do imu=1,nmu
+               call tab1io(nendf2,0,0,scr3,nb,nw)
+               is=1
+               do while (nb.ne.0)
+                  is=is+nw
+                  if (is.gt.nnw) call error('spcint','storage exceeded',' ')
+                  call moreio(nendf2,0,0,scr3(is),nb,nw)
+               enddo
+               amu=scr3(2)
+               sb=0
+               ip=2
+               ir=1
+               do i=1,ne1
+                  call intega(sb(i),eb(i),eb(i+1),scr3,ip,ir)
+               enddo
+               if (imu.gt.1) then
+                  intm=jntm(nrm)
+                  do i=nrm,1,-1
+                     if (imu.le.nbtm(i)) intm=jntm(i)
+                  enddo
+                  do i=1,ne1
+                     s7(i)=s7(i)+gral(amul,sa(i),amu,sb(i),amul,amu,intm)
+                  enddo
+               endif
+               amul=amu
+               sa=sb
+            enddo
+         else
+            ! list record -> tab1 at scr3(ib) (continuum, law lep)
+            call listio(nendf2,0,0,scr3,nb,nw)
+            is=1
+            do while (nb.ne.0)
+               is=is+nw
+               if (is.gt.nnw/2) call error('spcint','storage exceeded',' ')
+               call moreio(nendf2,0,0,scr3(is),nb,nw)
+            enddo
+            eh=scr3(2)
+            nd=nint(scr3(3))
+            na=nint(scr3(4))
+            nwl=nint(scr3(5))
+            nep=nint(scr3(6))
+            ib=nwl+7
+            if (ib+8+2*nep.gt.nnw) call error('spcint','storage exceeded',' ')
+            scr3(ib:ib+3)=0
+            scr3(ib+4)=1
+            scr3(ib+5)=nep-nd
+            scr3(ib+6)=nep-nd
+            scr3(ib+7)=lep
+            jx=ib+7
+            do j=nd+1,nep
+               jx=jx+2
+               scr3(jx-1)=scr3(6+(j-1)*(na+2)+1)
+               scr3(jx)=scr3(6+(j-1)*(na+2)+2)
+            enddo
+         endif
+         ! bin integrals of this incident energy
+         if (ndone.eq.0) then
+            sh=0
+            if (mf56.eq.5) then
+               ip=2
+               ir=1
+               do i=1,ne1
+                  call intega(sh(i),eb(i),eb(i+1),scr3,ip,ir)
+               enddo
+            else if (law.eq.7) then
+               sh=s7
+            else
+               if (nep-nd.gt.1) then
+                  ip=2
+                  ir=1
+                  do i=1,ne1
+                     call intega(sh(i),eb(i),eb(i+1),scr3(ib),ip,ir)
+                  enddo
+               endif
+               do j=1,nd
+                  ep=scr3(6+(j-1)*(na+2)+1)
+                  do i=1,ne1
+                     if (ep.ge.eb(i).and.ep.lt.eb(i+1)) then
+                        sh(i)=sh(i)+scr3(6+(j-1)*(na+2)+2)
+                        exit
+                     endif
+                  enddo
+               enddo
+            endif
+            ! interpolate in the incident energy
+            if (ie.eq.1.and.ein.le.eh) then
+               spc=spc+pe*sh
+               ndone=1
+            else if (ie.gt.1.and.ein.le.eh) then
+               int2=jnt2(nr2)
+               do i=nr2,1,-1
+                  if (ie.le.nbt2(i)) int2=jnt2(i)
+               enddo
+               do i=1,ne1
+                  call terp1(el,sl(i),eh,sh(i),ein,y,int2)
+                  spc(i)=spc(i)+pe*y
+               enddo
+               ndone=1
+            else if (ie.eq.ne) then
+               spc=spc+pe*sh
+               ndone=1
+            endif
+         endif
+      enddo
+   enddo
 
+   deallocate(scr3,sl,sh,sa,sb,s7)
+   if (allocated(nbt2)) deallocate(nbt2,jnt2)
+   if (allocated(nbtm)) deallocate(nbtm,jntm)
+   math=mats
+   mfh=mfs
+   mth=mtsv
    return
    end subroutine spcint
 
-   subroutine covbin(covl)
+   subroutine covbin(covl,iprt)
    !---------------------------------------------------------------
    ! errorj works with absolute covariances of the probability
    ! distribution function while the endf-6 format specifies
    ! covariances of the bin probabilities. Divide covariances
    ! by the bin width.
    !  - this routine modeled after covbin in chmf35 by A.Trkov.
+   ! iprt=0: no message (subsection not output) (DLA, IAEA, 1 Dec 2026)
    !---------------------------------------------------------------
    use util ! provides mess
    ! externals
    real(kr)::covl(*)
+   integer::iprt
    ! internals
    character(60)::strng
    integer::ibase,ng,midx,i,j
    real(kr)::dei,dej
 
-   write(strng,&
-     '(''converting mf35 convariance data to errorj format'')')
-   call mess('covbin',strng,' ')
+   if (iprt.ne.0) then
+      write(strng,&
+        '(''converting mf35 convariance data to errorj format'')')
+      call mess('covbin',strng,' ')
+   endif
    ibase=6
    ng=nint(covl(6))-1
    midx=ibase+ng+1
@@ -2754,13 +4004,17 @@ contains
    return
    end subroutine covbin
 
-   subroutine rdsig(mat,mt,izap,b,sig)
+   subroutine rdsig(mat,mt,izap,lfs,b,sig)
    !--------------------------------------------------------------------
    ! Read cross sections from ngout tape using subroutine rdgout,
    ! re-initializing that subroutine for each new value of mat.
+   ! izap and lfs identify an mf10 production cross section (mf40);
+   ! izap=0 for the mf3 cross sections.  They were not passed to
+   ! rdgout, so the first gendf section with that mt was taken
+   ! (DLA, IAEA, 30 Nov 2026).
    !--------------------------------------------------------------------
    ! externals
-   integer::mat,mt,izap
+   integer::mat,mt,izap,lfs
    real(kr)::b(*),sig(*)
    ! internals
    integer::matd,mfrd,matlst,matrd,mtrd,mfri,mtri,izero
@@ -2778,31 +4032,39 @@ contains
       if (mat.ne.matlst) then
          mfri=1
          mtri=451
-         call rdgout(ngout,matrd,mfri,mtri,izero,b,sig)
+         call rdgout(ngout,matrd,mfri,mtri,izero,izero,b,sig)
          matlst=mat
       endif
-      call rdgout(ngout,matrd,mfrd,mtrd,izero,b,sig)
+      call rdgout(ngout,matrd,mfrd,mtrd,izap,lfs,b,sig)
    endif
 
    return
    end subroutine rdsig
 
-   subroutine rdgout(ngout,matd,mfd,mti,izap,b,sig)
+   subroutine rdgout(ngout,matd,mfd,mti,izap,lfs,b,sig)
    !--------------------------------------------------------------------
    ! Find the desired information from a groupr-type output tape.
    ! The flag mti=-1 is used to retrieve flux from mt=1 records.
+   ! izap,lfs (mf40): groupr writes a production cross section (mf10)
+   ! as an mf3 section with the mt of the reaction and izam in c2:
+   ! zzzaaa.sss (card 9a), za*10+lfs (mfd=1zzzaaam..4zzzaaam and auto
+   ! mode) or -1 (fission).  izap=0: the first section with this mt.
+   ! (DLA, IAEA, 30 Nov 2026)
    !--------------------------------------------------------------------
    use util ! provides repoz,error
    use endf ! provides endf routines and variables
    ! externals
-   integer::ngout,matd,mfd,mti,izap
+   integer::ngout,matd,mfd,mti,izap,lfs
    real(kr)::b(*),sig(*)
    ! internals
    integer::mtd,nb,nwds,nz,ntw,ngtp1,ibase,isave
-   integer::i,is,nl,jg,if,ib,nwds2,ibn,mtlast,ngt,iz,jzap
+   integer::i,is,nl,jg,if,ib,nwds2,ibn,mtlast,ngt,iz
    integer::mtsig0(100)
    integer::mtsig=0
-   character(60)::strng
+   character(60)::strng,strng2
+   logical::zok
+   real(kr),parameter::small=2.e-4_kr
+   real(kr),parameter::thous=1000
    save mtlast,ngt,iz
 
    mtd=iabs(mti)
@@ -2880,6 +4142,19 @@ contains
             mtsig0(1)=mtd
             mtsig=1
          endif
+         if (izap.ne.0) then
+            ! (DLA, IAEA, 30 Nov 2026)
+            write(strng,'(''mt'',i3,'' izap'',i7,'' lfs'',i3,&
+              &'' not found on the gendf tape'')') mtd,izap,lfs
+            if (izap.eq.-1) then
+               write(strng2,'(''request it in groupr (card 9): 40000000'',&
+                 &i4)') mtd
+            else
+               write(strng2,'(''request it in groupr (card 9a): 10'',&
+                 &i4,i7,i3)') mtd,izap,lfs
+            endif
+            call error('rdgout',strng,strng2)
+         endif
          write(strng,'(''mf'',i2,'' mt'',i3,'' not found.'')') mfd,mtd
          call mess('rdgout',strng,'calculation continued with sigma=0')
   212    continue
@@ -2887,10 +4162,23 @@ contains
       call repoz(nscr2)
       return
    endif
-   jzap=0
-   if (izap.ne.0) jzap=nint(c2h)
    if (mfh.eq.0.or.mth.eq.0) go to 210
-   if (mfh.eq.mfd.and.mth.eq.mtd.and.jzap.eq.izap) go to 230
+   ! (DLA, IAEA, 30 Nov 2026)
+   zok=.false.
+   if (izap.eq.0) then
+      ! as before: the first section with this mt (the internal grpav
+      ! tape does not write c2=0)
+      zok=.true.
+   else if (izap.eq.-1) then
+      zok=abs(c2h+1).lt.small
+   else
+      zok=abs(c2h-(izap+lfs/thous)).lt.small
+      if (lfs.lt.10.and.abs(c2h-(10*izap+lfs)).lt.small) zok=.true.
+   endif
+   if (mfh.eq.mfd.and.mth.eq.mtd.and.zok) then
+      c2gend=c2h
+      go to 230
+   endif
    if (mfh.eq.mfd.and.mth.gt.mtd.and.mti.lt.0) go to 220
    call tosend(nscr2,0,0,b)
    go to 210
@@ -2911,6 +4199,9 @@ contains
    is=nl*nz+1+nl*(iz-1)
    ib=is
    if (mti.lt.0) ib=if
+   ! irdnf=1: the word after nu-bar, sigma_f of the nu-bar records
+   ! (DLA, IAEA, 1 Dec 2026)
+   if (irdnf.eq.1) ib=ib+1
    if ((ib+6).gt.nwds) go to 250
    if (mtd.eq.1.or.mtlast.ne.3) sig(jg)=b(ib+6)
    if (mtd.eq.2.and.mtlast.eq.3) sig(jg)=sig(jg)-b(ib+6)
@@ -3070,6 +4361,16 @@ contains
       call repoz(nscr6)
       call rdumrd2(matd,nendf,nscr6,a(iscr),amur,mxlru2,nwscr)
       call repoz(nscr6)
+
+      !--sig_g(tempin)/sig_g(tlow) for the errorj method (DLA, IAEA,
+      !  1 Dec 2026), see rpx32t
+      if (allocated(fct32)) deallocate(fct32)
+      if (allocated(fcm32)) deallocate(fcm32)
+      allocate(fct32(4,ngn))
+      allocate(fcm32(nmt,ngn))
+      fct32=1
+      fcm32=1
+      call rpx32t
 
       !--start reading the covariance files
       call findf(matd,32,151,nendf)
@@ -3434,7 +4735,13 @@ contains
       nlrs=n2h
       call contio(nendf,0,0,a(lptr),nb,nw)
       njsx=l1h
-      do i=1,nls
+      ! modified (DLA, IAEA, 30 Nov 2026): the njsx spin groups of the
+      ! [0 0 NJSX 0 0 0] record; the loop ran over nls (NJS of the
+      ! [0 0 IFG LCOMP NJS ISR] record): with NJS=0 (ENDF/B-VIII.1
+      ! Ca-40) the first spin-group LIST was read as the covariance
+      ! matrix (resonance parameters taken as covariances, MT800 SD
+      ! ~1.8e7 %), and with NJS/=NJSX the lists were misread.
+      do i=1,njsx
          l1=lptr
          call listio(nendf,0,0,a(l1),nb,nw)
          nch=l1h
@@ -3652,23 +4959,43 @@ contains
           call error('rpxsam',strng1,' check ek energy grid')
         endif
       endif
+      ! modified (DLA, IAEA, 30 Nov 2026): cssammy returns sigp(1) total,
+      ! sigp(2) elastic, sigp(3) fission, sigp(4) capture and sigp(2+i)
+      ! for the other channels mmtres(i), i>=3, except fission.  The
+      ! fission index 3 was overwritten by i+2 (sigp(5), not set by
+      ! cssammy) when mmtres(i)=18.  A total (mt1) evaluated directly
+      ! in mf33 (akxy(n2,n1)/=0 with mts(n2)=1) is now the sammy total:
+      ! sigs with sigp(1) and the sensitivity with the sum of the
+      ! derivatives of all the channels (it was 0: mt1 is not in mmtres,
+      ! so mt1 got no mf32 contribution).
       do n1=1,nmt
          do n2=1,nmt
             k2=0
+            if (mts(n2).eq.1) k2=1
             if (mts(n2).eq.2) k2=2
             if (mts(n2).eq.18) k2=3
             if (mts(n2).eq.102) k2=4
             do i=3,nmtres
-               if (mts(n2).eq.mmtres(i)) k2=i+2
+               if (mts(n2).eq.mmtres(i).and.mmtres(i).ne.18) k2=i+2
             enddo
             if (k2.ne.0) then
                sigs(i1,n1)=sigs(i1,n1)+akxy(n2,n1,k)*&
                  (ee-eel)*(sigp(k2)*wt+sigpl(k2)*wtl)/2
             endif
          enddo
-      enddo   
+      enddo
       do n1=1,nmt
          do n2=1,nmt
+            if (akxy(n2,n1,k).eq.zero) cycle
+            if (mts(n2).eq.1) then
+               do k2=1,nmtres
+                  do n3=1,nresp
+                     sens(n1,i1,n3)=sens(n1,i1,n3)+akxy(n2,n1,k)*&
+                       (ee-eel)*(sigx(n3,k2)*wt+sigxl(n3,k2)*wtl)/2
+                  enddo
+               enddo
+               cycle
+            endif
             k2=0
             do i=1,nmtres
                if (mts(n2).eq.mmtres(i)) k2=i
@@ -3699,12 +5026,22 @@ contains
       if (ee.lt.ehi) go to 100
 
       !--adjust to groupr cross sections
+      ! modified (DLA, IAEA, 1 Dec 2026): the relative sensitivity was
+      ! dsig_res/sig_res (sigs: mf2 resonance cross section only, at
+      ! 0 K), so the mf3 background in the resolved range was not in the
+      ! denominator and the relative covariance was overestimated where
+      ! the background matters (e.g. ENDF/B-VIII.1 Cu-63 capture).  The
+      ! sensitivity is now the group average of the 0 K derivative
+      ! (sens/sflx) times the groupr flux and the factor
+      ! sig_g(tempin)/sig_g(tlow) of rpx32t (fcm32), so that the relative
+      ! sensitivity is dsig_g/sig_g(tlow) of the tape, background included.
+      ! frac is no longer needed (sens/sflx is the full-group average).
       frac=frac/sflx(i1)
       do n1=1,nmt
-         rat=1
-         if (sigs(i1,n1).ne.zero) rat=cflx(i1)*csig(i1,n1)/sigs(i1,n1)
+         rat=0
+         if (sflx(i1).ne.zero) rat=cflx(i1)*fcm32(n1,i1)/sflx(i1)
          do n3=1,nresp
-            sens(n1,i1,n3)=sens(n1,i1,n3)*rat*frac
+            sens(n1,i1,n3)=sens(n1,i1,n3)*rat
          enddo
       enddo
 
@@ -3775,7 +5112,7 @@ contains
    integer::istloc(maxnls)
    real(kr)::awri,aw,sum,den,fl,ajmax,aj
    real(kr)::er,rho,ser,per,corr,ebc,e1,ekp
-   real(kr)::er1,er2,er3,er4,er5,er6,s
+   real(kr)::er1,er2,er3,er4,er5,er6,s,ds
    real(kr),dimension(:,:),allocatable::sig
    real(kr),dimension(:,:,:),allocatable::gsig
    real(kr)::sig1(4)
@@ -4009,6 +5346,17 @@ contains
                      endif
                      if (abs(s).ge.1.e-10_kr) sens(j,ij,ig)=s*cflx(ig)*abn
                   enddo
+               enddo
+               ! sig(tempin)/sig(tlow) factor of the partials, and the
+               ! same change added to the total (DLA, IAEA, 1 Dec 2026),
+               ! see rpx32t
+               do ij=1,5
+                  ds=0
+                  do j=2,4
+                     ds=ds+(fct32(j,ig)-1)*sens(j,ij,ig)
+                     sens(j,ij,ig)=sens(j,ij,ig)*fct32(j,ig)
+                  enddo
+                  sens(1,ij,ig)=sens(1,ij,ig)+ds
                enddo
             endif
          enddo
@@ -4366,11 +5714,16 @@ contains
             enddo
          enddo
          call rpxgrp(ngn,egn,sigp,ii,gsig(1,1),a,nwscr)
+         ! sig(tempin)/sig(tlow) factor of the partials, and the same
+         ! change added to the total (DLA, IAEA, 1 Dec 2026), see rpx32t
          do ii1=1,ngn
             tmp=cflx(ii1)*abn
-            do j=1,4
+            gsig(1,ii1)=gsig(1,ii1)*tmp
+            do j=2,4
                gsig(j,ii1)=gsig(j,ii1)*tmp
-           enddo
+               gsig(1,ii1)=gsig(1,ii1)+(fct32(j,ii1)-1)*gsig(j,ii1)
+               gsig(j,ii1)=gsig(j,ii1)*fct32(j,ii1)
+            enddo
          enddo
 
          !--to get absolute standard deviation for scattering radius
@@ -4532,10 +5885,17 @@ contains
 
                !--integration
                call rpxgrp(ngn,egn,sigp,ii,gsig(1,1),a,nwscr)
+               ! sig(tempin)/sig(tlow) factor of the partials, and the
+               ! same change added to the total (DLA, IAEA, 1 Dec 2026),
+               ! see rpx32t
                do ig=iest,ieed
                   tmp=cflx(ig)*abn
-                  do j=1,4
+                  sens(1,loop,ig)=gsig(1,ig)*tmp
+                  do j=2,4
                     sens(j,loop,ig)=gsig(j,ig)*tmp
+                    sens(1,loop,ig)=sens(1,loop,ig)+&
+                      (fct32(j,ig)-1)*sens(j,loop,ig)
+                    sens(j,loop,ig)=sens(j,loop,ig)*fct32(j,ig)
                   enddo
                enddo
             else
@@ -5114,6 +6474,388 @@ contains
    return
    end subroutine rpendf
 
+   subroutine rpx32t
+   !--------------------------------------------------------------------
+   ! mf32: factors sig_g(tempin)/sig_g(tlow), errorj method (rpxlc0,
+   ! rpxlc12: fct32(j,ig), j = 2 elastic, 3 fission, 4 capture) and
+   ! sammy method (rpxsamm: fcm32(n,ig) for the reactions mts(n)),
+   ! tlow the lowest temperature of matd on the tape used (gendf ngout
+   ! if given, else pendf npend), both from that tape at infinite
+   ! dilution (DLA, IAEA, 1 Dec 2026).
+   !
+   ! errorr gives mf32 relative covariances at 0 K (tlow): the
+   ! sensitivities are 0 K derivatives, not Doppler broadened, so at
+   ! tempin they are approximate in the groups where sig(T)/sig(tlow)
+   ! differs from 1 (counted in a message).  The physical relative
+   ! sensitivity at tempin (broadened derivative) is not computed; in
+   ! those groups the former dsig(0 K)/sig(T) was not better (it can be
+   ! wrong in either direction), it only depended on tempin.
+   !
+   ! The group sensitivities are 0 K derivatives of the mf2 cross
+   ! sections, and covout divides the covariance by the cross sections
+   ! at tempin, so the relative sensitivity was dsig_g(0 K)/sig_g(T).
+   ! Multiplied by fct32 it is dsig_g(0 K)/sig_g(0 K): the 0 K relative
+   ! sensitivity (background included), as the sammy method does
+   ! ("adjust to groupr cross sections" in rpxsamm).  With tempin=tlow
+   ! fct32=1 (lanl values).  The sensitivities themselves are not
+   ! Doppler broadened: the groups where sig(T)/sig(tlow) differs from
+   ! 1 by more than 1 % are counted in a message.  Without 0 K data
+   ! tlow is the lowest temperature on the tape, with a message.
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util ! provides mess
+   ! internals
+   integer::ig,j,n1,ifl,ift,nl,n
+   real(kr)::tlow,r,rmx,emx
+   integer,dimension(:),allocatable::mtl
+   real(kr),dimension(:,:),allocatable::sgt,sgl
+   character(60)::strng1,strng2
+   character(8)::cmt(4)=(/'total   ','elastic ','fission ','capture '/)
+   character(5)::ctp
+   real(kr),parameter::small=1.e-2_kr
+   real(kr),parameter::zero=0
+
+   fct32=1
+   call tlo32(tlow)
+   if (tlow.lt.zero) return
+   if (tlow.gt.0.1e0_kr) then
+      ctp='pendf'
+      if (ngout0.ne.0) ctp='gendf'
+      write(strng1,'(''mf32: no 0 K on the '',a,'' tape, lowest t='',&
+        &1p,e10.3,'' K'')') ctp,tlow
+      call mess('rpx32t',strng1,&
+        'reference for the 0 K mf2 sensitivities (approximate)')
+   endif
+   if (abs(tempin-tlow).le.max(0.1e0_kr,tempin/10000)) then
+      if (tlow.gt.0.1e0_kr) call mess('rpx32t',&
+        'mf32: 0 K sensitivities with sig(tempin), no 0 K data to',&
+        'check them: questionable in fine groups (doppler)')
+      return
+   endif
+   ! list: the nmt reactions (sammy method, fcm32) and 2, 18, 102
+   ! (errorj method, fct32)
+   nl=nmt+3
+   allocate(mtl(nl))
+   do n=1,nmt
+      mtl(n)=mts(n)
+      if (mats(n).ne.0) mtl(n)=-1
+   enddo
+   mtl(nmt+1)=2
+   mtl(nmt+2)=18
+   mtl(nmt+3)=102
+   allocate(sgt(nl,ngn),sgl(nl,ngn))
+   call sg32(tempin,nl,mtl,sgt,ift)
+   call sg32(tlow,nl,mtl,sgl,ifl)
+   if (ift.eq.0.or.ifl.eq.0) then
+      call mess('rpx32t','mf32: temperatures not found,',&
+        'no sig(tempin)/sig(tlow) factor')
+      deallocate(sgt,sgl,mtl)
+      return
+   endif
+   do ig=1,ngn
+      do n=1,nmt
+         if (sgt(n,ig).gt.zero.and.sgl(n,ig).gt.zero)&
+           fcm32(n,ig)=sgt(n,ig)/sgl(n,ig)
+      enddo
+   enddo
+   write(nsyso,'(/'' mf32: relative covariances at 0 K (tlow), group'',&
+     &'' sensitivities scaled by sig_g(tempin)/sig_g(tlow), tempin='',&
+     &1p,e10.3,'' K, tlow='',e10.3,'' K''/''  group  lower energy'',&
+     &3(5x,a8))') tempin,tlow,&
+     (cmt(j),j=2,4)
+   do ig=1,ngn
+      do j=2,4
+         if (sgt(nmt+j-1,ig).gt.zero.and.sgl(nmt+j-1,ig).gt.zero)&
+           fct32(j,ig)=sgt(nmt+j-1,ig)/sgl(nmt+j-1,ig)
+      enddo
+      if (abs(fct32(2,ig)-1).gt.1.e-6_kr.or.abs(fct32(3,ig)-1).gt.1.e-6_kr&
+        .or.abs(fct32(4,ig)-1).gt.1.e-6_kr)&
+        write(nsyso,'(i7,1p,e14.5,0p,3f13.6)') ig,egn(ig),(fct32(j,ig),j=2,4)
+   enddo
+   n1=0
+   rmx=0
+   emx=0
+   do ig=1,ngn
+      r=max(abs(fct32(2,ig)-1),abs(fct32(3,ig)-1),abs(fct32(4,ig)-1))
+      if (r.gt.small) n1=n1+1
+      if (r.gt.rmx) then
+         rmx=r
+         emx=egn(ig)
+      endif
+   enddo
+   if (n1.gt.0) then
+      write(strng1,'(''mf32:'',i5,'' groups with |sig(T)/sig(tlow)-1|'',&
+        &''>1%, max'',f8.1,''%'')') n1,100*rmx
+      write(strng2,'(''at'',1p,e10.3,'' eV: 0 K sensitivities, cov.'',&
+        &'' approximate'')') emx
+      call mess('rpx32t',strng1,strng2)
+   endif
+   deallocate(sgt,sgl,mtl)
+   return
+   end subroutine rpx32t
+
+   subroutine tlo32(tlow)
+   !--------------------------------------------------------------------
+   ! Lowest temperature of matd on the gendf tape ngout0 (if given)
+   ! or on the pendf tape npend; -1 if none (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   use util ! provides repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   real(kr)::tlow
+   ! internals
+   integer::nb,nw
+   real(kr),dimension(:),allocatable::scr
+
+   tlow=-1
+   allocate(scr(2*npage+50))
+   if (ngout0.ne.0) then
+      call repoz(ngout0)
+      call tpidio(ngout0,0,0,scr,nb,nw)
+      call contio(ngout0,0,0,scr,nb,nw)
+      do while (math.ne.-1)
+         if (math.eq.matd) then
+            call listio(ngout0,0,0,scr,nb,nw)
+            if (tlow.lt.0.or.scr(1).lt.tlow) tlow=scr(1)
+            call tomend(ngout0,0,0,scr)
+         else if (math.ne.0) then
+            call tomend(ngout0,0,0,scr)
+         endif
+         call contio(ngout0,0,0,scr,nb,nw)
+      enddo
+   else if (npend.ne.0) then
+      call repoz(npend)
+      call findf(matd,1,0,npend)
+      call contio(npend,0,0,scr,nb,nw)
+      do while (math.eq.matd)
+         if (iverf.ge.5) call contio(npend,0,0,scr,nb,nw)
+         if (iverf.ge.6) call contio(npend,0,0,scr,nb,nw)
+         call hdatio(npend,0,0,scr,nb,nw)
+         if (tlow.lt.0.or.c1h.lt.tlow) tlow=c1h
+         call tomend(npend,0,0,scr)
+         call contio(npend,0,0,scr,nb,nw)
+      enddo
+   endif
+   deallocate(scr)
+   return
+   end subroutine tlo32
+
+   subroutine sg32(temp,nl3,mtl,sg,ifound)
+   !--------------------------------------------------------------------
+   ! Infinitely dilute user-group cross sections sg(j,ig) of the
+   ! reactions mtl(j), j=1..nl3, of matd at temperature temp: from the gendf
+   ! tape ngout0 (flux-weighted collapse, lethargy fractions for gendf
+   ! groups not aligned with the user ones) or from the pendf tape
+   ! (errorr weight function, 4-point gauss between the pendf points
+   ! and the weight steps).  ifound=0 if temp is not on the tape
+   ! (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   use util ! provides repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::ifound,nl3,mtl(nl3)
+   real(kr)::temp,sg(nl3,ngn)
+   ! internals
+   integer::jj
+   real(kr),dimension(:),allocatable::sgo
+   integer::nb,nw,j,ig,jg,k,nl,nz,ntw,ngg,ngd,nr,np,idis,ip,ir,law,ks,kk
+   real(kr)::x,e,en,ef,ulo,uhi,wk,s,phi,wtf,el,eh,f,fl,c2
+   real(kr)::xg(4),wg(4)
+   real(kr),dimension(:),allocatable::scr,eg,big
+   real(kr),dimension(:,:),allocatable::fn,fd
+   integer,dimension(:),allocatable::nbs,jns
+   real(kr),dimension(:),allocatable::es,ss
+   real(kr),parameter::up=1.000000001e0_kr
+   real(kr),parameter::zero=0
+
+   sg=0
+   ifound=0
+   allocate(scr(2*npage+50))
+   if (ngout0.ne.0) then
+      !--gendf tape
+      allocate(fn(nl3,ngn),fd(nl3,ngn))
+      fn=0
+      fd=0
+      call repoz(ngout0)
+      call tpidio(ngout0,0,0,scr,nb,nw)
+      call contio(ngout0,0,0,scr,nb,nw)
+      do while (math.ne.-1.and.ifound.eq.0)
+         if (math.eq.matd) then
+            nz=l2h
+            ntw=n2h
+            allocate(big(200000))
+            call listio(ngout0,0,0,big,nb,nw)
+            k=nw
+            do while (nb.ne.0)
+               call moreio(ngout0,0,0,big(k+1),nb,nw)
+               k=k+nw
+            enddo
+            if (abs(big(1)-temp).le.max(0.1e0_kr,temp/10000)) then
+               ifound=1
+               ngd=nint(big(3))
+               allocate(eg(ngd+1))
+               do jg=1,ngd+1
+                  eg(jg)=big(6+ntw+nz+jg)
+               enddo
+            endif
+            deallocate(big)
+            if (ifound.eq.0) call tomend(ngout0,0,0,scr)
+         else if (math.ne.0) then
+            call tomend(ngout0,0,0,scr)
+         endif
+         if (ifound.eq.0) call contio(ngout0,0,0,scr,nb,nw)
+      enddo
+      if (ifound.ne.0) then
+         call tosend(ngout0,0,0,scr)
+         do
+            call contio(ngout0,0,0,scr,nb,nw)
+            if (math.ne.matd) exit
+            if (mfh.eq.0) cycle
+            if (mfh.gt.3) exit
+            j=0
+            if (mfh.eq.3) then
+               do jj=1,nl3
+                  if (mtl(jj).eq.mth) j=jj
+               enddo
+            endif
+            if (j.eq.0) then
+               call tosend(ngout0,0,0,scr)
+               cycle
+            endif
+            nl=l1h
+            nz=l2h
+            do
+               call listio(ngout0,0,0,scr,nb,nw)
+               jg=n2h
+               phi=scr(7)
+               s=scr(7+nl*nz)
+               el=eg(jg)
+               eh=eg(jg+1)
+               do ig=1,ngn
+                  ulo=max(el,egn(ig))
+                  uhi=min(eh,egn(ig+1))
+                  if (uhi.le.ulo) cycle
+                  f=log(uhi/ulo)/log(eh/el)
+                  fn(j,ig)=fn(j,ig)+f*phi*s
+                  fd(j,ig)=fd(j,ig)+f*phi
+               enddo
+               if (jg.eq.ngd) exit
+            enddo
+            call tosend(ngout0,0,0,scr)
+         enddo
+         do ig=1,ngn
+            do j=1,nl3
+               if (fd(j,ig).gt.zero) sg(j,ig)=fn(j,ig)/fd(j,ig)
+            enddo
+         enddo
+         call cpy32
+         deallocate(eg)
+      endif
+      deallocate(fn,fd)
+   else if (npend.ne.0) then
+      !--pendf tape
+      call repoz(npend)
+      call findf(matd,1,0,npend)
+      call contio(npend,0,0,scr,nb,nw)
+      do while (math.eq.matd)
+         if (iverf.ge.5) call contio(npend,0,0,scr,nb,nw)
+         if (iverf.ge.6) call contio(npend,0,0,scr,nb,nw)
+         call hdatio(npend,0,0,scr,nb,nw)
+         if (abs(c1h-temp).le.max(0.1e0_kr,temp/10000)) then
+            ifound=1
+            exit
+         endif
+         call tomend(npend,0,0,scr)
+         call contio(npend,0,0,scr,nb,nw)
+      enddo
+      if (ifound.ne.0) then
+         call gauleg(4,xg,wg)
+         call tosend(npend,0,0,scr)
+         do
+            call contio(npend,0,0,scr,nb,nw)
+            if (math.ne.matd) exit
+            if (mfh.eq.0) cycle
+            if (mfh.gt.3) exit
+            j=0
+            if (mfh.eq.3) then
+               do jj=1,nl3
+                  if (mtl(jj).eq.mth) j=jj
+               enddo
+            endif
+            if (j.eq.0) then
+               call tosend(npend,0,0,scr)
+               cycle
+            endif
+            call rdtb1(npend,c2,nr,nbs,jns,np,es,ss)
+            call tosend(npend,0,0,scr)
+            call egtwtf(zero,ef,idis,0,wtf)
+            ks=1
+            ip=1
+            ir=1
+            do ig=1,ngn
+               ulo=egn(ig)
+               uhi=egn(ig+1)
+               fl=0
+               x=0
+               e=ulo
+               do while (e.lt.uhi/up)
+                  en=uhi
+                  do while (ks.le.np)
+                     if (es(ks).gt.e*up) exit
+                     ks=ks+1
+                  enddo
+                  if (ks.le.np) en=min(en,es(ks))
+                  call egtwtf(e,ef,idis,0,wtf)
+                  if (ef.gt.e*up) en=min(en,ef)
+                  do kk=1,4
+                     f=e+(en-e)*(1+xg(kk))/2
+                     wk=wg(kk)*(en-e)/2
+                     s=0
+                     if (f.ge.es(1).and.f.le.es(np)) then
+                        do while (ip.lt.np-1)
+                           if (es(ip+1).gt.f) exit
+                           ip=ip+1
+                        enddo
+                        do while (ir.lt.nr)
+                           if (ip+1.le.nbs(ir)) exit
+                           ir=ir+1
+                        enddo
+                        law=jns(ir)
+                        call terp1(es(ip),ss(ip),es(ip+1),ss(ip+1),f,s,law)
+                     endif
+                     call egtwtf(f,ef,idis,0,phi)
+                     fl=fl+wk*phi
+                     x=x+wk*s*phi
+                  enddo
+                  e=en
+               enddo
+               if (fl.gt.zero) sg(j,ig)=x/fl
+            enddo
+         enddo
+         if (allocated(es)) deallocate(es,ss,nbs,jns)
+         call cpy32
+      endif
+   endif
+   deallocate(scr)
+   return
+
+   contains
+
+      subroutine cpy32
+      ! the same mt may appear more than once in mtl: copy the values
+      ! found (last index) to the other entries
+      integer::i1,i2
+      do i1=1,nl3
+         do i2=1,nl3
+            if (i2.ne.i1.and.mtl(i2).eq.mtl(i1).and.mtl(i1).gt.0) then
+               if (any(sg(i2,:).ne.zero)) sg(i1,:)=sg(i2,:)
+            endif
+         enddo
+      enddo
+      end subroutine cpy32
+
+   end subroutine sg32
+
    subroutine rdumrd2(matd,nendf,nscr6,a,amur,mxlru2,nwscr)
    !--------------------------------------------------------------------
    ! dummy read the resonance parameters (mf=2)
@@ -5126,6 +6868,7 @@ contains
    ! internals
    integer::indx
    integer::nb,nw,nlru2,ni,ner,ne,nro,nl,njs,nj
+   integer::kbk,kps,lbk,ibk,itb  ! (DLA, IAEA, 30 Nov 2026)
    character(60)::strng
 
    !--read mf=2 (resonance parameters)
@@ -5181,12 +6924,43 @@ contains
             call listio(nendf,nscr6,0,a,nb,nw)
             do nj=1,njs
                call listio(nendf,nscr6,0,a,nb,nw)
+               kbk=l1h
+               kps=l2h
                do while (nb.gt.0)
                   call moreio(nendf,nscr6,0,a,nb,nw)
                enddo
                call listio(nendf,nscr6,0,a,nb,nw)
                do while (nb.gt.0)
                   call moreio(nendf,nscr6,0,a,nb,nw)
+               enddo
+               ! modified (DLA, IAEA, 30 Nov 2026): the background R-matrix
+               ! records of the KBK channels are copied (CONT [0 0 LCH LBK
+               ! 0 0], then two TAB1 for LBK=1, one LIST for LBK=2 or 3);
+               ! they were left out and rdsammy read past the end of the
+               ! copy.  Tabulated phase shifts (KPS>0) are not coded in
+               ! samm.  No evaluated file with MF32 (ENDF/B-VIII.1,
+               ! JEFF-4.0, JENDL-5) has KBK>0 (only Sr-88 of ENDF/B-VIII.1,
+               ! without MF32) or KPS>0: coded as in ENDF-102 (2023)
+               ! 2.2.1.6 and the endf-parserpy MF2 recipe, tested with
+               ! synthetic files.
+               if (kps.gt.0) call error('rdumrd2',&
+                 'lrf=7 with kps>0 (tabulated phase shifts)','not coded')
+               do ibk=1,kbk
+                  call contio(nendf,nscr6,0,a,nb,nw)
+                  lbk=l2h
+                  if (lbk.eq.1) then
+                     do itb=1,2
+                        call tab1io(nendf,nscr6,0,a,nb,nw)
+                        do while (nb.gt.0)
+                           call moreio(nendf,nscr6,0,a,nb,nw)
+                        enddo
+                     enddo
+                  else if (lbk.eq.2.or.lbk.eq.3) then
+                     call listio(nendf,nscr6,0,a,nb,nw)
+                     do while (nb.gt.0)
+                        call moreio(nendf,nscr6,0,a,nb,nw)
+                     enddo
+                  endif
                enddo
             enddo
 
@@ -5436,27 +7210,29 @@ contains
 
    subroutine grpav4(mprint)
    !--------------------------------------------------------------------
-   ! compute multigroup legendre coefficients for reaction needed in
-   ! the calculation of the covariance matrices.  calculation uses the
-   ! union of the user specified group structure and the energy
-   ! grid found in mfcov.
+   ! Compute the union-group data needed for the covariance of the
+   ! elastic mu-bar in the laboratory system (mt251) from mf34/mt2.
    !
-   ! if the user has supplied a gendf tape (nscr5.ne.0) with mf3/mt251
-   ! it will be collapsed to the union grid in lieu of processing the
-   ! endf tape.
-   !
-   ! if present (i.e., nscr5.ne.0) then the gendf tape is always
-   ! processed, even if the conditions allowing endf tape processing
-   ! are true.
-   !
-   ! multigroup legendre coefficients can be computed from the endf
-   ! tape if (i) mf4 ltt=1 or (ii) mf4 ltt=3 and the transition energy
-   ! from legendre coefficients to probability distributions is .le.
-   ! maximum union grid energy.  Also, require mf4_lct=mf34_lct=1, or
-   ! mf4_lct=2 and mf34_lct=0 or 2.
-   !
-   ! the code currently processes elastic scattering p1 data only; if
-   ! other mf34 mt's are defined we simply skip over them.
+   ! rewritten (DLA, IAEA, 30 Nov 2026).  The lanl version took the
+   ! legendre coefficients a_l averaged with the flux only (path A,
+   ! only for mf4 ltt=1, or ltt=3 above the top group), applied the
+   ! cm->lab terms also to mf4 data given in the lab system, set the
+   ! negative values to zero, and with a gendf tape (path B) applied
+   ! the mf34 relative covariance to the gendf lab mu-bar whatever the
+   ! mf34 frame.  Now:
+   ! - mf4/mt2 is read for any ltt (rdmf4); in the tabulated range
+   !   the moments a_l and the lab mu-bar are integrated over mu
+   !   (tabmom), so the mf4 data can be used over the whole range;
+   ! - a_l and mu-bar are averaged over each union group with the
+   !   weight sigma_el*phi, as groupr mt251 (mubgrp);
+   ! - nscr4 receives, for each union group, c_l = U_1l*a_l(cm),
+   !   l=1..lmx34 (mf34 in cm), or c_1 = mu-bar(lab) (mf34 in lab);
+   !   covcal then builds cov_lab = U cov_cm U^T (all orders and
+   !   cross terms), or the lab covariance directly;
+   ! - the mean (amul) is the exact lab mu-bar from mf4 (path A), or
+   !   the gendf mt251 collapsed to the union grid (path B, nscr5.ne.0);
+   !   the mf4 value is kept in amulf for comparison;
+   ! - negative a_l and mu-bar are kept (no clipping).
    !--------------------------------------------------------------------
    use mainio ! provide nsyso, nsyse
    use endf ! provides endf routines and variables
@@ -5464,25 +7240,21 @@ contains
    ! externals
    integer::mprint
    ! internals
-   integer::nwds,nb,nw,i,il,ig2lo,ig,imt,iz,j,ng2,idis,m
-   integer::n,n1,n2,n3,n4,nz,ntw,nng,ngg,nmu
-   real(kr)::sec,etop,ehi,e,enext,elo,thresh,time
-   real(kr)::dele,emu,els
-   real(kr)::ans(10,2),z(26),flux(10,10),al(10)
-   real(kr),dimension(:),allocatable::scr
+   integer::nb,nw,nwds,i,l,ig,n,n1,n2,n3,n4,nz,ntw,nng,ngg,nmu,lmom,k,kx
+   real(kr)::sec,time,dele,emu,els,elo,ehi
+   real(kr),dimension(:,:),allocatable::ul
+   real(kr)::z(lmxp+10)
+   real(kr),dimension(:),allocatable::scr,wj
    real(kr),dimension(:),allocatable::ge,gmu,gels,gscr
+   real(kr),dimension(:,:),allocatable::bm,cl
    character*4::tz(20)
    equivalence(tz,z)
    character(66)::text
    character(60)::strng
-   real(kr),parameter::eps=1.e-9_kr
    real(kr),parameter::elow=1.e-5_kr
-   real(kr),parameter::zero=0
+   real(kr),parameter::eps=1.e-9_kr
    real(kr),parameter::oneeps=0.99999999_kr
-
-   ! allocate storage
-   allocate(plele(ngmax,lomax))
-   plele=0.
+   real(kr),parameter::zero=0
 
    !--initialize
    if (iread.eq.2) call error('grpav4',&
@@ -5491,9 +7263,191 @@ contains
    write(nsyso,'(/,'' computing multigroup legendre coef.'',&
      &33x,f8.1,''s'')') sec
    call egnwtf
-   nwds=nunion+10
-   if ((npage+50).gt.nwds) nwds=npage+50
+   nwds=npage+50
    allocate(scr(nwds))
+   if (abs(egn(1)-elow).le.eps) egn(1)=elow
+   call repoz(nendf)
+   call findf(matd,1,0,nendf)
+   call contio(nendf,0,0,scr,nb,nw)
+   za=c1h
+   awr=c2h
+   mtd=mt34
+   ! path B (gendf mt251) only for the elastic (DLA, IAEA, 1 Dec 2026)
+   ipb34=0
+   if (nscr5.ne.0.and.mt34.eq.2) ipb34=1
+   do i=1,nga
+      if (iga(i).ne.mt34) then
+         write(strng,'("skipping over mf=34, mt=",i3)') iga(i)
+         call mess('grpav4',strng,'')
+      endif
+   enddo
+
+   !--mf4/mt2 data and union-group averages (sigma_el*phi)
+   lmom=max(lmx34,1)
+   ! (DLA, IAEA, 1 Dec 2026) arrays of an earlier errorr run
+   if (allocated(clab34)) deallocate(clab34)
+   call rdmf4(lmom)
+   allocate(bm(0:lmom+nlab34,nunion))
+   allocate(wj(nunion))
+   call mubgrp(lmom,bm,wj)
+   if (allocated(amul)) deallocate(amul)
+   if (allocated(amulf)) deallocate(amulf)
+   allocate(amul(nunion))
+   allocate(amulf(nunion))
+   ! union-group weights int sigma_el*phi dE for covcal, alsigc and
+   ! musigc (the same in paths A and B); with npend=0 the gendf
+   ! sigma*flux of the union grid is used instead
+   if (allocated(wunion)) deallocate(wunion)
+   allocate(wunion(nunion))
+   do ig=1,nunion
+      wunion(ig)=wj(ig)
+   enddo
+   nnegm=0
+   do ig=1,nunion
+      amulf(ig)=bm(0,ig)
+      amul(ig)=bm(0,ig)
+      if (wj(ig).gt.zero.and.bm(0,ig).lt.zero) nnegm=nnegm+1
+   enddo
+
+   !--coefficients for covcal
+   allocate(cl(lmx34,nunion))
+   cl=0
+   do ig=1,nunion
+      if (lfr34.eq.1) then
+         cl(1,ig)=bm(0,ig)
+      else if (lct4.eq.1) then
+         ! mf34 in cm with mf4 in lab: evaluation issue, see message
+         cl(1,ig)=bm(1,ig)
+      else if (mt34.eq.2) then
+         do l=1,lmx34
+            cl(l,ig)=u1m(l)*bm(l,ig)
+         enddo
+      else
+         ! mt51: U_1l depends on E (DLA, IAEA, 1 Dec 2026)
+         do l=1,lmx34
+            cl(l,ig)=cbm(l,ig)
+         enddo
+      endif
+   enddo
+
+   !--legord>1 (DLA, IAEA, 1 Dec 2026): c(L,k) for the lab moments
+   !--L=1..nlab34 (L=1: the mt251 coefficients cl) and the union-group
+   !--lab moments (mf4, sigma*phi weighted)
+   if (nlab34.gt.0) then
+      kx=max(lmx34,nlab34)
+      if (.not.allocated(clab34)) then
+         allocate(clab34(nlab34,kx,nunion))
+         clab34=0
+      endif
+      if (allocated(mlab34)) deallocate(mlab34)
+      allocate(mlab34(nlab34,nunion))
+      if (lfr34.eq.2.and.lct4.ne.1.and.mt34.eq.2) then
+         allocate(ul(0:nlab34,0:lmx34))
+         call ulmex(awr4,nlab34,lmx34,ul)
+      endif
+      do ig=1,nunion
+         do l=1,nlab34
+            mlab34(l,ig)=bm(lmom+l,ig)
+         enddo
+         do k=1,lmx34
+            clab34(1,k,ig)=cl(k,ig)
+         enddo
+         if (lfr34.eq.1.or.lct4.eq.1) then
+            ! lab mf34 (or cm mf34 with lab mf4, see message): the
+            ! relative covariance of order l applies to a_l(lab)
+            do l=2,min(nlab34,lmx34)
+               clab34(l,l,ig)=bm(lmom+l,ig)
+            enddo
+         else if (mt34.eq.2) then
+            do l=2,nlab34
+               do k=1,lmx34
+                  clab34(l,k,ig)=ul(l,k)*bm(k,ig)
+               enddo
+            enddo
+         endif
+      enddo
+      if (allocated(ul)) deallocate(ul)
+   endif
+
+   !--path B: the mean is the gendf mt251 collapsed to the union grid
+   if (ipb34.ne.0) then
+      write(strng,'("collapsing NGOUT mf=3, mt=251 to the union grid")')
+      call mess('grpav4',strng,'')
+      call repoz(nscr5)
+      call findf(matd,1,0,nscr5)
+      allocate(gscr(npage+6))
+      call contio(nscr5,0,0,gscr,nb,nwds)
+      nz=nint(gscr(4))
+      ntw=nint(gscr(6))
+      call listio(nscr5,0,0,gscr,nb,nwds)
+      nng=nint(gscr(3))
+      ngg=nint(gscr(4))
+      allocate(ge(nng+1))
+      allocate(gmu(nng))
+      allocate(gels(nng))
+      gmu(1:nng)=0
+      gels(1:nng)=0
+      n1=7+nz+ntw
+      n2=n1+nng
+      n3=1
+      n4=n3+nng
+      if (n2.gt.npage+6) then
+          n2=npage+6
+          n4=npage-2
+      endif
+      ge(n3:n4)=gscr(n1:n2)
+      do while (nb.ne.0)
+         n3=n4+1
+         call moreio(nscr5,0,0,gscr,nb,nwds)
+         if (n3.gt.nng+1) exit
+         if ((n3+nwds-1).lt.nng) then
+            n4=n3+nwds-1
+            ge(n3:n4)=gscr(1:nwds)
+         else
+            n4=nng+1
+            ge(n3:n4)=gscr(1:(n4-n3+1))
+         endif
+      enddo
+      call findf(matd,3,251,nscr5)
+      call contio(nscr5,0,0,gscr,nb,nwds)
+      nmu=nint(gscr(6))
+      do n=1,nmu
+         call listio(nscr5,0,0,gscr,nb,nwds)
+         gmu(nint(gscr(6)))=gscr(8)
+         gels(nint(gscr(6)))=gscr(9)
+      enddo
+      n=1
+      do ig=1,nunion
+         elo=un(ig)
+         ehi=un(1+ig)
+         do while (ge(n+1)/elo.lt.oneeps)
+            n=n+1
+         enddo
+         dele=min(ge(n+1),ehi)-elo
+         emu=dele*gels(n)*gmu(n)
+         els=dele*gels(n)
+         if (ge(n+1)/ehi.lt.oneeps) then
+            n=n+1
+            do while(ge(n+1)/ehi.lt.oneeps)
+               dele=ge(n+1)-ge(n)
+               emu=emu+dele*gels(n)*gmu(n)
+               els=els+dele*gels(n)
+               n=n+1
+            enddo
+            dele=ehi-ge(n)
+            emu=emu+dele*gels(n)*gmu(n)
+            els=els+dele*gels(n)
+         endif
+         if (els.ne.zero) then
+            amul(ig)=emu/els
+         else
+            amul(ig)=0
+         endif
+      enddo
+      deallocate(gscr,ge,gmu,gels)
+   endif
+
+   !--write the union-group coefficients on nscr4
    nscr4=14
    if (nendf.lt.0) nscr4=-nscr4
    call openz(nscr4,1)
@@ -5505,224 +7459,60 @@ contains
    nw=17
    read(text,'(16a4,a2)') (tz(i),i=1,nw)
    call tpidio(0,nscr4,0,z,nb,nw)
-   if (abs(egn(1)-elow).le.eps) egn(1)=elow
-   etop=un(1+nunion)
-
-   !--search for desired mat on nendf tape
-   call repoz(nendf)
-   call findf(matd,1,0,nendf)
-   call contio(nendf,0,0,scr,nb,nw)
-   za=c1h
-   awr=c2h
-
-   !--main loop over reactions
    math=matd
    mfh=4
-   il=10
-   if (nscr5.ne.0) il=1
-   iz=1
-   nw=legord*iz+1
-   do 300 imt=1,nga
-      math=matd
-      mfh=4
-      mtd=iga(imt)
-      if (mtd.ne.2) then
-         write(strng,'("skipping over mf=3, mt=",i3)')mtd
-         call mess('grpav4',strng,'')
-         cycle
-      endif
-      call timer(time)
-
-      mth=mtd
-      z(1)=za
-      z(2)=awr
-      z(3)=1
-      z(4)=legord
-      z(5)=0
-      z(6)=nunion
-      call contio(0,nscr4,0,z,nb,nwds)
-
-      !--initialize
-      ng2=2
-
-      if (nscr5.eq.0) then
-         e=0
-         call egtlgc(e,thresh,idis,al)
-         if (thresh.gt.etop) go to 270
-         call egtflx(e,enext,idis,flux,il,iz)
-         if (mprint.ne.0) then
-            write(nsyso,'(/,'' legendre group constants: pl-order 1 to '',&
-              &i2,26x,f8.1,''s'')') legord,time
-            if (nsyse.gt.0) write(nsyse,'(1x,''pl='',i2,3x,f8.1,''s'')')&
-              legord,time
-            write(nsyso,'(&
-              &'' u(1,1) element of transformation matrix (cm -> lab)='',&
-              &1pe12.5)') u1lele(2)
-            write(nsyso,'('' for mf'',i2,'' and mt'',i3,a)')&
-               mfd,mtd,'  (same as mf=3/mt=251)'
-            if (nsyse.gt.0) write(nsyse,'('' for mf'',i2,'' and mt'',i3,a)')&
-              mfd,mtd,'  (same as mf=3/mt=251)'
-            write(nsyso,'(5x,''group'',5x,''legendre constant'')')
-         endif
-      else
-         if (iga(imt).eq.2) then
-            m=251
-         else
-            m=iga(imt)
-         endif
-         write(strng,'("collapsing NGOUT mf=3, mt=",i3,&
-                      &" to the union grid")')m
-         call mess('grpav4',strng,'')
-         call repoz(nscr5)
-         call findf(math,1,0,nscr5)
-         if (allocated(gscr)) deallocate(gscr)
-         allocate(gscr(npage+6))
-         call contio(nscr5,0,0,gscr,nb,nwds)
-         nz=nint(gscr(4))
-         ntw=nint(gscr(6))
-         call listio(nscr5,0,0,gscr,nb,nwds)
-         nng=nint(gscr(3))
-         ngg=nint(gscr(4))
-         if (allocated(ge)) deallocate(ge)
-         allocate(ge(nng+1))
-         allocate(gmu(nng))
-         allocate(gels(nng))
-         gmu(1:nng)=0
-         gels(1:nng)=0
-         n1=7+nz+ntw
-         n2=n1+nng
-         n3=1
-         n4=n3+nng
-         if (n2.gt.npage+6) then
-             n2=npage+6
-             n4=npage-2
-         endif
-         ge(n3:n4)=gscr(n1:n2)
-         do while (nb.ne.0)
-            n3=n4+1
-            call moreio(nscr5,0,0,gscr,nb,nwds)
-            if (n3.gt.nng+1) exit
-            if ((n3+nwds-1).lt.nng) then
-               n4=n3+nwds-1
-               ge(n3:n4)=gscr(1:nwds)
-            else
-               n4=nng+1
-               ge(n3:n4)=gscr(1:(n4-n3+1))
-            endif
-         enddo
-         call findf(math,3,m,nscr5)
-         call contio(nscr5,0,0,gscr,nb,nwds)
-         nmu=nint(gscr(6))
-         do n=1,nmu
-            call listio(nscr5,0,0,gscr,nb,nwds)
-            gmu(nint(gscr(6)))=gscr(8)
-            gels(nint(gscr(6)))=gscr(9)
-         enddo
-      endif
-
-      !--loop over union energy groups
-      n=1
-      mfd=3
-      mtd=iga(imt)
-      do 260 ig=1,nunion
-         elo=un(ig)
-         ehi=un(1+ig)
-         ig2lo=0
-         do j=1,2
-            do i=1,il
-               ans(i,j)=0
-            enddo
-         enddo
-         if (nscr5.eq.0) then
-         !--if no NGOUT, get Legendre data from the endf tape
-            enext=ehi
-            do
-               call epanel(elo,enext,ans,il,iz,ig2lo,34)
-               if (abs(enext/ehi-1.e0_kr).lt.eps) exit
-               elo=enext
-               enext=ehi
-            enddo
-            !--write this group on nscr4 tape
-            do i=1,9
-               ans(i,2)=ans(i,2)/ans(1,1)
-               plele(ig,i)=ans(i,2)
-               ! legendre coefficient a_i in center mass system
-            enddo
-            if (lct4.eq.2) ans(1,2)=ans(1,2)*u1lele(2)
-            if (mprint.ne.0) write(nsyso,'(4x,i4,5x,1p,6e14.6:/&
-                              &(13x,6e14.6))')ig,(ans(i,2),i=1,legord)
-            if (ig.ne.nunion) then
-               do i=1,legord
-                  if (ans(i,2).ne.zero) go to 250
-               enddo
-               go to 260
-            endif
-         else
-         !--collapse NGOUT (now nscr5) Legendre data to the union grid
-         !  - we already know ge(1).le.un(1) & ge(nng+1).ge.un(nunion)
-         !  - n is a group number, bounded by ge(n) to ge(n+1)
-            do while (ge(n+1)/elo.lt.oneeps)
-               n=n+1
-            enddo
-            !-- now know ge(n)<=elo<ge(n+1)
-            dele=min(ge(n+1),ehi)-elo
-            emu=dele*gels(n)*gmu(n)
-            els=dele*gels(n)
-            !--test if more GROUPR groups to merge into the union grid
-            if (ge(n+1)/ehi.lt.oneeps) then
-               n=n+1
-               do while(ge(n+1)/ehi.lt.oneeps)
-                  !--this group is within the current union group
-                  dele=ge(n+1)-ge(n)
-                  emu=emu+dele*gels(n)*gmu(n)
-                  els=els+dele*gels(n)
-                  n=n+1
-               enddo
-               !-- now know ehi<=ge(n+1)
-               dele=ehi-ge(n)
-               emu=emu+dele*gels(n)*gmu(n)
-               els=els+dele*gels(n)
-            endif
-            ans(1,1)=ehi-elo
-            ans(1,2)=emu/els
-         endif
-  250    mfh=mfd
-         mth=mtd
-         z(1)=0
-         z(2)=0
-         z(3)=ng2
-         z(4)=ig2lo
-         z(5)=nw
-         z(6)=ig
-         z(7)=ans(1,1)
-         do i=1,legord
-           if (ans(i,2).lt.1e-30) then
-             z(i+7)=0.
-           else
-             z(i+7)=ans(i,2)
-           endif
-         enddo
-         nwds=legord+7
-         call listio(0,nscr4,0,z,nb,nwds)
-  260 continue
-      call asend(nscr4,0)
-      go to 280
-      ! write message if mt has threshold gt highest union energy
-  270 continue
-      write(strng,'(''mf '',i2,'' mt '',i3)') mfd,mtd
-      call mess('grpav4',strng,'has threshold gt highest union energy.')
-  280 continue
-  300 continue
-
-   !--grpav4 is finished.
+   mth=mtd
+   z(1)=za
+   z(2)=awr
+   z(3)=1
+   z(4)=lmx34
+   z(5)=0
+   z(6)=nunion
+   call contio(0,nscr4,0,z,nb,nwds)
+   mfh=3
+   do ig=1,nunion
+      z(1)=0
+      z(2)=0
+      z(3)=2
+      z(4)=0
+      z(5)=lmx34+1
+      z(6)=ig
+      z(7)=wj(ig)
+      do l=1,lmx34
+         z(7+l)=cl(l,ig)
+      enddo
+      nwds=lmx34+7
+      call listio(0,nscr4,0,z,nb,nwds)
+   enddo
+   call asend(nscr4,0)
    call afend(nscr4,0)
    call amend(nscr4,0)
    call atend(nscr4,0)
-   deallocate(scr)
+
+   !--print the union-group values
+   if (mprint.ne.0) then
+      call timer(time)
+      write(nsyso,'(/'' union-group data for mt'',i3,'' (sigma*phi'',&
+        &'' weighted, mt'',i3,'')'',19x,f8.1,''s''/&
+        &''  group   lower energy   mu-bar(lab)    mean used'',&
+        &''      c_1 ... c_l'')') mto34,mt34,time
+      do ig=1,nunion
+         write(nsyso,'(i6,1p,3e15.6,(t62,3e14.6))') ig,un(ig),&
+           amulf(ig),amul(ig),(cl(l,ig),l=1,lmx34)
+      enddo
+   endif
+
+   !--summary of frames, paths and approximations
+   call msg34
+
+   !--grpav4 is finished.
+   deallocate(scr,bm,wj,cl)
+   if (allocated(cbm)) deallocate(cbm)
+   if (allocated(eleg)) deallocate(eleg)
+   if (allocated(etab)) deallocate(etab)
+   if (allocated(mleg)) deallocate(mleg)
+   if (allocated(mtab)) deallocate(mtab)
    if (allocated(iga))  deallocate(iga)
-   if (allocated(ge))   deallocate(ge)
-   if (allocated(gmu))  deallocate(gmu)
-   if (allocated(gels)) deallocate(gels)
    call timer(sec)
    write(nsyso,'(/,'' legendre group averaging completed'',34x,f8.1,''s'',/)')&
      sec
@@ -5730,6 +7520,946 @@ contains
      &f8.1,''s'',/)') sec
    return
    end subroutine grpav4
+
+   subroutine msg34
+   !--------------------------------------------------------------------
+   ! Write the mf34/mt251 summary: frames of mf4 and mf34, path used
+   ! and approximations (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso,nsyse
+   ! internals
+   integer::l,nlu,iu
+   character(4)::hfr(0:2)=(/'as4 ','lab ','cm  '/)
+   real(kr),parameter::zero=0
+
+   do iu=1,2
+      if (iu.eq.1) nlu=nsyso
+      if (iu.eq.2) nlu=nsyse
+      if (nlu.le.0) cycle
+      ! mt34/mto34 (DLA, IAEA, 1 Dec 2026)
+      write(nlu,'(/'' mf34/mt'',i2.2,'' -> mt'',i3,'' (mu-bar of mt'',&
+        &i2,'', laboratory system)'')') mt34,mto34,mt34
+      if (mt34.ne.2) write(nlu,'(''   level .............. qi='',&
+        &1p,e12.5,'' eV; cm->lab mass ratio a(E)=awr*sqrt(1+'',&
+        &''(awr+1)*qi/(awr*E))'')') q34
+      if (iso4.eq.1) then
+         write(nlu,'(''   mf4/mt'',i2.2,'' ........... isotropic, lct='',&
+           &i1,'' ('',a,'')'')') mt34,lct4,trim(hfr(min(max(lct4,0),2)))
+      else
+         write(nlu,'(''   mf4/mt'',i2.2,'' ........... ltt='',i1,&
+           &'', lct='',i1,'' ('',a,'')'')') mt34,ltt4,lct4,&
+           trim(hfr(min(max(lct4,0),2)))
+      endif
+      if (ne41.gt.0) write(nlu,'(''                        legendre  '',&
+        &1p,e11.4,'' to'',e11.4,'' eV ('',i5,'' energies)'')')&
+        eleg(1),eleg(ne41),ne41
+      if (ne42.gt.0) write(nlu,'(''                        tabulated '',&
+        &1p,e11.4,'' to'',e11.4,'' eV ('',i5,'' energies)'')')&
+        etab(1),etab(ne42),ne42
+      write(nlu,'(''   mf34/mt'',i2.2,'' .......... nl='',i2,&
+        &'', lct(1,1)='',i1,'' -> '',a)') mt34,nl34,lct11,trim(hfr(lfr34))
+      if (lctlo.ne.lcthi) write(nlu,'(''                        warning:'',&
+        &'' the l,l1>=1 sub-subsections are given in lab and cm;'',&
+        &'' blocks in another frame than (1,1) are ignored'')')
+      if (lfr34.eq.2.and.lct4.ne.1) then
+         write(nlu,'(''   covariance ......... cov_lab = U cov_cm U^t,'',&
+           &'' l,l1 = 1 to'',i3,'' with cross terms'')') lmx34
+         if (mt34.eq.2) then
+         write(nlu,'(''                        U_1l exact (awr='',&
+           &1p,e12.5,''):'')') awr4
+         write(nlu,'(24x,''U(1, 0)='',1p,e12.5)') u1m(0)
+         write(nlu,'((24x,3(:,''U(1,'',i2,'')='',1p,e12.5,2x)))')&
+           (l,u1m(l),l=1,lmx34)
+         else
+         write(nlu,'(''                        U_1l(a(E)) exact,'',&
+           &'' averaged with U_1l*a_l in each union group'')')
+         endif
+         if (nl34.gt.lmxp) write(nlu,'(''                        mf34'',&
+           &'' orders l >'',i3,'' ignored (approximation)'')') lmxp
+      else if (lfr34.eq.2) then
+         write(nlu,'(''   covariance ......... warning: mf34 in cm and'',&
+           &'' mf4 in lab (evaluation issue);''/&
+           &''                        the mf34 (1,1) relative'',&
+           &'' covariance is applied to the lab mu-bar'')')
+      else
+         write(nlu,'(''   covariance ......... mf34 (1,1) in lab:'',&
+           &'' relative covariance applied to the lab mu-bar'')')
+      endif
+      write(nlu,'(''   weighting .......... a_l and mu-bar averaged'',&
+        &'' with sigma(mt'',i2,'')*phi in each union group'')') mt34
+      if (npend.eq.0) write(nlu,'(''                        warning:'',&
+        &'' no pendf tape (npend=0): weight phi only inside the union'',&
+        &'' groups (approximation)'')')
+      if (ne42.gt.0) then
+         write(nlu,'(''   tabulated mf4 ...... a_l and mu-bar integrated'',&
+           &'' over mu: analytic for histogram and lin-lin,''/&
+           &''                        gauss-legendre (20 points per'',&
+           &'' panel) for log laws and for mu_lab when awr>=4'')')
+         write(nlu,'(''                        max |int f dmu - 1| ='',&
+           &1p,e10.3,''; renormalized above 1.e-3 at'',i5,&
+           &'' energies'')') dnrm4,nnrm4
+         write(nlu,'(''                        moments interpolated'',&
+           &'' in energy with the mf4 tab2 law'')')
+      endif
+      if (ipb34.eq.0) then
+         write(nlu,'(''   mean (mt'',i3,'') ....... path A: from mf4'',&
+           &'' and pendf, exact cm->lab'')') mto34
+      else
+         write(nlu,'(''   mean (mt251) ....... path B: gendf mt251'',&
+           &'' (ngout); the mf4 value is printed for comparison'')')
+         ! (DLA, IAEA, 1 Dec 2026)
+         if (npend.ne.0) write(nlu,'(''                        the'',&
+           &'' errorr weight function (iwt) and temperature must be'',&
+           &'' those of groupr'')')
+      endif
+      if (nout4.gt.0) write(nlu,'(''                        warning:'',&
+        &i5,'' union groups outside the mf4 energy range'',&
+        &'' (end values held)'')') nout4
+      if (nnegm.gt.0) write(nlu,'(''                        note:'',&
+        &i5,'' union groups with negative mu-bar (kept)'')') nnegm
+   enddo
+   return
+   end subroutine msg34
+
+   subroutine rdmf4(lmom)
+   !--------------------------------------------------------------------
+   ! Read mf4/mt2 and store, for each incident energy, the legendre
+   ! moments a_l (l=1..lmom, frame of mf4) and the lab mu-bar
+   ! (index 0) (DLA, IAEA, 30 Nov 2026).
+   ! - legendre data: mu-bar(lab) = sum_m U_1m a_m, m=0..nl (cm) or
+   !   a_1 (lab), with the exact U_1m (u1mex);
+   ! - tabulated data: moments integrated over mu (tabmom), checked
+   !   for normalization and renormalized.
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use endf ! provides endf routines and variables
+   use util ! provides error
+   ! externals
+   integer::lmom
+   ! internals
+   integer::nb,nw,ltt,i,l,m,nl,np,nrf,ltot
+   real(kr)::en,fn
+   integer,dimension(:),allocatable::nbf,jnf
+   real(kr),dimension(:),allocatable::a,xf,yf
+   real(kr),dimension(:,:),allocatable::ul
+   real(kr)::mom(0:lmxp),u1e(0:mxu1),labm(lmxp)
+   character(60)::strng
+   real(kr),parameter::tnorm=1.e-3_kr
+   real(kr),parameter::zero=0
+
+   if (allocated(eleg)) deallocate(eleg)
+   if (allocated(etab)) deallocate(etab)
+   if (allocated(mleg)) deallocate(mleg)
+   if (allocated(mtab)) deallocate(mtab)
+   ne41=0
+   ne42=0
+   nnrm4=0
+   dnrm4=0
+   iso4=0
+   ! (DLA, IAEA, 1 Dec 2026) rows lmom+1..lmom+nlab34: lab moments
+   ! a_l(lab), l=1..nlab34 (legord>1)
+   lmom34=lmom
+   ltot=lmom+nlab34
+   allocate(a(2*npage+5000))
+   call repoz(nendf)
+   ! mt34=51: QI of the level from mf3 (DLA, IAEA, 1 Dec 2026)
+   q34=0
+   if (mt34.ne.2) then
+      call findf(matd,3,mt34,nendf)
+      call contio(nendf,0,0,a,nb,nw)
+      call contio(nendf,0,0,a,nb,nw)
+      q34=c2h
+      call repoz(nendf)
+   endif
+   call findf(matd,4,mt34,nendf)
+   call contio(nendf,0,0,a,nb,nw)
+   awr4=c2h
+   lvt4=l1h
+   ltt=l2h
+   if (lvt4.eq.1) then
+      call listio(nendf,0,0,a,nb,nw)
+      li4=l1h
+      lct4=l2h
+      do while (nb.ne.0)
+         call moreio(nendf,0,0,a,nb,nw)
+      enddo
+   else
+      call contio(nendf,0,0,a,nb,nw)
+      li4=l1h
+      lct4=l2h
+   endif
+   ltt4=ltt
+   call u1mex(awr4,mxu1,u1m)
+   if (nlab34.gt.0) allocate(ul(0:nlab34,0:mxu1))
+   if (nlab34.gt.0.and.mt34.eq.2) call ulmex(awr4,nlab34,mxu1,ul)
+   if (li4.eq.1.or.ltt.eq.0) then
+      iso4=1
+      deallocate(a)
+      if (allocated(ul)) deallocate(ul)
+      return
+   endif
+
+   !--legendre coefficients
+   if (ltt.eq.1.or.ltt.eq.3) then
+      call tab2io(nendf,0,0,a,nb,nw)
+      nr41=n1h
+      ne41=n2h
+      if (nr41.gt.20) call error('rdmf4','too many mf4 ranges.',' ')
+      do i=1,nr41
+         nbt41(i)=nint(a(5+2*i))
+         jnt41(i)=nint(a(6+2*i))
+      enddo
+      allocate(eleg(ne41))
+      allocate(mleg(0:ltot,ne41))
+      mleg=0
+      do i=1,ne41
+         call listio(nendf,0,0,a,nb,nw)
+         eleg(i)=c2h
+         nl=n1h
+         m=1
+         do while (nb.ne.0)
+            m=m+nw
+            call moreio(nendf,0,0,a(m),nb,nw)
+         enddo
+         do l=1,min(nl,lmom)
+            mleg(l,i)=a(6+l)
+         enddo
+         if (lct4.eq.1) then
+            if (nl.ge.1) mleg(0,i)=a(7)
+         else if (mt34.eq.2) then
+            mleg(0,i)=u1m(0)
+            do m=1,min(nl,mxu1)
+               mleg(0,i)=mleg(0,i)+u1m(m)*a(6+m)
+            enddo
+         else
+            ! mt51: U_1m at this energy (DLA, IAEA, 1 Dec 2026)
+            call u1mex(aeff34(eleg(i)),mxu1,u1e)
+            mleg(0,i)=u1e(0)
+            do m=1,min(nl,mxu1)
+               mleg(0,i)=mleg(0,i)+u1e(m)*a(6+m)
+            enddo
+         endif
+         ! lab moments l=1..nlab34 (DLA, IAEA, 1 Dec 2026)
+         if (nlab34.gt.0) then
+            if (lct4.eq.1) then
+               do l=1,min(nl,nlab34)
+                  mleg(lmom+l,i)=a(6+l)
+               enddo
+            else
+               if (mt34.ne.2) call ulmex(aeff34(eleg(i)),nlab34,mxu1,ul)
+               do l=1,nlab34
+                  mleg(lmom+l,i)=ul(l,0)
+                  do m=1,min(nl,mxu1)
+                     mleg(lmom+l,i)=mleg(lmom+l,i)+ul(l,m)*a(6+m)
+                  enddo
+               enddo
+            endif
+         endif
+      enddo
+   endif
+
+   !--tabulated distributions
+   if (ltt.eq.2.or.ltt.eq.3) then
+      call tab2io(nendf,0,0,a,nb,nw)
+      nr42=n1h
+      ne42=n2h
+      if (nr42.gt.20) call error('rdmf4','too many mf4 ranges.',' ')
+      do i=1,nr42
+         nbt42(i)=nint(a(5+2*i))
+         jnt42(i)=nint(a(6+2*i))
+      enddo
+      allocate(etab(ne42))
+      allocate(mtab(0:ltot,ne42))
+      mtab=0
+      do i=1,ne42
+         call rdtb1(nendf,en,nrf,nbf,jnf,np,xf,yf)
+         etab(i)=en
+         call tabmom(np,xf,yf,nrf,nbf,jnf,lmom,mom,fn,aeff34(en),&
+           nlab34,labm)
+         if (abs(fn-1).gt.dnrm4) dnrm4=abs(fn-1)
+         if (abs(fn-1).gt.tnorm) nnrm4=nnrm4+1
+         if (fn.gt.zero) then
+            do l=0,lmom
+               mtab(l,i)=mom(l)/fn
+            enddo
+            do l=1,nlab34
+               mtab(lmom+l,i)=labm(l)/fn
+            enddo
+         else
+            write(strng,'(''zero distribution at e='',1p,e12.5)') en
+            call mess('rdmf4',strng,'moments set to zero')
+         endif
+      enddo
+   endif
+   deallocate(a)
+   if (allocated(ul)) deallocate(ul)
+   if (allocated(xf)) deallocate(xf)
+   if (allocated(yf)) deallocate(yf)
+   if (allocated(nbf)) deallocate(nbf)
+   if (allocated(jnf)) deallocate(jnf)
+   return
+   end subroutine rdmf4
+
+   subroutine rdtb1(nin,c2,nr,nbtx,jntx,np,x,y)
+   !--------------------------------------------------------------------
+   ! Read a complete tab1 record into allocatable arrays
+   ! (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nin,nr,np
+   real(kr)::c2
+   integer,dimension(:),allocatable::nbtx,jntx
+   real(kr),dimension(:),allocatable::x,y
+   ! internals
+   integer::nb,nw,i,k,ia
+   real(kr),dimension(:),allocatable::a,w
+
+   allocate(a(2*npage+5000))
+   call tab1io(nin,0,0,a,nb,nw)
+   c2=c2h
+   nr=n1h
+   np=n2h
+   if (allocated(nbtx)) deallocate(nbtx)
+   if (allocated(jntx)) deallocate(jntx)
+   if (allocated(x)) deallocate(x)
+   if (allocated(y)) deallocate(y)
+   allocate(nbtx(nr),jntx(nr),x(np),y(np),w(2*np+2*npage))
+   do i=1,nr
+      nbtx(i)=nint(a(5+2*i))
+      jntx(i)=nint(a(6+2*i))
+   enddo
+   ia=6+2*nr
+   k=0
+   do i=ia+1,nw
+      k=k+1
+      w(k)=a(i)
+   enddo
+   do while (nb.ne.0)
+      call moreio(nin,0,0,a,nb,nw)
+      do i=1,nw
+         k=k+1
+         w(k)=a(i)
+      enddo
+   enddo
+   do i=1,np
+      x(i)=w(2*i-1)
+      y(i)=w(2*i)
+   enddo
+   deallocate(a,w)
+   return
+   end subroutine rdtb1
+
+   subroutine tabmom(np,x,f,nr,nbtx,jntx,lmom,mom,fn,aa,nlb,labm)
+   !--------------------------------------------------------------------
+   ! Moments of a tabulated angular distribution f(mu) (frame of mf4)
+   ! (DLA, IAEA, 30 Nov 2026):
+   !   fn     = int f dmu                      (normalization)
+   !   mom(l) = int f P_l dmu, l=1..lmom       (legendre moments)
+   !   mom(0) = int f mu_lab dmu               (lab mu-bar)
+   ! with mu_lab = (1+A mu)/sqrt(1+A**2+2 A mu) for cm data (lct4=2)
+   ! and mu_lab = mu for lab data.  Histogram and lin-lin panels:
+   ! fn and mom(1) analytic, mom(l>1) gauss-legendre (20 points (16 before lmxp=32,
+   ! DLA, IAEA, 1 Dec 2026), exact
+   ! for these polynomials), mom(0) analytic for A<4 and gauss-legendre
+   ! for A>=4 (smooth integrand; the closed form loses precision by
+   ! cancellation for large A).  Other laws: gauss-legendre for all.
+   ! labm(l) = int f P_l(mu_lab) dmu, l=1..nlb (lab moments for
+   ! legord>1; P_l(mu) for lab data), gauss-legendre (20 points per
+   ! panel) (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   use endf ! provides terp1
+   ! externals
+   integer::np,nr,lmom,nlb
+   integer::nbtx(nr),jntx(nr)
+   real(kr)::x(np),f(np),mom(0:lmom),fn,aa,labm(*)
+   ! internals
+   integer::k,ir,law,i,l
+   real(kr)::x1,x2,p,q,xx,ww,fx,s1,s2,al,be,cc,hw,cw,xl
+   real(kr)::pl(0:lmxp),pll(0:lmxp)
+   real(kr),save::xg(20),wg(20)
+   integer,save::init=0
+   real(kr),parameter::zero=0
+
+   if (init.eq.0) then
+      call gauleg(20,xg,wg)
+      init=1
+   endif
+   ! aa: cm->lab mass ratio (awr for the elastic, aeff34(e) for mt51)
+   ! (argument added, DLA, IAEA, 1 Dec 2026)
+   mom=0
+   fn=0
+   do l=1,nlb
+      labm(l)=0
+   enddo
+   ir=1
+   do k=1,np-1
+      do while (ir.lt.nr.and.k+1.gt.nbtx(ir))
+         ir=ir+1
+      enddo
+      law=jntx(ir)
+      x1=x(k)
+      x2=x(k+1)
+      if (x2.le.x1) cycle
+      hw=(x2-x1)/2
+      cw=(x2+x1)/2
+      ! lab moments (DLA, IAEA, 1 Dec 2026)
+      if (nlb.gt.0) then
+         do i=1,20
+            xx=cw+hw*xg(i)
+            ww=hw*wg(i)
+            if (law.eq.1) then
+               fx=f(k)
+            else
+               call terp1(x1,f(k),x2,f(k+1),xx,fx,law)
+            endif
+            xl=xx
+            if (lct4.ne.1) xl=(1+aa*xx)/sqrt(1+aa**2+2*aa*xx)
+            call legpol(xl,nlb,pll)
+            do l=1,nlb
+               labm(l)=labm(l)+ww*fx*pll(l)
+            enddo
+         enddo
+      endif
+      if (law.eq.1.or.law.eq.2) then
+         if (law.eq.1) then
+            q=0
+            p=f(k)
+         else
+            q=(f(k+1)-f(k))/(x2-x1)
+            p=f(k)-q*x1
+         endif
+         fn=fn+p*(x2-x1)+q*(x2**2-x1**2)/2
+         mom(1)=mom(1)+p*(x2**2-x1**2)/2+q*(x2**3-x1**3)/3
+         if (lmom.ge.2.or.(lct4.ne.1.and.aa.ge.4)) then
+            do i=1,20
+               xx=cw+hw*xg(i)
+               ww=hw*wg(i)
+               fx=p+q*xx
+               if (lmom.ge.2) then
+                  call legpol(xx,lmom,pl)
+                  do l=2,lmom
+                     mom(l)=mom(l)+ww*fx*pl(l)
+                  enddo
+               endif
+               if (lct4.ne.1.and.aa.ge.4) mom(0)=mom(0)+&
+                 ww*fx*(1+aa*xx)/sqrt(1+aa**2+2*aa*xx)
+            enddo
+         endif
+         if (lct4.ne.1.and.aa.lt.4) then
+            ! s=1+A**2+2*A*mu, f=al+be*s, mu_lab=(s+1-A**2)/(2*sqrt(s))
+            be=q/(2*aa)
+            al=p-q*(1+aa**2)/(2*aa)
+            cc=1-aa**2
+            s1=1+aa**2+2*aa*x1
+            s2=1+aa**2+2*aa*x2
+            mom(0)=mom(0)+(fsa(s2)-fsa(s1))/(4*aa)
+         endif
+      else
+         do i=1,20
+            xx=cw+hw*xg(i)
+            ww=hw*wg(i)
+            call terp1(x1,f(k),x2,f(k+1),xx,fx,law)
+            fn=fn+ww*fx
+            call legpol(xx,lmom,pl)
+            do l=1,lmom
+               mom(l)=mom(l)+ww*fx*pl(l)
+            enddo
+            if (lct4.ne.1) mom(0)=mom(0)+&
+              ww*fx*(1+aa*xx)/sqrt(1+aa**2+2*aa*xx)
+         enddo
+      endif
+   enddo
+   if (lct4.eq.1) mom(0)=mom(1)
+   return
+
+   contains
+
+   real(kr) function fsa(s)
+   real(kr)::s
+   fsa=2*al*cc*sqrt(s)+2*(al+be*cc)*s*sqrt(s)/3+2*be*s*s*sqrt(s)/5
+   end function fsa
+
+   end subroutine tabmom
+
+   subroutine legpol(x,n,p)
+   !--------------------------------------------------------------------
+   ! Legendre polynomials P_0..P_n at x (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n
+   real(kr)::x,p(0:n)
+   ! internals
+   integer::l
+
+   p(0)=1
+   if (n.ge.1) p(1)=x
+   do l=2,n
+      p(l)=((2*l-1)*x*p(l-1)-(l-1)*p(l-2))/l
+   enddo
+   return
+   end subroutine legpol
+
+   subroutine gauleg(n,x,w)
+   !--------------------------------------------------------------------
+   ! Gauss-Legendre nodes and weights on [-1,1]
+   ! (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   integer::n
+   real(kr)::x(n),w(n)
+   ! internals
+   integer::i,j,m,it
+   real(kr)::z,z1,p1,p2,p3,pp
+
+   m=(n+1)/2
+   do i=1,m
+      z=cos(pi*(i-0.25e0_kr)/(n+0.5e0_kr))
+      do it=1,100
+         p1=1
+         p2=0
+         do j=1,n
+            p3=p2
+            p2=p1
+            p1=((2*j-1)*z*p2-(j-1)*p3)/j
+         enddo
+         pp=n*(z*p1-p2)/(z*z-1)
+         z1=z
+         z=z1-p1/pp
+         if (abs(z-z1).le.1.e-15_kr) exit
+      enddo
+      x(i)=-z
+      x(n+1-i)=z
+      w(i)=2/((1-z*z)*pp*pp)
+      w(n+1-i)=w(i)
+   enddo
+   return
+   end subroutine gauleg
+
+   subroutine u1mex(a,mmax,u)
+   !--------------------------------------------------------------------
+   ! Exact elastic cm->lab coefficients for the lab mu-bar
+   !   U_1m = (2m+1)/2 int mu_lab(mu) P_m(mu) dmu, m=0..mmax,
+   !   mu_lab = (1+a mu)/sqrt(1+a**2+2 a mu),
+   ! so that mu-bar(lab) = sum_m U_1m a_m(cm) with a_0=1.  The variable
+   ! mu=-1+2t**2 removes the square-root behaviour at mu=-1 for a~1;
+   ! composite gauss-legendre, 64 panels x 16 points in t
+   ! (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   ! externals
+   integer::mmax
+   real(kr)::a,u(0:mmax)
+   ! internals
+   integer::ip,i,m
+   integer,parameter::npan=64
+   real(kr)::xg(16),wg(16),t,wt,x,ml
+   real(kr),dimension(:),allocatable::p
+
+   allocate(p(0:mmax))
+   call gauleg(16,xg,wg)
+   u=0
+   do ip=1,npan
+      do i=1,16
+         t=(ip-1+(1+xg(i))/2)/npan
+         wt=wg(i)/(2*npan)
+         x=-1+2*t*t
+         ml=(1+a*x)/sqrt(1+a*a+2*a*x)
+         call legpol(x,mmax,p)
+         do m=0,mmax
+            u(m)=u(m)+wt*4*t*ml*p(m)
+         enddo
+      enddo
+   enddo
+   do m=0,mmax
+      u(m)=u(m)*(2*m+1)/2
+   enddo
+   deallocate(p)
+   return
+   end subroutine u1mex
+
+   subroutine ulmex(a,lmax,kmax,u)
+   !--------------------------------------------------------------------
+   ! Exact two-body cm->lab coefficients of the lab legendre moments
+   !   U_lk = (2k+1)/2 int P_l(mu_lab(mu)) P_k(mu) dmu,
+   !   l=0..lmax, k=0..kmax, mu_lab = (1+a mu)/sqrt(1+a**2+2 a mu),
+   ! so that a_l(lab) = sum_k U_lk a_k(cm) with a_0=1 (the row l=1 is
+   ! u1mex).  Same quadrature as u1mex (mu=-1+2t**2, 64 panels x 16
+   ! points in t) (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   ! externals
+   integer::lmax,kmax
+   real(kr)::a,u(0:lmax,0:kmax)
+   ! internals
+   integer::ip,i,l,k
+   integer,parameter::npan=64
+   real(kr)::xg(16),wg(16),t,wt,x,ml
+   real(kr),dimension(:),allocatable::p,pl
+
+   allocate(p(0:kmax),pl(0:lmax))
+   call gauleg(16,xg,wg)
+   u=0
+   do ip=1,npan
+      do i=1,16
+         t=(ip-1+(1+xg(i))/2)/npan
+         wt=wg(i)/(2*npan)
+         x=-1+2*t*t
+         ml=(1+a*x)/sqrt(1+a*a+2*a*x)
+         call legpol(x,kmax,p)
+         call legpol(ml,lmax,pl)
+         do k=0,kmax
+            do l=0,lmax
+               u(l,k)=u(l,k)+wt*4*t*pl(l)*p(k)
+            enddo
+         enddo
+      enddo
+   enddo
+   do k=0,kmax
+      do l=0,lmax
+         u(l,k)=u(l,k)*(2*k+1)/2
+      enddo
+   enddo
+   deallocate(p,pl)
+   return
+   end subroutine ulmex
+
+   real(kr) function aeff34(e)
+   !--------------------------------------------------------------------
+   ! cm->lab mass ratio of the mf34 reaction mt34 at incident energy e
+   ! (DLA, IAEA, 1 Dec 2026): awr for the elastic (mt34=2); for a
+   ! discrete level (mt34=51, q34=QI<0) the two-body value
+   !   a(e) = awr*sqrt(1+(awr+1)*q34/(awr*e)),
+   ! zero below the threshold (mu_lab = mu_cm transformation then
+   ! gives the cm velocity only; these energies have zero weight).
+   !--------------------------------------------------------------------
+   real(kr)::e
+   real(kr)::t
+   if (mt34.eq.2.or.q34.eq.0.or.e.le.0) then
+      aeff34=awr4
+   else
+      t=1+(awr4+1)*q34/(awr4*e)
+      if (t.lt.0) t=0
+      aeff34=awr4*sqrt(t)
+   endif
+   return
+   end function aeff34
+
+   subroutine angmom(e,lmom,mom)
+   !--------------------------------------------------------------------
+   ! Moments a_l (l=1..lmom) and lab mu-bar (index 0) of the mf4/mt2
+   ! distribution at energy e, interpolated with the mf4 tab2 law
+   ! (DLA, IAEA, 30 Nov 2026).  Outside the mf4 range the end values
+   ! are held.  legord>1: mom(lmom+l), l=1..nlab34, lab moments
+   ! (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   ! externals
+   integer::lmom
+   real(kr)::e,mom(0:lmom+nlab34)
+   ! internals
+   integer::l
+   real(kr)::u0(0:0)
+   real(kr),dimension(:,:),allocatable::ul
+   real(kr),parameter::zero=0
+
+   mom=0
+   if (iso4.eq.1) then
+      if (lct4.ne.1) then
+         if (mt34.eq.2) then
+            mom(0)=u1m(0)
+         else
+            ! mt51: U_10 at e (DLA, IAEA, 1 Dec 2026)
+            call u1mex(aeff34(e),0,u0)
+            mom(0)=u0(0)
+         endif
+         if (nlab34.gt.0) then
+            allocate(ul(0:nlab34,0:0))
+            call ulmex(aeff34(e),nlab34,0,ul)
+            do l=1,nlab34
+               mom(lmom+l)=ul(l,0)
+            enddo
+            deallocate(ul)
+         endif
+      endif
+      return
+   endif
+   if (ne41.gt.0.and.(ne42.eq.0.or.e.lt.eleg(ne41))) then
+      call tbintp(e,ne41,eleg,mleg,lmom+nlab34,nr41,nbt41,jnt41,mom)
+   else
+      call tbintp(e,ne42,etab,mtab,lmom+nlab34,nr42,nbt42,jnt42,mom)
+   endif
+   return
+   end subroutine angmom
+
+   subroutine tbintp(e,n,ex,my,lmom,nr,nbtx,jntx,y)
+   !--------------------------------------------------------------------
+   ! Interpolate the moment table my(0:lmom,n) at e
+   ! (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   use endf ! provides terp1
+   ! externals
+   integer::n,lmom,nr,nbtx(*),jntx(*)
+   real(kr)::e,ex(n),my(0:lmom,n),y(0:lmom)
+   ! internals
+   integer::lo,hi,mid,ir,law,lw,l
+   real(kr),parameter::zero=0
+
+   if (e.le.ex(1)) then
+      y=my(:,1)
+      return
+   endif
+   if (e.ge.ex(n)) then
+      y=my(:,n)
+      return
+   endif
+   ! largest lo with ex(lo).le.e
+   lo=1
+   hi=n
+   do while (hi-lo.gt.1)
+      mid=(lo+hi)/2
+      if (ex(mid).le.e) then
+         lo=mid
+      else
+         hi=mid
+      endif
+   enddo
+   ir=1
+   do while (ir.lt.nr.and.lo+1.gt.nbtx(ir))
+      ir=ir+1
+   enddo
+   law=jntx(ir)
+   do l=0,lmom
+      lw=law
+      if ((lw.eq.4.or.lw.eq.5).and.my(l,lo)*my(l,lo+1).le.zero) lw=lw-2
+      call terp1(ex(lo),my(l,lo),ex(lo+1),my(l,lo+1),e,y(l),lw)
+   enddo
+   return
+   end subroutine tbintp
+
+   real(kr) function angnxt(e)
+   !--------------------------------------------------------------------
+   ! Next mf4 incident energy above e (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   ! externals
+   real(kr)::e
+   ! internals
+   real(kr),parameter::big=1.e30_kr
+   real(kr),parameter::up=1.000000001e0_kr
+
+   angnxt=big
+   if (ne41.gt.0) angnxt=min(angnxt,nxt1(ne41,eleg))
+   if (ne42.gt.0) angnxt=min(angnxt,nxt1(ne42,etab))
+   return
+
+   contains
+
+   real(kr) function nxt1(n,ex)
+   ! smallest ex(i) > e*up (binary search)
+   integer::n
+   real(kr)::ex(n)
+   integer::lo,hi,mid
+   nxt1=big
+   if (ex(n).le.e*up) return
+   if (ex(1).gt.e*up) then
+      nxt1=ex(1)
+      return
+   endif
+   lo=1
+   hi=n
+   do while (hi-lo.gt.1)
+      mid=(lo+hi)/2
+      if (ex(mid).le.e*up) then
+         lo=mid
+      else
+         hi=mid
+      endif
+   enddo
+   nxt1=ex(hi)
+   end function nxt1
+
+   end function angnxt
+
+   subroutine mubgrp(lmom,bm,wj)
+   !--------------------------------------------------------------------
+   ! Average the mf4 moments over the union groups with the weight
+   ! sigma_el(E)*phi(E) (DLA, IAEA, 30 Nov 2026):
+   !   wj(j)   = int_j sigma_el phi dE
+   !   bm(l,j) = int_j sigma_el phi a_l dE / wj(j), l=1..lmom
+   !   bm(0,j) = int_j sigma_el phi mu-bar(lab) dE / wj(j)
+   ! Panels between the pendf points, the mf4 energies and the steps
+   ! of the weight function (egtwtf), 4-point gauss-legendre in each.
+   ! sigma_el from the pendf tape (npend) at tempin; with npend=0 the
+   ! weight is phi only.
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use endf ! provides endf routines and variables
+   use util ! provides error
+   ! externals
+   integer::lmom
+   real(kr)::bm(0:lmom+nlab34,nunion),wj(nunion)
+   ! internals
+   integer::nb,nw,idone,j,k,ks,ir,law,nes,nrs,idis,ip,lt,l,kk
+   real(kr)::e,en,ef,ulo,uhi,x,wk,s,phi,w,wtf
+   real(kr)::xg(4),wg(4),mom(0:2*lmxp),acc(0:2*lmxp)
+   real(kr)::cacc(lmxp),ue(0:lmxp)
+   real(kr),dimension(:,:),allocatable::ulp,cacl
+   logical::lcb
+   integer,dimension(:),allocatable::nbs,jns
+   real(kr),dimension(:),allocatable::es,ss,scr
+   character(60)::strng
+   real(kr),parameter::up=1.000000001e0_kr
+   real(kr),parameter::zero=0
+
+   call gauleg(4,xg,wg)
+   nout4=0
+   ! mt51 with mf34 and mf4 in cm: c_l = <U_1l(a(E)) a_l>, with the
+   ! energy-dependent two-body U of the level (DLA, IAEA, 1 Dec 2026)
+   lcb=(mt34.ne.2.and.lfr34.eq.2.and.lct4.ne.1)
+   if (allocated(cbm)) deallocate(cbm)
+   allocate(cbm(lmx34,nunion))
+   cbm=0
+   ! legord>1 (DLA, IAEA, 1 Dec 2026): lab moments in bm(lmom+l), and
+   ! for mt51 in cm c(l,k) = <U_lk(a(E)) a_k>, l=2..nlab34, in
+   ! clab34(l,k,j), with U_lk at the middle of each integration panel
+   lt=lmom+nlab34
+   if (lcb.and.nlab34.gt.0) then
+      if (allocated(clab34)) deallocate(clab34)
+      allocate(clab34(nlab34,max(lmx34,nlab34),nunion))
+      clab34=0
+      allocate(ulp(0:nlab34,0:lmx34),cacl(nlab34,lmx34))
+   endif
+
+   !--elastic cross section at tempin from the pendf tape
+   nes=0
+   if (npend.ne.0) then
+      allocate(scr(npage+50))
+      call repoz(npend)
+      call findf(matd,1,0,npend)
+      call contio(npend,0,0,scr,nb,nw)
+      idone=0
+      do while (idone.eq.0)
+         if (iverf.ge.5) call contio(npend,0,0,scr,nb,nw)
+         if (iverf.ge.6) call contio(npend,0,0,scr,nb,nw)
+         call hdatio(npend,0,0,scr,nb,nw)
+         if (abs(c1h-tempin).le.tempin/10000) idone=1
+         if (idone.eq.0) then
+            if (c1h.gt.tempin) idone=2
+            if (idone.eq.0) then
+               call tomend(npend,0,0,scr)
+               call contio(npend,0,0,scr,nb,nw)
+               if (math.ne.matd) idone=2
+            endif
+         endif
+      enddo
+      if (idone.eq.2) then
+         write(strng,'(''unable to find temp='',1p,e11.3)') tempin
+         call error('mubgrp',strng,' ')
+      endif
+      ! sigma of mt34 (DLA, IAEA, 1 Dec 2026)
+      call findf(matd,3,mt34,npend)
+      call contio(npend,0,0,scr,nb,nw)
+      call rdtb1(npend,x,nrs,nbs,jns,nes,es,ss)
+      deallocate(scr)
+   endif
+
+   !--weight function
+   call egtwtf(zero,ef,idis,0,wtf)
+
+   !--loop over union groups
+   ks=1
+   ip=1
+   ir=1
+   do j=1,nunion
+      ulo=un(j)
+      uhi=un(j+1)
+      if (iso4.eq.0) then
+         if (ne41.gt.0.and.ne42.eq.0) then
+            if (ulo.lt.eleg(1)*(2-up).or.uhi.gt.eleg(ne41)*up)&
+              nout4=nout4+1
+         else if (ne42.gt.0.and.ne41.eq.0) then
+            if (ulo.lt.etab(1)*(2-up).or.uhi.gt.etab(ne42)*up)&
+              nout4=nout4+1
+         else if (ne42.gt.0) then
+            if (ulo.lt.eleg(1)*(2-up).or.uhi.gt.etab(ne42)*up)&
+              nout4=nout4+1
+         endif
+      endif
+      w=0
+      acc=0
+      cacc=0
+      if (allocated(cacl)) cacl=0
+      e=ulo
+      do while (e.lt.uhi/up)
+         en=uhi
+         if (nes.gt.0) then
+            do while (ks.le.nes)
+               if (es(ks).gt.e*up) exit
+               ks=ks+1
+            enddo
+            if (ks.le.nes) en=min(en,es(ks))
+         endif
+         if (iso4.eq.0) en=min(en,angnxt(e))
+         call egtwtf(e,ef,idis,0,wtf)
+         if (ef.gt.e*up) en=min(en,ef)
+         if (allocated(cacl)) call ulmex(aeff34((e+en)/2),nlab34,lmx34,ulp)
+         do k=1,4
+            x=e+(en-e)*(1+xg(k))/2
+            wk=wg(k)*(en-e)/2
+            if (nes.gt.0) then
+               s=0
+               if (x.ge.es(1).and.x.le.es(nes)) then
+                  ! x increases monotonically: forward pointers
+                  do while (ip.lt.nes-1)
+                     if (es(ip+1).gt.x) exit
+                     ip=ip+1
+                  enddo
+                  do while (ir.lt.nrs)
+                     if (ip+1.le.nbs(ir)) exit
+                     ir=ir+1
+                  enddo
+                  law=jns(ir)
+                  call terp1(es(ip),ss(ip),es(ip+1),ss(ip+1),x,s,law)
+               endif
+            else
+               s=1
+            endif
+            call egtwtf(x,ef,idis,0,phi)
+            call angmom(x,lmom,mom)
+            w=w+wk*s*phi
+            acc(0:lt)=acc(0:lt)+wk*s*phi*mom(0:lt)
+            if (lcb.and.s.ne.zero) then
+               call u1mex(aeff34(x),lmx34,ue)
+               cacc(1:lmx34)=cacc(1:lmx34)+&
+                 wk*s*phi*ue(1:lmx34)*mom(1:lmx34)
+               if (allocated(cacl)) then
+                  do kk=1,lmx34
+                     do l=2,nlab34
+                        cacl(l,kk)=cacl(l,kk)+wk*s*phi*ulp(l,kk)*mom(kk)
+                     enddo
+                  enddo
+               endif
+            endif
+         enddo
+         e=en
+      enddo
+      wj(j)=w
+      if (w.gt.zero) then
+         bm(0:lt,j)=acc(0:lt)/w
+         if (lcb) cbm(1:lmx34,j)=cacc(1:lmx34)/w
+         if (allocated(cacl)) clab34(2:nlab34,1:lmx34,j)=&
+           cacl(2:nlab34,1:lmx34)/w
+      else
+         call angmom(sqrt(ulo*uhi),lmom,mom)
+         bm(0:lt,j)=mom(0:lt)
+      endif
+   enddo
+   if (allocated(ulp)) deallocate(ulp)
+   if (allocated(cacl)) deallocate(cacl)
+   if (allocated(es)) deallocate(es)
+   if (allocated(ss)) deallocate(ss)
+   if (allocated(nbs)) deallocate(nbs)
+   if (allocated(jns)) deallocate(jns)
+   return
+   end subroutine mubgrp
 
    subroutine alsigc(ncg,ncm,nun,alsig,clflx,b,egt,flux,sig,alp,ld,ld1,mt1,mt2)
    !--------------------------------------------------------------------
@@ -5743,6 +8473,7 @@ contains
    ! internals
    integer::i,ig,jg,izero
    integer::mfinit=0
+   real(kr)::wg
 
    !--initialize
    izero=0
@@ -5758,167 +8489,46 @@ contains
    endif
 
    !--compute cross-group legendre*sigma*flux and sigma*flux
-   call rdsig(matd,mt1,izero,b,sig)
+   call rdsig(matd,mt1,izero,izero,b,sig)
    call rdlgnd(nscr4,matd,mt1,ld,b,alp)
    do ig=1,ngn
       alsig(ig,1)=0
       clflx(ig,1)=0
       do jg=1,nunion
          if (egt(jg).lt.egn(ig).or.egt(jg).ge.egn(ig+1)) cycle
-         alsig(ig,1)=alsig(ig,1)+alp(jg)*sig(jg)*flux(jg)
-         clflx(ig,1)=clflx(ig,1)+sig(jg)*flux(jg)
+         ! (DLA, IAEA, 30 Nov 2026) weight int sigma_el*phi
+         if (npend.ne.0) then
+            wg=wunion(jg)
+         else
+            wg=sig(jg)*flux(jg)
+         endif
+         alsig(ig,1)=alsig(ig,1)+alp(jg)*wg
+         clflx(ig,1)=clflx(ig,1)+wg
       enddo
-      alsig(ig,1)=alsig(ig,1)/clflx(ig,1)
+      ! (DLA, IAEA, 1 Dec 2026) groups below the threshold (mt51)
+      if (clflx(ig,1).ne.0) alsig(ig,1)=alsig(ig,1)/clflx(ig,1)
    enddo
-   call rdsig(matd,mt2,izero,b,sig)
+   call rdsig(matd,mt2,izero,izero,b,sig)
    call rdlgnd(nscr4,matd,mt2,ld1,b,alp)
    do ig=1,ngn
       alsig(ig,2)=0
       clflx(ig,2)=0
       do jg=1,nunion
          if (egt(jg).lt.egn(ig).or.egt(jg).ge.egn(ig+1)) cycle
-         alsig(ig,2)=alsig(ig,2)+alp(jg)*sig(jg)*flux(jg)
-         clflx(ig,2)=clflx(ig,2)+sig(jg)*flux(jg)
+         ! (DLA, IAEA, 30 Nov 2026) weight int sigma_el*phi
+         if (npend.ne.0) then
+            wg=wunion(jg)
+         else
+            wg=sig(jg)*flux(jg)
+         endif
+         alsig(ig,2)=alsig(ig,2)+alp(jg)*wg
+         clflx(ig,2)=clflx(ig,2)+wg
       enddo
-      alsig(ig,2)=alsig(ig,2)/clflx(ig,2)
+      if (clflx(ig,2).ne.0) alsig(ig,2)=alsig(ig,2)/clflx(ig,2)
    enddo
 
    return
    end subroutine alsigc
-
-   subroutine egtlgc(e,enext,idis,al)
-   !--------------------------------------------------------------------
-   ! retrieve the legendre coefficient defined by mfd and mtd.
-   ! initialize if e=0.
-   !--------------------------------------------------------------------
-   use endf ! provides endf routines and variables
-   use util ! provides error
-   ! externals
-   integer::idis
-   real(kr)::e,enext,al(10)
-   ! internals
-   integer::nsig,nb,nw,mf,mt,lvt,ltt,ialv1,ij,nr,ne,i,intl,n,nl1,nl2,nm,nne,nnr
-   real(kr)::aww,e1,e2
-   integer,parameter::maxleg=64
-   real(kr)::al1(maxleg),al2(maxleg)
-   real(kr)::alnr(46),alg(70)
-   real(kr),dimension(:),allocatable::alv
-   real(kr),parameter::zero=0
-   save nsig,intl,nnr,ne,nne,nl1,nl2,e1,e2,al1,al2
-
-   !--initialize
-   idis=0
-   if (e.gt.zero) go to 200
-   nsig=nendf
-   mf=4
-   mt=mtd
-   call findf(matd,mf,mt,nsig)
-   call contio(nsig,0,0,alnr,nb,nw)
-   aww=c2h
-   lvt=l1h
-   ltt=l2h
-   if (lvt.eq.1) then
-      nw=(maxleg+1)**2+6
-      allocate(alv(nw))
-      call listio(nsig,0,0,alv,nb,nw)
-      ialv1=1
-      do while (nb.gt.0)
-         ialv1=ialv1+nw
-         call moreio(nsig,0,0,alv(ialv1),nb,nw)
-      enddo
-      nm=nint(alv(6))
-      do ij=1,10
-         u1lele(ij)=alv(6+(nm+1)+ij)
-      enddo
-      deallocate(alv)
-   else
-      call contio(nsig,0,0,alnr,nb,nw)
-      call matrixin(aww,u1lele)
-   endif
-   if (ltt.eq.2) call error('egtlgc','not coded for ltt=2.',' ')
-   call tab2io(nsig,0,0,alnr,nb,nw)
-   nr=n1h
-   ne=n2h
-   do i=1,nr
-      nbt(i)=nint(alnr(i*2+5))
-      jnt(i)=nint(alnr(i*2+6))
-   enddo
-   intl=jnt(1)
-   call listio(nsig,0,0,alg,nb,nw)
-   e1=c2h
-   nl1=n1h
-   do i=1,nl1
-      al1(i)=alg(6+i)
-   enddo
-   if (nl1.lt.maxleg) then
-      do i=nl1+1,maxleg
-         al1(i)=0
-      enddo
-   endif
-   call listio(nsig,0,0,alg,nb,nw)
-   e2=c2h
-   nl2=n1h
-   do i=1,nl2
-      al2(i)=alg(6+i)
-   enddo
-   if (nl2.lt.maxleg) then
-      do i=nl2+1,maxleg
-         al2(i)=0
-      enddo
-   endif
-   nnr=1
-   nne=2
-   enext=e2
-   return
-
-   !--retrieve legendre coefficient
-  200 continue
-   do i=1,10
-      al(i)=0
-   enddo
-   if (e.ge.e2) then
-      if (nne.eq.ne.and.e.le.e2*1.00001e0_kr) go to 300
-      if (nne.ge.ne) go to 400
-      do i=1,nl2
-         al1(i)=al2(i)
-      enddo
-      if (nl2.lt.maxleg) then
-         do i=nl2+1,maxleg
-            al1(i)=0
-         enddo
-      endif
-      nl1=nl2
-      e1=e2
-      call listio(nsig,0,0,alg,nb,nw)
-      e2=c2h
-      nl2=n1h
-      do i=1,nl2
-         al2(i)=alg(6+i)
-      enddo
-      if (nl2.lt.maxleg) then
-         do i=nl2+1,maxleg
-            al2(i)=0
-         enddo
-      endif
-      nne=nne+1
-   endif
-
-  300 continue
-   n=max(nl1,nl2)
-   if (n.gt.10) n=10
-   if (nne.gt.nbt(nnr)) then
-      nnr=nnr+1
-      intl=jnt(nnr)
-   endif
-   do i=1,n
-      call terp1(e1,al1(i),e2,al2(i),e,al(i),intl)
-   enddo
-
-  400 continue
-   enext=e2
-
-   return
-   end subroutine egtlgc
 
    subroutine musigc(ncg,ncm,nun,csig,cflx,b,egt,flux,sig,alp)
    !--------------------------------------------------------------------
@@ -5932,10 +8542,12 @@ contains
    real(kr)::csig(ncg,ncm),cflx(ncg),b(*),egt(nun+1)
    real(kr)::flux(nun),sig(nun+1),alp(nun)
    ! internal
-   integer::i,mt,nun1,ig,jg,ij,ibase,ip,ld,nb,nw,ngn1,ix,loc,np,nwds
-   integer::ngnp1,izero
-   real(kr)::abit,sss0
+   integer::i,mt,nun1,ig,jg,ibase,ip,nb,nw,ngn1,ix,loc,np,nwds
+   integer::ngnp1,izero,l
+   real(kr)::abit,wg
    real(kr)::c(6)
+   real(kr),dimension(:),allocatable::cmuf
+   real(kr),parameter::zero=0
    character(2)::hmt='mt'
    character(5)::uline='-----'
 
@@ -6001,29 +8613,39 @@ contains
    !--compute cross-group cross sections and write on output tape.
    math=matd
    mfh=3
-   mth=2
-   call rdsig(math,mth,izero,b,sig)
-   ld=1
-   call rdlgnd(nscr4,math,mth,ld,b,alp)
+   mth=mt34
+   call rdsig(math,mth,izero,izero,b,sig)
+   ! mt34 (2 or 51) and output mto34 (251 or 254) (DLA, IAEA, 1 Dec 2026)
+   ! modified (DLA, IAEA, 30 Nov 2026): the union-group lab mu-bar
+   ! (amul) comes from grpav4: exact cm->lab from mf4 (no U applied
+   ! to lab data, no stale U from an earlier errorr run) or the gendf
+   ! mt251.  amulf is the mf4 value, printed for comparison with a
+   ! gendf tape.
    ix=1
+   allocate(cmuf(ngn))
    do ig=1,ngn
       csig(ig,ix)=0
+      cmuf(ig)=0
       abit=0
       do jg=1,nunion
          if (egt(jg).lt.egn(ig).or.egt(jg).ge.egn(ig+1)) cycle
-         sss0=0
-         do ij=2,9
-            sss0=sss0+plele(jg,ij)*u1lele(ij+1)
-         enddo
-         csig(ig,ix)=csig(ig,ix)+sig(jg)*flux(jg)*&
-           (alp(jg)+u1lele(1)+sss0)
-         abit=abit+sig(jg)*flux(jg)
+         if (npend.ne.0) then
+            wg=wunion(jg)
+         else
+            wg=sig(jg)*flux(jg)
+         endif
+         csig(ig,ix)=csig(ig,ix)+wg*amul(jg)
+         cmuf(ig)=cmuf(ig)+wg*amulf(jg)
+         abit=abit+wg
       enddo
-      csig(ig,ix)=csig(ig,ix)/abit
+      if (abit.ne.zero) then
+         csig(ig,ix)=csig(ig,ix)/abit
+         cmuf(ig)=cmuf(ig)/abit
+      endif
    enddo
 
    mfh=3
-   mth=251
+   mth=mto34
    if (nout.eq.0) go to 320
    b(1)=za
    b(2)=0
@@ -6048,16 +8670,94 @@ contains
       call asend(nout,0)
   320 continue
 
+   !--legord>1: group lab moments a_l, l=1..nlab34 (l=1: the mt251
+   !--mean above; l>=2 from mf4, same weights), written as mf3/mtl34,
+   !--one list record per order (DLA, IAEA, 1 Dec 2026)
+   if (nlab34.gt.0) then
+      if (allocated(amg34)) deallocate(amg34)
+      allocate(amg34(nlab34,ngn))
+      if (allocated(w34)) deallocate(w34)
+      allocate(w34(nunion))
+      do jg=1,nunion
+         if (npend.ne.0) then
+            w34(jg)=wunion(jg)
+         else
+            w34(jg)=sig(jg)*flux(jg)
+         endif
+      enddo
+      do ig=1,ngn
+         amg34(1,ig)=csig(ig,ix)
+         do l=2,nlab34
+            amg34(l,ig)=0
+         enddo
+         abit=0
+         do jg=1,nunion
+            if (egt(jg).lt.egn(ig).or.egt(jg).ge.egn(ig+1)) cycle
+            do l=2,nlab34
+               amg34(l,ig)=amg34(l,ig)+w34(jg)*mlab34(l,jg)
+            enddo
+            abit=abit+w34(jg)
+         enddo
+         if (abit.ne.zero) then
+            do l=2,nlab34
+               amg34(l,ig)=amg34(l,ig)/abit
+            enddo
+         endif
+      enddo
+      if (nout.ne.0) then
+         mfh=3
+         mth=mtl34
+         do l=1,nlab34
+            b(1)=za
+            b(2)=0
+            b(3)=l
+            b(4)=nlab34
+            b(5)=ngn
+            b(6)=0
+            do ig=1,ngn
+               b(6+ig)=amg34(l,ig)
+            enddo
+            nw=6+ngn
+            loc=1
+            call listio(0,nout,0,b(loc),nb,nw)
+            do while (nb.ne.0)
+               loc=loc+nw
+               call moreio(0,nout,0,b(loc),nb,nw)
+            enddo
+         enddo
+         call asend(nout,0)
+      endif
+      write(nsyso,'(/'' mt'',i3,'': lab legendre moments a_l of mt'',&
+        &i2,'' (l=1: mt'',i3,''; l>=2: mf4, sigma*phi weighted)''/&
+        &'' group   lower energy  a_1 ... a_l'')') mtl34,mt34,mto34
+      do ig=1,ngn
+         write(nsyso,'(i5,1p,e14.5,(t21,6e12.4))') ig,egn(ig),&
+           (amg34(l,ig),l=1,nlab34)
+      enddo
+   endif
+
    !--print cross sections in columns.
-   mt=251
+   mt=mto34
    write(nsyso,'(/,'' table of multigroup data'',//,&
      &'' group   lower       group     cosine'',/,&
      &''  no.    energy      flux  '',4x,4(a2,i3,7x))') hmt,mt
    write(nsyso,'('' -----   ------      ----- '',4x,4(2a5,2x))') (uline,i=1,2)
-   do ig=1,ngn
-      c(1)=csig(ig,1)
-      write(nsyso,'(i5,1p,6e12.4)') ig,egn(ig),cflx(ig),c(1)
-   enddo
+   if (ipb34.eq.0) then
+      do ig=1,ngn
+         c(1)=csig(ig,1)
+         write(nsyso,'(i5,1p,6e12.4)') ig,egn(ig),cflx(ig),c(1)
+      enddo
+   else
+      ! (DLA, IAEA, 30 Nov 2026): gendf mu-bar and mf4 calculation
+      write(nsyso,'(/'' mt251 from the gendf tape; columns 5-6: mf4'',&
+        &'' calculation (sigma_el*phi weighted) and difference'')')
+      do ig=1,ngn
+         c(1)=csig(ig,1)
+         write(nsyso,'(i5,1p,6e12.4)') ig,egn(ig),cflx(ig),c(1),&
+           cmuf(ig),cmuf(ig)-c(1)
+      enddo
+   endif
+   deallocate(cmuf)
    if (nout.ne.0) call afend(nout,0)
    return
 
@@ -6111,6 +8811,7 @@ contains
    ! internals
    integer::nb,nw,nwds,ngnp1,i,np,loc,ig,jg,ibase,mt,nun1,ngn1,ix,ip
    real(kr)::c(6)
+   real(kr),dimension(:),allocatable::chig,chie
    character(2)::hmt='mt'
    character(5)::uline='-----'
 
@@ -6183,6 +8884,24 @@ contains
       enddo
       csig(ig,ix)=csig(ig,ix)/cflx(ig)
    enddo
+   ! modified (DLA, IAEA, 1 Dec 2026): the gendf chi corresponds to
+   ! the mf35 subsection only for a groupr mf6/mt18 matrix with efmean
+   ! given (igflag=1: average over the incident group of efmean).  With
+   ! groupr mfd=5 (spectrum at the lowest incident energy) or with
+   ! ifissp>0 (colaps gives the same lowest-energy spectrum) it gave
+   ! wrong relative covariances for the subsections at higher incident
+   ! energies; in these cases chi is the endf spectrum (mf5, or mf6)
+   ! at efmean, the one used for the zero-sum test.  Both are printed.
+   allocate(chig(ngn),chie(ngn))
+   do ig=1,ngn
+      chig(ig)=csig(ig,ix)
+   enddo
+   call spcint(mts(1),efmean,ngn,egn,chie)
+   if (mffis.ne.6.or.igflag.eq.0) then
+      do ig=1,ngn
+         csig(ig,ix)=chie(ig)
+      enddo
+   endif
    if (nout.eq.0) go to 320
    b(1)=0
    b(2)=efmean
@@ -6208,15 +8927,29 @@ contains
   320 continue
 
    !--print data in columns.
-   mt=18
+   mt=mts(1)
    write(nsyso,'(/,'' table of multigroup data'',//,&
-     &'' group   lower       group     chi   '',/,&
-     &''  no.    energy      flux  '',4x,4(a2,i3,7x))') hmt,mt
-   write(nsyso,'('' -----   ------      ----- '',4x,4(2a5,2x))') (uline,i=1,2)
+     &'' group   lower       group     chi        chi        chi'',/,&
+     &''  no.    energy      flux  '',4x,a2,i3,''     gendf'',&
+     &''      endf'')') hmt,mt
+   write(nsyso,'('' -----   ------      ----- '',4x,3(2a5,2x))')&
+     (uline,i=1,6)
    do ig=1,ngn
       c(1)=csig(ig,1)
-      write(nsyso,'(i5,1p,6e12.4)') ig,egn(ig),cflx(ig),c(1)
+      write(nsyso,'(i5,1p,6e12.4)') ig,egn(ig),cflx(ig),c(1),chig(ig),&
+        chie(ig)
    enddo
+   if (mffis.ne.6.or.igflag.eq.0) then
+      write(nsyso,'(/'' chi (mt column) = endf spectrum at efmean ='',&
+        &1p,e11.4,'' eV (relative covariances, output tape);''/&
+        &'' chi gendf printed for comparison'')') efmean
+   else
+      write(nsyso,'(/'' chi (mt column) = gendf mf6 matrix, incident'',&
+        &'' group of efmean ='',1p,e11.4,'' eV (relative'',&
+        &'' covariances, output tape);''/'' chi endf (spectrum at'',&
+        &'' efmean) printed for comparison'')') efmean
+   endif
+   deallocate(chig,chie)
    if (nout.ne.0) call afend(nout,0)
 
    return
@@ -7032,7 +9765,7 @@ contains
       call contio(nscr3,0,0,scr2,nb,nw)
       za=c1h
       awr=c2h
-      call rdsig(matd,mtd,izero,b,scr2)
+      call rdsig(matd,mtd,izero,izero,b,scr2)
       do j=1,nunion
          if (mti.eq.mtk) then
             sig(j)=sig(j)+scr2(j)
@@ -7074,6 +9807,7 @@ contains
    use mainio ! provides nsysi,nsyso,nsyse
    use util ! provides error,openz,repoz,timer,closz
    use endf ! provides endf routines and variables
+   use mathm ! provides eigsym (DLA, IAEA, 1 Dec 2026)
    ! internals
    integer::nmts,nwds,i,ntape,nb,nw
    integer::ix,iabort,ixp,izero,izap
@@ -7083,17 +9817,28 @@ contains
    integer::nngn,ig1,ig2,ijk,j,ld0,ld1,ld,loc,iscr,jscr
    integer::n,ngn2,mtl,lmtold,nmtold,itp,ldlst,ldold
    integer::irpc,iupc
+   integer::nsmall,igsm1,igsm2
+   integer::nnegv,ignv1,ignv2,ncorr1,i1c,i2c,neig,nposv,ierg,nnege
+   real(kr)::vnegm,rc,eigmn0,eigmx0,dreg,eigmx1
+   integer::nabsv,igab1,igab2,nposv1,ierg1
+   logical::diagb
+   real(kr),dimension(:,:),allocatable::rcor
+   real(kr),dimension(:),allocatable::weig
+   integer,dimension(:),allocatable::ipv
+   real(kr)::epsd
+   integer::lfsh,lfs1
    integer,dimension(:),allocatable::lmt1,lmt2
    real(kr)::egtjg,egtjgp,time,denom
-   character(60)::strng
+   character(60)::strng,strng2
    real(kr),dimension(:),allocatable::xmu
    real(kr),dimension(:),allocatable::alp
    real(kr),dimension(:),allocatable::scr
    real(kr),dimension(:,:),allocatable::cova
    real(kr),dimension(:,:),allocatable::alsig,clflx
    real(kr),parameter::eps=1.e-20_kr
-   real(kr),parameter::epsvar0=5.0e-7_kr
+   real(kr),parameter::tiny34=1.e-30_kr
    real(kr),parameter::zero=0
+   real(kr),parameter::one=1
 
    !--allocate storage.
    nmts=nmt1
@@ -7202,6 +9947,7 @@ contains
       call sigc(ngn,nmt1,nunion,csig,cflx,scr,un,flx,sig)
    else if (mfcov.eq.33) then
       call sigc(ngn,nmt1,nunion,csig,cflx,scr,un,flx,sig)
+      if (nc1.gt.0) call covmt1(csig)  ! (DLA, IAEA, 30 Nov 2026)
       if (irespr.eq.0) then
          call resprp(nwds,cflx,scr,ngn)
       else if (irespr.eq.1) then
@@ -7209,6 +9955,8 @@ contains
       endif
    else if (mfcov.eq.34) then
       call musigc(ngn,nmt1,nunion,csig,cflx,scr,un,flx,sig,alp)
+      ! legord>1: joint matrix of the lab moments (DLA, IAEA, 1 Dec 2026)
+      if (nlab34.gt.0) call cov34j
       do ijk=1,ngn
         xmu(ijk)=csig(ijk,1)
       enddo
@@ -7250,7 +9998,7 @@ contains
          if (mfcov.ne.40) then
             scr(2)=awr
          else
-            scr(2)=izap
+            scr(2)=c2zap(ix)
          endif
          scr(3)=0
          scr(4)=lmt2(nmtold+1)
@@ -7264,20 +10012,26 @@ contains
    endif
    mth=mts(ix)
    scr(1)=za
-   if (mfcov.ne.40) then
-      scr(2)=awr
-   else
-      scr(2)=izap
-   endif
+   scr(2)=awr
    scr(3)=0
    scr(4)=0
+   ! mf40: c2 is the izam of the product as on the gendf tape (c2zap,
+   ! see sigc), l1 = izap and l2 = lfs (they were 0); one section per
+   ! subsection (final state), so the mt is repeated when ns>1
+   ! (DLA, IAEA, 30 Nov 2026)
+   if (mfcov.eq.40) then
+      scr(2)=c2zap(ix)
+      scr(3)=mzap(ix)
+      scr(4)=mlfs(ix)
+   endif
    scr(5)=0
    scr(6)=nmts-ix+1
    if (mfcov.eq.34) then
-      mth=251
+      mth=mto34
       scr(4)=irelco
-      scr(5)=legord
-      scr(6)=legord
+      ! mt251 is always the (1,1) block (DLA, IAEA, 1 Dec 2026)
+      scr(5)=1
+      scr(6)=1
    endif
    call contio(0,nout,0,scr,nb,nw)
 
@@ -7321,10 +10075,14 @@ contains
    else
       nmt1h=l2h
    endif
+   ! mf40: lfs of the scratch section (DLA, IAEA, 30 Nov 2026)
+   ! entry of the scratch section (subsection)
+   lfsh=0
+   if (mfcov.eq.40) lfsh=n1h
    if (isd.ne.1) go to 205
    nmt1d=nmt1h
    nmd=0
-   if (mth.eq.mts(ix)) go to 205
+   if (mth.eq.mts(ix).and.(mfcov.ne.40.or.lfsh.eq.ix)) go to 205
    ! skip empty covariance matrices for the derived mts
    call tosend(nscr1,0,0,scr)
    go to 200
@@ -7353,6 +10111,13 @@ contains
    mat1=l1h
    mt1=l2h
    mta=mt1+1000*mat1
+   ! mf40: final state of the second reaction (DLA, IAEA, 30 Nov 2026)
+   ! mf40: entry of the second reaction (c1) identifies the matrix
+   lfs1=0
+   if (mfcov.eq.40) then
+      lfs1=nint(c1h)
+      mta=lfs1
+   endif
    if (mfcov.eq.34) then
       if (mth.eq.0) go to 180
       ld=nint(c1h)
@@ -7368,7 +10133,8 @@ contains
    if (mta.ne.mt1lst) k=1
    if (isd.ne.1) go to 225
    if (mta.ne.mt1lst) nmd=nmd+1
-   if (mt1.eq.mts(ixp).and.mat1.eq.mats(ixp)) go to 225
+   if (mt1.eq.mts(ixp).and.mat1.eq.mats(ixp).and.&
+     (mfcov.ne.40.or.lfs1.eq.ixp)) go to 225
    ! skip empty covariance matrices for the derived and
    ! non-requested mt1-s
    if (nmd.lt.nmt1d) then
@@ -7429,6 +10195,10 @@ contains
    do i=1,nmts
       if (mt1.eq.mts(i).and.mat1.eq.mats(i)) iyp=i
    enddo
+   if (mfcov.eq.40) then
+      iy=lfsh
+      iyp=lfs1
+   endif
    if (iy.eq.0.or.iyp.eq.0) call error('covout',&
      'unable to find iy or iyp from mts array.',' ')
    mt1old=mta
@@ -7496,6 +10266,127 @@ contains
       call rescon(ix,ixp,csig,cova,izero,ngn,nmt1)
    endif
 
+   ! (DLA, IAEA, 1 Dec 2026) checks of the matrix of a reaction with
+   ! itself (diagonal block; for mf34 l=l1): correlations |r|>1 and
+   ! eigenvalues of the correlation matrix R of the groups with a
+   ! positive variance.  An eigenvalue below -epsreg*largest makes the
+   ! matrix invalid (not positive semi-definite, evaluation issue).
+   ! The checks are done on the evaluated values, before the optional
+   ! regularization (ireg=1): R'=(R+delta*I)/(1+delta),
+   ! delta=-lowest+epsreg*largest, so that the lowest eigenvalue of R'
+   ! is epsreg*largest/(1+delta) > 0; the variances are not changed
+   ! and the correlations are divided by 1+delta.  With ireg=1 the
+   ! negative variances are first taken in absolute value (listed) and
+   ! the eigenvalues of all the groups with a variance > 0 are used for
+   ! delta.  Groups with zero variance are left as they are.  Not done
+   ! for mfcov=35 (the zero-sum rule of mf35 would be broken).
+   ncorr1=0
+   nnege=0
+   nposv=0
+   ierg=0
+   eigmn0=0
+   eigmx0=0
+   eigmx1=0
+   dreg=0
+   nabsv=0
+   igab1=0
+   igab2=0
+   diagb=(ix.eq.ixp)
+   if (mfcov.eq.34) diagb=(ix.eq.ixp.and.ld.eq.ld1)
+   if (diagb) then
+      do i1c=1,ngn
+         do i2c=i1c+1,ngn
+            if (cova(i1c,i1c).gt.zero.and.cova(i2c,i2c).gt.zero) then
+               rc=cova(i2c,i1c)/sqrt(cova(i1c,i1c)*cova(i2c,i2c))
+               if (abs(rc).gt.1.000001_kr) ncorr1=ncorr1+1
+            endif
+         enddo
+      enddo
+      allocate(ipv(ngn))
+      do i1c=1,ngn
+         if (cova(i1c,i1c).gt.zero) then
+            nposv=nposv+1
+            ipv(nposv)=i1c
+         endif
+      enddo
+      if (nposv.gt.0) then
+         allocate(rcor(nposv,nposv),weig(nposv))
+         do i1c=1,nposv
+            do i2c=1,nposv
+               rcor(i1c,i2c)=cova(ipv(i2c),ipv(i1c))/&
+                 sqrt(cova(ipv(i1c),ipv(i1c))*cova(ipv(i2c),ipv(i2c)))
+            enddo
+         enddo
+         call eigsym(nposv,rcor,weig,ierg)
+         do neig=1,nposv
+            if (weig(neig).lt.-epsreg*weig(nposv)) nnege=nnege+1
+         enddo
+         eigmn0=weig(1)
+         eigmx0=weig(nposv)
+         deallocate(rcor,weig)
+      endif
+      ! ireg=1: negative variances taken in absolute value, then the
+      ! eigenvalues of the correlation matrix of all the groups with a
+      ! variance > 0 are computed again and the matrix is regularized
+      ! if needed, so that a valid matrix is given (DLA, IAEA, 1 Dec 2026)
+      if (ireg.eq.1) then
+         do i1c=1,ngn
+            if (cova(i1c,i1c).lt.zero) then
+               cova(i1c,i1c)=-cova(i1c,i1c)
+               nabsv=nabsv+1
+               if (igab1.eq.0) igab1=i1c
+               igab2=i1c
+            endif
+         enddo
+         if (nabsv.gt.0) then
+            nposv1=0
+            do i1c=1,ngn
+               if (cova(i1c,i1c).gt.zero) then
+                  nposv1=nposv1+1
+                  ipv(nposv1)=i1c
+               endif
+            enddo
+         else
+            nposv1=nposv
+         endif
+         if (mfcov.eq.34.and.nlab34.gt.0) then
+            ! legord>1: the delta of the joint matrix (cov34j), so that
+            ! mt251 is its (1,1) block (DLA, IAEA, 1 Dec 2026)
+            if (dreg34.gt.zero) then
+               dreg=dreg34
+               eigmx1=eigmx0
+               do i1c=1,nposv1
+                  do i2c=1,nposv1
+                     if (i1c.ne.i2c) cova(ipv(i2c),ipv(i1c))=&
+                       cova(ipv(i2c),ipv(i1c))/(one+dreg)
+                  enddo
+               enddo
+            endif
+         else if (nposv1.gt.0.and.(nnege.gt.0.or.nabsv.gt.0)) then
+            allocate(rcor(nposv1,nposv1),weig(nposv1))
+            do i1c=1,nposv1
+               do i2c=1,nposv1
+                  rcor(i1c,i2c)=cova(ipv(i2c),ipv(i1c))/&
+                    sqrt(cova(ipv(i1c),ipv(i1c))*cova(ipv(i2c),ipv(i2c)))
+               enddo
+            enddo
+            call eigsym(nposv1,rcor,weig,ierg1)
+            if (weig(1).lt.-epsreg*weig(nposv1)) then
+               dreg=-weig(1)+epsreg*weig(nposv1)
+               eigmx1=weig(nposv1)
+               do i1c=1,nposv1
+                  do i2c=1,nposv1
+                     if (i1c.ne.i2c) cova(ipv(i2c),ipv(i1c))=&
+                       cova(ipv(i2c),ipv(i1c))/(one+dreg)
+                  enddo
+               enddo
+            endif
+            deallocate(rcor,weig)
+         endif
+      endif
+      deallocate(ipv)
+   endif
+
    !--write out covariance matrix elements for this
    !--range of coarse groups.
    math=matd
@@ -7504,12 +10395,17 @@ contains
    mth=mts(ix)
    scr(1)=0
    scr(2)=0
+   ! mf40: c2 is the izam of the second reaction's product as on the
+   ! gendf tape (0 for an mf3 cross section): it identifies the product
+   ! when several sections of one mt have the same lfs (mt5)
+   ! (DLA, IAEA, 30 Nov 2026)
+   if (mfcov.eq.40) scr(2)=c2zap(ixp)
    scr(3)=mats(ixp)
    scr(4)=mts(ixp)
    scr(5)=0
    scr(6)=ngn
    if (mfcov.eq.34) then
-      mth=251
+      mth=mto34
       scr(3)=mth
       scr(4)=ld
       scr(5)=ld1
@@ -7532,18 +10428,21 @@ contains
          if (irelco.eq.1) write(nsyso,'(/&
            &'' relative covariance ( mt'',i3,'' , ig , mt'',i3,&
            &'' , igp )'',19x,f9.1,''s''/)') mth,mts(ixp),time
-         if (mfcov.eq.40) write(nsyso,'(''final metastable state lfs'',i3/)')lfs
+         ! (DLA, IAEA, 30 Nov 2026)
+         if (mfcov.eq.40) write(nsyso,'('' mt'',i4,'' izap'',i7,&
+           &'' lfs'',i3,''  with  mt1'',i4,'' izap'',i7,'' lfs1'',i3/)')&
+           mth,mzap(ix),mlfs(ix),mts(ixp),mzap(ixp),mlfs(ixp)
       else if (mfcov.eq.34) then
          if (irelco.eq.0) write(nsyso,'(&
            &/,'' absolute covariance ( mt'',i3,'' , ig , mt'',i3,&
            &'' , igp )'',19x,f9.1,''s'',&
            &/,''             same as ( mt'',i3,'' , ig , mt'',i3,&
-           &'' , igp )'')') mts(ix),mts(ixp),time,251,251
+           &'' , igp )'')') mts(ix),mts(ixp),time,mto34,mto34
          if (irelco.eq.1) write(nsyso,'(&
            &/,'' relative covariance ( mt'',i3,'' , ig , mt'',i3,&
            &'' , igp )'',19x,f9.1,''s'',&
            &/,''             same as ( mt'',i3,'' , ig , mt'',i3,&
-           &'' , igp )'')') mts(ix),mts(ixp),time,251,251
+           &'' , igp )'')') mts(ix),mts(ixp),time,mto34,mto34
       endif
    endif
    if (mfcov.eq.34) write(nsyso,'('' for legendre component: '',i2,&
@@ -7556,8 +10455,22 @@ contains
    endif
    if (mfcov.eq.34) then
       call alsigc(ngn,nmt1,nunion,alsig,clflx,scr,un,flx,sig,alp,ld,ld1,mtd,mt1)
-      mth=251
+      mth=mto34
    endif
+   nsmall=0
+   nnegv=0
+   ignv1=0
+   ignv2=0
+   vnegm=0
+   ! (DLA, IAEA, 1 Dec 2026) elements written on the tape: |value|>eps;
+   ! for mf35 absolute covariances (1/eV**2, covariance of the spectrum
+   ! density, as in the lanl code) most values at low and high outgoing
+   ! energies are below 1e-20 and were lost (35 % of the elements for
+   ! the 30-group Pu-239 test); 1e-38 (single-precision range) there.
+   epsd=eps
+   if (mfcov.eq.35.and.irelco.eq.0) epsd=1.e-38_kr
+   igsm1=0
+   igsm2=0
    do ig=1,ngn
       ig2lo=0
       ng2=0
@@ -7567,7 +10480,13 @@ contains
          ip=ip+1
          ! calculate absolute covariances
          if (mfcov.eq.34) then
-            scr(ibase+ip)=cova(igp,ig)/(clflx(ig,1)*clflx(igp,2))
+            ! groups below the threshold (mt51): zero weight
+            ! (DLA, IAEA, 1 Dec 2026)
+            if (clflx(ig,1)*clflx(igp,2).ne.zero) then
+               scr(ibase+ip)=cova(igp,ig)/(clflx(ig,1)*clflx(igp,2))
+            else
+               scr(ibase+ip)=0
+            endif
          else
             scr(ibase+ip)=cova(igp,ig)/(cflx(ig)*cflx(igp))
          endif
@@ -7579,48 +10498,63 @@ contains
                denom=csig(ig,ix)*csig(igp,ixp)
             endif
             if (mfcov.eq.35) then
+               ! modified (DLA, IAEA, 1 Dec 2026): divided by chi*chi;
+               ! max(chi*chi,1e-20) reduced the relative covariances of
+               ! the groups with chi < 1e-10 (low outgoing energies) by
+               ! chi*chi/1e-20 (as for mf33, see below)
                if (denom.gt.zero) then
-                  denom=max(denom,eps)
                   scr(ibase+ip)=scr(ibase+ip)/denom*&
                     (egn(ig+1)-egn(ig))*(egn(igp+1)-egn(igp))
+                  if (ig.eq.igp.and.denom.lt.eps.and.&
+                    scr(ibase+ip).gt.one) then
+                     nsmall=nsmall+1
+                     if (igsm1.eq.0) igsm1=ig
+                     igsm2=ig
+                  endif
+               else
+                  scr(ibase+ip)=0
+               endif
+            else if (mfcov.eq.34) then
+               ! modified (DLA, IAEA, 30 Nov 2026): mu-bar can be
+               ! negative; keep the relative covariances of groups with
+               ! mu-bar of opposite sign (the lanl code set them to 0)
+               if (abs(denom).gt.tiny34) then
+                  scr(ibase+ip)=scr(ibase+ip)/denom
                else
                   scr(ibase+ip)=0
                endif
             else
+               ! modified (DLA, IAEA, 30 Nov 2026): divided by
+               ! sigma*sigma; it was divided by max(sigma*sigma,1e-20),
+               ! which reduced the relative covariance of the groups with
+               ! sigma < 1e-10 b by sigma*sigma/1e-20.  Diagonal values
+               ! above 1 in such groups are counted for a message.
                if (denom.gt.zero) then
-                  denom=max(denom,eps)
                   scr(ibase+ip)=scr(ibase+ip)/denom
+                  if (ig.eq.igp.and.ix.eq.ixp.and.denom.lt.eps.and.&
+                    scr(ibase+ip).gt.one) then
+                     nsmall=nsmall+1
+                     if (igsm1.eq.0) igsm1=ig
+                     igsm2=ig
+                  endif
                else
                   scr(ibase+ip)=0
                endif
             endif
          endif
-         if (mfcov.eq.33.and.mth.eq.mts(ixp).and.(ig.eq.igp).and.&
-           & (mats(ixp).eq.0.or.math.eq.mats(ixp))) then
-           if (scr(ibase+ip).lt.zero) then
-             ! negative diagonal variance: reset to a small positive
-             ! value; the message goes to the terminal (nsyse) and to
-             ! the output listing (nsyso) (DLA, IAEA, 12 Oct 2026)
-             write(nsyse,*)
-             write(nsyse,'(a,i3,a,i5)') &
-               & ' ---message from covout--- negative variance for mt=',&
-               &  mth,' in group=',ig
-             write(nsyse,'(27x,a,1pe11.3)')'var=',scr(ibase+ip)
-             write(nsyso,*)
-             write(nsyso,'(a,i3,a,i5)') &
-               & ' ---message from covout--- negative variance for mt=',&
-               &  mth,' in group=',ig
-             write(nsyso,'(27x,a,1pe11.3)')'var=',scr(ibase+ip)
-             if (irelco.ne.0) then
-               scr(ibase+ip)=epsvar0
-             else
-               scr(ibase+ip)=epsvar0*csig(ig,ix)*csig(ig,ix)
-             endif
-             write(nsyse,'(27x,a,1pe10.3)')'reset to ',scr(ibase+ip)
-             write(nsyso,'(27x,a,1pe10.3)')'reset to ',scr(ibase+ip)
-           endif
+         ! modified (DLA, IAEA, 1 Dec 2026): a negative variance of the
+         ! diagonal block (same reaction) is an evaluation issue; it is
+         ! counted and reported (message below), not changed.  The
+         ! reset to 5e-7 (DLA, IAEA, 12 Oct 2026, mfcov=33 only) made
+         ! up a value and left the matrix invalid (off-diagonal terms,
+         ! correlations > 1); no regularization is done in errorr.
+         if (diagb.and.ig.eq.igp.and.scr(ibase+ip).lt.zero) then
+            nnegv=nnegv+1
+            if (ignv1.eq.0) ignv1=ig
+            ignv2=ig
+            if (scr(ibase+ip).lt.vnegm) vnegm=scr(ibase+ip)
          endif
-         if (abs(scr(ibase+ip)).le.eps) then
+         if (abs(scr(ibase+ip)).le.epsd) then
             if (ig2lo.eq.0) ip=ip-1
          else
             if (ig2lo.eq.0) ig2lo=igp
@@ -7659,6 +10593,81 @@ contains
          endif
       endif
    enddo
+   ! added (DLA, IAEA, 30 Nov 2026)
+   ! (DLA, IAEA, 1 Dec 2026) invalid covariance matrix of a reaction:
+   ! negative variances, correlations |r|>1 and negative eigenvalues
+   ! (evaluation issue, checks done before writing, see above),
+   ! reported on nsyso and nsyse; values not changed unless ireg=1
+   if (diagb.and.(nposv.gt.0.or.nabsv.gt.0)) then
+      write(nsyso,'(/'' eigenvalues of the correlation matrix (user'',&
+        &'' groups) of mt'',&
+        &i4,'' ('',i4,'' groups with variance>0): min'',1p,e11.3,&
+        &'', max'',e11.3,'', negative'',i4)') mth,nposv,eigmn0,&
+        eigmx0,nnege
+      if (ierg.ne.0) write(nsyso,'('' (eigenvalue iterations not'',&
+        &'' converged)'')')
+      if (nabsv.gt.0) write(nsyso,'('' ireg=1:'',i4,&
+        &'' negative variances (groups'',i4,''-'',i4,'') taken in'',&
+        &'' absolute value'')') nabsv,igab1,igab2
+      if (dreg.gt.zero.and.mfcov.eq.34.and.nlab34.gt.0) then
+         write(nsyso,'('' regularized (ireg=1) with the delta of the'',&
+           &'' joint matrix of mt'',i3,'': delta='',1p,e10.3,&
+           &'', correlations divided by'',0p,f8.4)') mtl34,dreg,one+dreg
+      else if (dreg.gt.zero) then
+         write(nsyso,'('' regularized (ireg=1):'',&
+        &'' delta='',1p,e10.3,'', correlations divided by'',0p,f8.4,&
+        &'', lowest eigenvalue now'',1p,e10.3)') dreg,one+dreg,&
+        epsreg*eigmx1/(one+dreg)
+      endif
+   endif
+   if (nnegv.gt.0.or.ncorr1.gt.0.or.nnege.gt.0.or.nabsv.gt.0) then
+      if (nabsv.gt.0) then
+         write(strng,'(''mt'',i4,'':'',i4,'' negative variances (groups'',&
+           &i4,''-'',i4,'')'')') mth,nabsv,igab1,igab2
+         write(strng2,'(''abs value (ireg=1);'',i6,'' |r|>1;'',i5,&
+           &'' neg. eigenvalues'')') ncorr1,nnege
+      else if (nnegv.gt.0) then
+         write(strng,'(''mt'',i4,'':'',i4,'' negative variances (groups'',&
+           &i4,''-'',i4,'')'')') mth,nnegv,ignv1,ignv2
+         write(strng2,'(''min '',1p,e10.3,''; '',i6,'' |r|>1;'',i5,&
+           &'' negative eigenvalues'')') vnegm,ncorr1,nnege
+      else
+         write(strng,'(''mt'',i4,'':'',i6,'' correlations |r|>1'')')&
+           mth,ncorr1
+         write(strng2,'(i5,'' negative eigenvalues (group correlation'',&
+           &'' matrix)'')') nnege
+      endif
+      call mess('covout',strng,strng2)
+      if (dreg.gt.zero) then
+         write(strng2,'(''correlations divided by'',f8.4,'' (ireg=1)'')')&
+           one+dreg
+         call mess('covout','invalid covariance matrix (evaluation issue),',&
+           strng2)
+      else
+         call mess('covout','invalid covariance matrix (evaluation issue),',&
+           'values not changed')
+      endif
+   endif
+   if (nsmall.gt.0) then
+      if (mfcov.eq.40) then
+         write(strng,'(''mt'',i4,'' lfs'',i3,'':'',i4,'' groups ('',i4,&
+           &''-'',i4,'') sigma<1e-10 b, sd>100%'')')&
+           mth,mlfs(ix),nsmall,igsm1,igsm2
+      else if (mfcov.eq.35) then
+         write(strng,'(''mt'',i4,'':'',i4,'' groups ('',i4,''-'',i4,&
+           &'') chi<1e-10, sd>100%'')') mth,nsmall,igsm1,igsm2
+      else
+         write(strng,'(''mt'',i4,'':'',i4,'' groups ('',i4,''-'',i4,&
+           &'') sigma<1e-10 b, sd>100%'')') mth,nsmall,igsm1,igsm2
+      endif
+      if (mfcov.eq.35) then
+         call mess('covout',strng,&
+           'negligible spectrum; absolute covariances (irelco=0) advised')
+      else
+         call mess('covout',strng,&
+           'negligible cross sections; absolute covariances (irelco=0) advised')
+      endif
+   endif
 
    !--write out diagonal covariance matrix elements of resonance
    !--parameters.
@@ -7805,6 +10814,8 @@ contains
   180 continue
    call asend(nout,0)
   170 continue
+   ! legord>1: mf34/mtl34 after mf34/mt251 (DLA, IAEA, 1 Dec 2026)
+   if (mfcov.eq.34.and.nlab34.gt.0.and.nout.ne.0) call wrt34
 
    !--covout is finished.
    call closz(nscr1)
@@ -7835,12 +10846,423 @@ contains
    if (allocated(alsig)) deallocate(alsig)
    if (allocated(clflx)) deallocate(clflx)
    if (allocated(crr)) deallocate(crr)
-   if (allocated(plele)) deallocate(plele)
+   ! (DLA, IAEA, 30 Nov 2026)
+   if (allocated(amul)) deallocate(amul)
+   if (allocated(amulf)) deallocate(amulf)
+   if (allocated(wunion)) deallocate(wunion)
+   ! legord>1 (DLA, IAEA, 1 Dec 2026)
+   if (allocated(clab34)) deallocate(clab34)
+   if (allocated(mlab34)) deallocate(mlab34)
+   if (allocated(covl34)) deallocate(covl34)
+   if (allocated(w34)) deallocate(w34)
+   if (allocated(amg34)) deallocate(amg34)
+   if (allocated(gbl34)) deallocate(gbl34)
+   if (allocated(covz34)) deallocate(covz34)
+   if (allocated(gz34)) deallocate(gz34)
    if (nout.eq.0) return
    call afend(nout,0)
    call amend(nout,0)
    return
    end subroutine covout
+
+   subroutine cov34j
+   !--------------------------------------------------------------------
+   ! legord>1 (DLA, IAEA, 1 Dec 2026): collapse the union blocks (L,L1)
+   ! of the lab legendre moments (covcal, covl34) to the user groups,
+   !   cov(G,G') = sum_u,u' w_u w_u' covl34(u',u) / (W_G W_G'),
+   ! as mt251 in covout (w: sigma*phi weights of musigc), relative to
+   ! the group moments amg34 when irelco=1, and check the joint matrix
+   ! of all the orders (N*ngn entries): negative variances, |r|>1 and
+   ! eigenvalues of the correlation matrix (user groups).  With ireg=1
+   ! the negative variances are taken in absolute value and the joint
+   ! correlation matrix is regularized, R'=(R+delta I)/(1+delta); the
+   ! same delta (dreg34) is then applied to the mt251 block in covout,
+   ! so that mt251 is the (1,1) block of the joint matrix.  The result
+   ! is kept in gbl34 for wrt34.
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso,nsyse
+   use util ! provides mess
+   use mathm ! provides eigsym
+   ! internals
+   integer::nl,nb,ib,l,l1,ig,igp,ju,jup,n,i,j,np,ierg,nneg,ncor,nnege
+   integer::nsm,ig1,ig2
+   integer,dimension(:),allocatable::igu,ipv
+   real(kr)::d,rc,emn,emx
+   real(kr),dimension(:),allocatable::wg,w
+   real(kr),dimension(:,:),allocatable::cj,rr
+   character(60)::strng,strng2
+   real(kr),parameter::tiny34=1.e-30_kr
+   real(kr),parameter::zero=0
+   real(kr),parameter::one=1
+
+   nl=nlab34
+   nb=nl*(nl+1)/2
+   if (allocated(gbl34)) deallocate(gbl34)
+   allocate(gbl34(ngn,ngn,nb))
+   gbl34=0
+   allocate(igu(nunion),wg(ngn))
+   wg=0
+   do ju=1,nunion
+      igu(ju)=0
+      do ig=1,ngn
+         if (un(ju).ge.egn(ig).and.un(ju).lt.egn(ig+1)) igu(ju)=ig
+      enddo
+      if (igu(ju).gt.0) wg(igu(ju))=wg(igu(ju))+w34(ju)
+   enddo
+   !--absolute group covariances
+   do ib=1,nb
+      do ju=1,nunion
+         ig=igu(ju)
+         if (ig.eq.0) cycle
+         do jup=1,nunion
+            igp=igu(jup)
+            if (igp.eq.0) cycle
+            gbl34(igp,ig,ib)=gbl34(igp,ig,ib)+&
+              covl34(jup,ju,ib)*w34(ju)*w34(jup)
+         enddo
+      enddo
+      do ig=1,ngn
+         do igp=1,ngn
+            d=wg(ig)*wg(igp)
+            if (d.gt.zero) then
+               gbl34(igp,ig,ib)=gbl34(igp,ig,ib)/d
+            else
+               gbl34(igp,ig,ib)=0
+            endif
+         enddo
+      enddo
+   enddo
+   !--il0=1: blocks (0,l), cov(a_0(G),a_l(G')) with a_0 the relative
+   !--magnitude (a_0=1), absolute in a_l; relative: divided by a_l(G')
+   !--(DLA, IAEA, 1 Dec 2026)
+   if (allocated(gz34)) deallocate(gz34)
+   if (il0.ge.1) then
+      allocate(gz34(ngn,ngn,nl))
+      gz34=0
+      do l1=1,nl
+         do ju=1,nunion
+            ig=igu(ju)
+            if (ig.eq.0) cycle
+            do jup=1,nunion
+               igp=igu(jup)
+               if (igp.eq.0) cycle
+               gz34(igp,ig,l1)=gz34(igp,ig,l1)+&
+                 covz34(jup,ju,l1)*w34(ju)*w34(jup)
+            enddo
+         enddo
+         do ig=1,ngn
+            do igp=1,ngn
+               d=wg(ig)*wg(igp)
+               if (d.gt.zero) then
+                  gz34(igp,ig,l1)=gz34(igp,ig,l1)/d
+               else
+                  gz34(igp,ig,l1)=0
+               endif
+               if (irelco.ne.0) then
+                  if (abs(amg34(l1,igp)).gt.tiny34) then
+                     gz34(igp,ig,l1)=gz34(igp,ig,l1)/amg34(l1,igp)
+                  else
+                     gz34(igp,ig,l1)=0
+                  endif
+               endif
+            enddo
+         enddo
+      enddo
+      emx=0
+      do l1=1,nl
+         do ig=1,ngn
+            do igp=1,ngn
+               emx=max(emx,abs(gz34(igp,ig,l1)))
+            enddo
+         enddo
+      enddo
+      write(nsyso,'(/'' il0=1: blocks (0,l), l=1 to'',i3,'' of mt'',i3,&
+        &'', cov(a_0,a_l(lab)), a_0 = relative magnitude of mt'',i2,&
+        &''; largest |value|'',1p,e10.3)') nl,mtl34,mt34,emx
+      write(nsyso,'('' (the variance of a_0 is the mf33 one: the (0,l)'',&
+        &'' blocks are not included in the joint check and are not'',&
+        &'' regularized)'')')
+      if (z00m34.gt.1.e-10_kr) then
+         write(strng,'(''mf34/mt'',i2.2,'' (0,0) blocks not null: max'',&
+           &1p,e10.3)') mt34,z00m34
+         call mess('cov34j',strng,&
+           'ignored (ENDF-102 34.3: the cross section covariance is in mf33)')
+      endif
+   endif
+
+   !--relative covariances
+   nsm=0
+   if (irelco.ne.0) then
+      ib=0
+      do l=1,nl
+         do l1=l,nl
+            ib=ib+1
+            do ig=1,ngn
+               do igp=1,ngn
+                  d=amg34(l,ig)*amg34(l1,igp)
+                  if (abs(d).gt.tiny34) then
+                     gbl34(igp,ig,ib)=gbl34(igp,ig,ib)/d
+                  else
+                     if (gbl34(igp,ig,ib).ne.zero.and.l.eq.l1.and.&
+                       ig.eq.igp) nsm=nsm+1
+                     gbl34(igp,ig,ib)=0
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+   endif
+   !--joint matrix cj((l-1)*ngn+ig,(l1-1)*ngn+igp)
+   n=nl*ngn
+   allocate(cj(n,n),w(n),ipv(n))
+   ib=0
+   do l=1,nl
+      do l1=l,nl
+         ib=ib+1
+         do ig=1,ngn
+            do igp=1,ngn
+               cj((l-1)*ngn+ig,(l1-1)*ngn+igp)=gbl34(igp,ig,ib)
+               cj((l1-1)*ngn+igp,(l-1)*ngn+ig)=gbl34(igp,ig,ib)
+            enddo
+         enddo
+      enddo
+   enddo
+   !--checks on the evaluated values
+   nneg=0
+   ig1=0
+   ig2=0
+   ncor=0
+   np=0
+   do i=1,n
+      if (cj(i,i).lt.zero) then
+         nneg=nneg+1
+         if (ig1.eq.0) ig1=i
+         ig2=i
+      endif
+      if (cj(i,i).gt.zero) then
+         np=np+1
+         ipv(np)=i
+      endif
+   enddo
+   do i=1,np
+      do j=i+1,np
+         rc=cj(ipv(i),ipv(j))/sqrt(cj(ipv(i),ipv(i))*cj(ipv(j),ipv(j)))
+         if (abs(rc).gt.1.000001_kr) ncor=ncor+1
+      enddo
+   enddo
+   nnege=0
+   emn=0
+   emx=0
+   if (np.gt.0) then
+      allocate(rr(np,np))
+      do i=1,np
+         do j=1,np
+            rr(i,j)=cj(ipv(i),ipv(j))/&
+              sqrt(cj(ipv(i),ipv(i))*cj(ipv(j),ipv(j)))
+         enddo
+      enddo
+      call eigsym(np,rr,w,ierg)
+      emn=w(1)
+      emx=w(np)
+      do i=1,np
+         if (w(i).lt.-epsreg*w(np)) nnege=nnege+1
+      enddo
+      deallocate(rr)
+   endif
+   write(nsyso,'(/'' eigenvalues of the joint correlation matrix'',&
+     &'' (user groups) of mt'',i3,'' (l=1 to'',i3,'';'',i5,&
+     &'' entries with variance>0): min'',1p,e11.3,'', max'',e11.3,&
+     &'', negative'',i4)') mtl34,nl,np,emn,emx,nnege
+   !--optional regularization
+   dreg34=0
+   nabs34=0
+   if (ireg.eq.1) then
+      do i=1,n
+         if (cj(i,i).lt.zero) then
+            cj(i,i)=-cj(i,i)
+            nabs34=nabs34+1
+         endif
+      enddo
+      np=0
+      do i=1,n
+         if (cj(i,i).gt.zero) then
+            np=np+1
+            ipv(np)=i
+         endif
+      enddo
+      if (np.gt.0.and.(nnege.gt.0.or.nabs34.gt.0)) then
+         allocate(rr(np,np))
+         do i=1,np
+            do j=1,np
+               rr(i,j)=cj(ipv(i),ipv(j))/&
+                 sqrt(cj(ipv(i),ipv(i))*cj(ipv(j),ipv(j)))
+            enddo
+         enddo
+         call eigsym(np,rr,w,ierg)
+         if (w(1).lt.-epsreg*w(np)) then
+            dreg34=-w(1)+epsreg*w(np)
+            do i=1,np
+               do j=1,np
+                  if (i.ne.j) cj(ipv(i),ipv(j))=cj(ipv(i),ipv(j))/(one+dreg34)
+               enddo
+            enddo
+            write(nsyso,'('' regularized (ireg=1): delta='',1p,e10.3,&
+              &'', correlations divided by'',0p,f8.4,&
+              &'', lowest eigenvalue now'',1p,e10.3)') dreg34,one+dreg34,&
+              epsreg*w(np)/(one+dreg34)
+         endif
+         deallocate(rr)
+      endif
+      if (nabs34.gt.0) write(nsyso,'('' ireg=1:'',i5,'' negative'',&
+        &'' variances taken in absolute value'')') nabs34
+      ib=0
+      do l=1,nl
+         do l1=l,nl
+            ib=ib+1
+            do ig=1,ngn
+               do igp=1,ngn
+                  gbl34(igp,ig,ib)=cj((l-1)*ngn+ig,(l1-1)*ngn+igp)
+               enddo
+            enddo
+         enddo
+      enddo
+   endif
+   !--messages
+   if (nneg.gt.0.or.ncor.gt.0.or.nnege.gt.0) then
+      write(strng,'(''mt'',i4,'' (joint, l=1-'',i2,''):'',i5,&
+        &'' negative variances'')') mtl34,nl,nneg
+      write(strng2,'(i6,'' |r|>1;'',i5,'' neg. eigenvalues'')') ncor,nnege
+      call mess('cov34j',strng,strng2)
+      if (ireg.eq.1) then
+         write(strng2,'(''abs value, correlations /'',f8.4,'' (ireg=1)'')')&
+           one+dreg34
+         call mess('cov34j','invalid covariance matrix (evaluation issue),',&
+           strng2)
+      else
+         call mess('cov34j','invalid covariance matrix (evaluation issue),',&
+           'values not changed')
+      endif
+   endif
+   if (nsm.gt.0) then
+      write(strng,'(''mt'',i4,'':'',i5,'' variances with |a_l|<1e-30'')')&
+        mtl34,nsm
+      call mess('cov34j',strng,'set to 0; absolute covariances (irelco=0) advised')
+   endif
+   deallocate(igu,wg,cj,w,ipv)
+   return
+   end subroutine cov34j
+
+   subroutine wrt34
+   !--------------------------------------------------------------------
+   ! legord>1: write mf34/mtl34 with the blocks (L,L1), L<=L1, of the
+   ! lab legendre moments, as the mf34/mt251 section of covout: a head
+   ! record (za,awr,0,irelco,nlab34,number of blocks), then for each
+   ! block a cont record (0,0,mtl34,L,L1,ngn) and the rows (list
+   ! records 0,0,ng2,ig2lo,ng2,ig, zero rows skipped except the last)
+   ! (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use endf ! provides endf routines and variables
+   ! internals
+   integer::nl,nbk,ib,l,l1,ig,igp,ig2lo,ng2,nb,nw,i,nc,ibase,iw,l0
+   real(kr),dimension(:),allocatable::b,brow
+   real(kr),parameter::zero=0
+
+   nl=nlab34
+   nbk=nl*(nl+1)/2
+   ! il0=1: the blocks (0,l1) first (DLA, IAEA, 1 Dec 2026)
+   l0=1
+   if (il0.ge.1) then
+      nbk=nbk+nl
+      l0=0
+   endif
+   allocate(b(ngn+50),brow(ngn))
+   math=matd
+   mfh=34
+   mth=mtl34
+   b(1)=za
+   b(2)=awr
+   b(3)=0
+   b(4)=irelco
+   b(5)=nl
+   b(6)=nbk
+   call contio(0,nout,0,b,nb,nw)
+   ib=0
+   do l=l0,nl
+      do l1=max(l,1),nl
+         if (l.gt.0) ib=ib+1
+         b(1)=0
+         b(2)=0
+         b(3)=mtl34
+         b(4)=l
+         b(5)=l1
+         b(6)=ngn
+         call contio(0,nout,0,b,nb,nw)
+         if (iprint.ne.0) then
+            if (irelco.eq.0) write(nsyso,'(/'' absolute covariance'',&
+              &'' ( mt'',i3,'' , ig , mt'',i3,'' , igp ), legendre'',&
+              &'' components '',i2,'' and '',i2)') mtl34,mtl34,l,l1
+            if (irelco.ne.0) write(nsyso,'(/'' relative covariance'',&
+              &'' ( mt'',i3,'' , ig , mt'',i3,'' , igp ), legendre'',&
+              &'' components '',i2,'' and '',i2)') mtl34,mtl34,l,l1
+         endif
+         do ig=1,ngn
+            do igp=1,ngn
+               if (l.eq.0) then
+                  brow(igp)=gz34(igp,ig,l1)
+               else
+                  brow(igp)=gbl34(igp,ig,ib)
+               endif
+            enddo
+            ig2lo=0
+            ng2=0
+            do igp=1,ngn
+               if (brow(igp).ne.zero) then
+                  if (ig2lo.eq.0) ig2lo=igp
+                  ng2=igp
+               endif
+            enddo
+            if (ng2.eq.0.and.ig.lt.ngn) cycle
+            if (ng2.eq.0) then
+               ig2lo=ig
+               ng2=ig
+            endif
+            b(1)=0
+            b(2)=0
+            b(3)=ng2-ig2lo+1
+            b(4)=ig2lo
+            b(5)=ng2-ig2lo+1
+            b(6)=ig
+            do igp=ig2lo,ng2
+               b(6+igp-ig2lo+1)=brow(igp)
+            enddo
+            nw=6+ng2-ig2lo+1
+            iw=1
+            call listio(0,nout,0,b(iw),nb,nw)
+            do while (nb.ne.0)
+               iw=iw+nw
+               call moreio(0,nout,0,b(iw),nb,nw)
+            enddo
+            if (iprint.ne.0) then
+               ibase=6
+               nw=ng2-ig2lo+1
+               i=ig2lo
+               do while (nw.gt.0)
+                  nc=min(nw,6)
+                  write(nsyso,'(i4,i6,1p,6e11.3)') ig,i,&
+                    (b(ibase+iw),iw=1,nc)
+                  ibase=ibase+nc
+                  i=i+nc
+                  nw=nw-nc
+               enddo
+            endif
+         enddo
+      enddo
+   enddo
+   call asend(nout,0)
+   deallocate(b,brow)
+   return
+   end subroutine wrt34
 
    subroutine sigc(ncg,ncm,nun,csig,cflx,b,egt,flux,sig)
    !--------------------------------------------------------------------
@@ -7857,6 +11279,8 @@ contains
    integer::mtl,nmtl,k,ibase,ip,nwds,nmtst,nmtend,ic,nline,ia,izero
    character(60)::strng
    real(kr),dimension(:),allocatable::sg
+   real(kr)::a1,a2,a3,d,dmx
+   integer::k31
    character(2)::hmt='mt'
    real(kr)::c(6)
    integer::matp(80)
@@ -7914,11 +11338,16 @@ contains
       egn(i)=sigfig(egn(i),ndig,0)
    enddo
    ! calculate coarse group flux
+   ! mfcov=31: weight sigma_f*phi of nu-bar (DLA, IAEA, 1 Dec 2026)
    do ig=1,ngn
       cflx(ig)=0
       do jg=1,nunion
          if (egt(jg).ge.egn(ig).and.egt(jg).lt.egn(ig+1)) then
-            cflx(ig)=cflx(ig)+flux(jg)
+            if (mfcov.eq.31) then
+               cflx(ig)=cflx(ig)+wsf31(jg)
+            else
+               cflx(ig)=cflx(ig)+flux(jg)
+            endif
          endif
       enddo
    enddo
@@ -7942,19 +11371,29 @@ contains
          enddo
          do k=1,nmtl
             mtd=lmt(nlmt*(l-1)+k)
-            call rdsig(mats(ix),mtd,izero,b,sg)
+            call rdsig(mats(ix),mtd,izero,izero,b,sg)
             do jg=1,nunion
                sig(jg)=sig(jg)+sg(jg)
             enddo
          enddo
       else
-         call rdsig(mats(ix),mts(ix),mzap(ix),b,sig)
+         call rdsig(mats(ix),mts(ix),mzap(ix),mlfs(ix),b,sig)
+         ! mf40: izam of the product as on the gendf tape; 10*izap+lfs
+         ! (as before) for izap=0 (DLA, IAEA, 30 Nov 2026)
+         if (mfcov.eq.40) then
+            c2zap(ix)=10*mzap(ix)+mlfs(ix)
+            if (mzap(ix).ne.0) c2zap(ix)=c2gend
+         endif
       endif
       do ig=1,ngn
          csig(ig,ix)=0
          do jg=1,nunion
             if (egt(jg).ge.egn(ig).and.egt(jg).lt.egn(ig+1)) then
-               csig(ig,ix)=csig(ig,ix)+sig(jg)*flux(jg)
+               if (mfcov.eq.31) then
+                  csig(ig,ix)=csig(ig,ix)+sig(jg)*wsf31(jg)
+               else
+                  csig(ig,ix)=csig(ig,ix)+sig(jg)*flux(jg)
+               endif
             endif
          enddo
          if (cflx(ig).gt.0) then
@@ -7963,14 +11402,54 @@ contains
             csig(ig,ix)=0
          endif
       enddo
+      ! mfcov=31 with gendf and pendf: group nu-bar of the gendf and
+      ! from mf1 and the pendf, printed for comparison (DLA, IAEA,
+      ! 1 Dec 2026)
+      if (mfcov.eq.31.and.igd31.eq.1.and.npend.ne.0.and.mats(ix).eq.0.and.&
+        (mts(ix).eq.452.or.mts(ix).eq.455.or.mts(ix).eq.456)) then
+         k31=1
+         if (mts(ix).eq.455) k31=2
+         if (mts(ix).eq.456) k31=3
+         write(nsyso,'(/'' mt'',i3,'': group nu-bar of the gendf tape'',&
+           &'' and from mf1 and the pendf sigma_f''/&
+           &'' group  lower energy        gendf     mf1+pendf   rel.diff'')')&
+           mts(ix)
+         dmx=0
+         do ig=1,ngn
+            a1=0
+            a2=0
+            do jg=1,nunion
+               if (egt(jg).ge.egn(ig).and.egt(jg).lt.egn(ig+1)) then
+                  a1=a1+vnu31(jg,k31)
+                  a2=a2+sfp31(jg)
+               endif
+            enddo
+            a3=0
+            if (a2.ne.0) a3=a1/a2
+            d=0
+            if (csig(ig,ix).ne.0) d=a3/csig(ig,ix)-1
+            dmx=max(dmx,abs(d))
+            write(nsyso,'(i5,1p,e14.5,2e13.5,e11.2)') ig,egn(ig),&
+              csig(ig,ix),a3,d
+         enddo
+         write(nsyso,'('' largest |rel.diff|'',1p,e10.2)') dmx
+      endif
       if (nout.ne.0.and.mats(ix).eq.0) then
          math=matd
          mfh=3
          mth=mts(ix)
          b(1)=za
-         b(2)=mzap(ix)
+         ! mf40: c2 is the izam of the product as on the gendf tape (0
+         ! otherwise), l1 = izap and l2 = lfs (as in ENDF-6 mf10; they
+         ! were 0); one section per subsection (final state), the mt is
+         ! repeated when ns>1 (DLA, IAEA, 30 Nov 2026)
+         b(2)=c2zap(ix)
          b(3)=0
          b(4)=0
+         if (mfcov.eq.40) then
+            b(3)=mzap(ix)
+            b(4)=mlfs(ix)
+         endif
          b(5)=ngn
          b(6)=0
          ibase=6
@@ -8019,6 +11498,9 @@ contains
    write(nsyso,'(&
      &'' -----   ------      ----- '',4x,4(2a5,2x))')&
      ('-----',i=1,nline)
+   ! (DLA, IAEA, 1 Dec 2026)
+   if (mfcov.eq.31) write(nsyso,'('' (mfcov=31: the'',&
+     &'' flux column is sigma_f*phi, the weight of nu-bar)'')')
    do ig=1,ngn
       do ia=1,nmtend
          c(ia)=csig(ig,ia)
@@ -8128,7 +11610,8 @@ contains
    call contio(nendf,0,0,scr,nb,nw)
    abn=c2h
    ner=n1h
-   if (iverf.eq.6) ner=n2h
+   ! modified (DLA, IAEA, 30 Nov 2026): NER is N1 of the mf32 isotope
+   ! record [ZAI ABN 0 LFW NER 0] in ENDF-6 too (it was taken from N2)
    do 115 ie=1,ner
    call contio(nendf,0,0,scr,nb,nw)
    lru=l1h
@@ -8570,22 +12053,35 @@ contains
 
    subroutine rescon(ix,ixp,csig,cova,izero,ncg,ncm)
    !--------------------------------------------------------------------
-   ! Add the contributions from File 32 (see subroutines resprp and
-   ! resprx) to the covariance previously calculated from File 33
-   ! for this range of coarse groups.
+   ! Add the contributions from File 32 (see subroutines resprx and
+   ! rpxsamm) to the covariance previously calculated from File 33
+   ! for this range of coarse groups.  cova(igp,ig) is the covariance
+   ! of group ig of mts(ix) with group igp of mts(ixp).
+   !
+   ! Rewritten (DLA, IAEA, 30 Nov 2026):
+   ! - resolved range, errorj method: the total/partial terms (1,2),
+   !   (1,18) and (1,102) are added (cee+cef+ceg, cef+cff+cfg and
+   !   ceg+cfg+cgg); mt1 got only ctt in (1,1), so the mf32 part of
+   !   cov(mt1,partial) was missing.
+   ! - resolved range, sammy method: crr(ig,ig2,ix,ixp) is the
+   !   covariance of group ig of mts(ix) with group ig2 of mts(ixp) and
+   !   is added to cova(ig2,ig) (it was added transposed).
+   ! - unresolved range (rpxunr): one block for both methods, with the
+   !   same total/partial terms (it was skipped with the sammy method,
+   !   so the unresolved mf32 covariance was lost).
+   ! - the irespr=0 conversion of the unresolved arrays is removed:
+   !   irespr=0 is replaced by irespr=1 (see errorr) and the arrays of
+   !   rpxunr are absolute.
+   ! - no mf32 contribution to cross-material matrices.
    !--------------------------------------------------------------------
    ! externals
    integer::ix,ixp,izero,ncg,ncm
    real(kr)::csig(ncg,ncm),cova(ncg,ncg)
    ! internals
-   integer::itp,iglast,ig,ig2,i,igind,ii,iif,iig,igd
-   real(kr)::uegf
+   integer::itp,ig,ig2
    real(kr),parameter::zero=0
 
-   !--special branch for sammy method
-   if (nmtres.gt.0) go to 1500
-
-   if (mats(ixp).ne.0) return
+   if (mats(ixp).ne.0) go to 2000
    itp=0
    if (mts(ix).eq.18.and.mts(ixp).eq.18) itp=1
    if (mts(ix).eq.18.and.mts(ixp).eq.102) itp=2
@@ -8594,276 +12090,39 @@ contains
    if (mts(ix).eq.2.and.mts(ixp).eq.18) itp=5
    if (mts(ix).eq.2.and.mts(ixp).eq.102) itp=6
    if (mts(ix).eq.1.and.mts(ixp).eq.1) itp=7
-   if (itp.eq.0) return
-   iglast=ngn
-   if (iglast.gt.nresg) iglast=nresg
-   if (ifresr.eq.0) go to 1000
+   if (mts(ix).eq.1.and.mts(ixp).eq.2) itp=8
+   if (mts(ix).eq.1.and.mts(ixp).eq.18) itp=9
+   if (mts(ix).eq.1.and.mts(ixp).eq.102) itp=10
 
-   !--fission/fission
-   if (itp.eq.1) then
-      igind=0
-      do ig=1,iglast
-         do ig2=ig,ngn
-            igind=igind+1
-            cova(ig2,ig)=cova(ig2,ig)+cff(igind)
-            if (ig.ne.ig2) then
-               cova(ig,ig2)=cova(ig,ig2)+cff(igind)
-            endif
-         enddo
-      enddo
-
-   !--fission/capture
-   else if (itp.eq.2) then
-      do ig=1,ngn
-         do ig2=1,ngn
-            igd=(ig-1)*ngn+ig2
-            cova(ig2,ig)=cova(ig2,ig)+cfg(igd)
-         enddo
-      enddo
-
-   !--capture/capture
-   else if (itp.eq.3) then
-      igind=0
-      do ig=1,ngn
-         do ig2=ig,ngn
-            igind=igind+1
-            cova(ig2,ig)=cova(ig2,ig)+cgg(igind)
-            if (ig.ne.ig2) then
-               cova(ig,ig2)=cova(ig,ig2)+cgg(igind)
-            endif
-         enddo
-      enddo
-
-   !--elastic/elastic
-   else if (itp.eq.4) then
-      igind=0
-      do ig=1,ngn
-         do ig2=ig,ngn
-            igind=igind+1
-            cova(ig2,ig)=cova(ig2,ig)+cee(igind)
-            if (ig.ne.ig2) then
-               cova(ig,ig2)=cova(ig,ig2)+cee(igind)
-            endif
-         enddo
-      enddo
-
-   !--elastic/fission
-   else if (itp.eq.5) then
-      do ig=1,ngn
-         do ig2=1,ngn
-            igd=(ig-1)*ngn+ig2
-            cova(ig2,ig)=cova(ig2,ig)+cef(igd)
-         enddo
-      enddo
-
-   !--elastic/capture
-   else if (itp.eq.6) then
-      do ig=1,ngn
-         do ig2=1,ngn
-            igd=(ig-1)*ngn+ig2
-            cova(ig2,ig)=cova(ig2,ig)+ceg(igd)
-         enddo
-      enddo
-
-   !--total/total
-   else if (itp.eq.7) then
-      igind=0
-      do ig=1,ngn
-         do ig2=ig,ngn
-            igind=igind+1
-            cova(ig2,ig)=cova(ig2,ig)+ctt(igind)
-            if (ig.ne.ig2) then
-               cova(ig,ig2)=cova(ig,ig2)+ctt(igind)
-            endif
-         enddo
-      enddo
-
-   endif
-
-   !--unresolved resonance contribution
- 1000 continue
-   if (ifunrs.eq.0) go to 2000
-   if (irespr.eq.1) go to 1090
-   !--convert to absolute covariance from relative
-   if (ifunrs.eq.1) then
-      ifunrs=2
-      iif=0
-      iig=0
-      do ii=1,nmt
-         i=ii
-         if (mts(ii).eq.2) go to 1010
-      enddo
-      go to 1020
- 1010 continue
-      igind=0
-      do ig=1,ngn
-         do ig2=ig,ngn
-            igind=igind+1
-            if (csig(ig,i).le.zero) then
-               uee(igind)=0
-            else
-               uee(igind)=uee(igind)*csig(ig,i)*csig(ig2,i)
-            endif
-         enddo
-      enddo
- 1020 continue
-      do ii=1,nmt
-         i=ii
-         if (mts(ii).eq.18) go to 1030
-      enddo
-      go to 1040
- 1030 continue
-      iif=i
-      igind=0
-      do ig=1,ngn
-         do ig2=ig,ngn
-            igind=igind+1
-            if (csig(ig,i).le.zero) then
-               uff(igind)=0
-            else
-               uff(igind)=uff(igind)*csig(ig,i)*csig(ig2,i)
-            endif
-         enddo
-      enddo
- 1040 continue
-      do ii=1,nmt
-         i=ii
-         if (mts(ii).eq.102) go to 1050
-      enddo
-      go to 1060
- 1050 continue
-      iig=i
-      igind=0
-      do ig=1,ngn
-         do ig2=1,ngn
-            igind=igind+1
-            if (csig(ig,i).le.zero) then
-               ugg(igind)=0
-            else
-               ugg(igind)=ugg(igind)*csig(ig,i)*csig(ig2,i)
-            endif
-         enddo
-      enddo
- 1060 continue
-      if (iig.gt.0.and.iif.gt.0) then
+   !--resolved range
+   if (nmtres.gt.0) then
+      ! sammy method: all the reactions (derived ones through akxy)
+      if (ix.le.size(crr,3).and.ixp.le.size(crr,4)) then
          do ig=1,ngn
-            if (csig(ig,iig).le.zero.or.csig(ig,iif).le.zero) then
-               ufg(ig)=0
-            else
-               ufg(ig)=ufg(ig)*csig(ig,iig)*csig(ig,iif)
-            endif
-         enddo
-      else
-         do ig=1,ngn
-            ufg(ig)=0
-         enddo
-      endif
-   endif
- 1090 continue
-
-   !--fission/fission
-   if (itp.eq.1) then
-      igind=0
-      do ig=1,iglast
-         do ig2=ig,ngn
-            igind=igind+1
-            cova(ig2,ig)=cova(ig2,ig)+uff(igind)
-            if (ig.ne.ig2) then
-               cova(ig,ig2)=cova(ig,ig2)+uff(igind)
-            endif
-         enddo
-      enddo
-
-   !--fission/capture
-   else if (itp.eq.2) then
-      do ig=1,ngn
-         do ig2=1,ngn
-            igd=(ig-1)*ngn+ig2
-            cova(ig2,ig)=cova(ig2,ig)+ufg(igd)
-         enddo
-      enddo
-
-   !--capture/capture
-   else if (itp.eq.3) then
-      igind=0
-      do ig=1,iglast
-         do ig2=ig,ngn
-            igind=igind+1
-            cova(ig2,ig)=cova(ig2,ig)+ugg(igind)
-            if (ig.ne.ig2) then
-               cova(ig,ig2)=cova(ig,ig2)+ugg(igind)
-            endif
-         enddo
-      enddo
-
-   !--elastic/elastic
-   else if (itp.eq.4) then
-      igind=0
-      do ig=1,iglast
-         do ig2=ig,ngn
-            igind=igind+1
-            cova(ig2,ig)=cova(ig2,ig)+uee(igind)
-            if (ig.ne.ig2) then
-               cova(ig,ig2)=cova(ig,ig2)+uee(igind)
-            endif
-         enddo
-      enddo
-
-   !--elastic/fission
-   else if (itp.eq.5) then
-      do ig=1,ngn
-         do ig2=1,ngn
-            igd=(ig-1)*ngn+ig2
-            cova(ig2,ig)=cova(ig2,ig)+uef(igd)
-         enddo
-      enddo
-
-   !--elastic/capture
-   else if (itp.eq.6) then
-      do ig=1,ngn
-         do ig2=1,ngn
-            igd=(ig-1)*ngn+ig2
-            cova(ig2,ig)=cova(ig2,ig)+ueg(igd)
-         enddo
-      enddo
-
-   !--total/total
-   else if (itp.eq.7) then
-      if (irespr.eq.0) then
-         igind=0
-         do ig=1,iglast
-            do ig2=ig,ngn
-               igind=igind+1
-               uegf=uee(igind)+ugg(igind)+uff(igind)
-               cova(ig2,ig)=cova(ig2,ig)+uegf
-               if (ig.ne.ig2) then
-                  cova(ig,ig2)=cova(ig,ig2)+uegf
-               endif
-            enddo
-         enddo
-      else if (irespr.eq.1) then
-         igind=0
-         do ig=1,iglast
-            do ig2=ig,ngn
-               igind=igind+1
-               cova(ig2,ig)=cova(ig2,ig)+utt(igind)
-               if (ig.ne.ig2) then
-                  cova(ig,ig2)=cova(ig,ig2)+utt(igind)
-               endif
+            do ig2=1,ngn
+               cova(ig2,ig)=cova(ig2,ig)+crr(ig,ig2,ix,ixp)
             enddo
          enddo
       endif
-
-   endif
-   go to 2000
-
-   !--sammy method
- 1500 continue
-   do ig=1,ngn
-      do ig2=1,ngn
-          cova(ig,ig2)=cova(ig,ig2)+crr(ig,ig2,ix,ixp)
+   else if (ifresr.ne.0.and.itp.ne.0) then
+      ! errorj method
+      do ig=1,ngn
+         do ig2=1,ngn
+            cova(ig2,ig)=cova(ig2,ig)+&
+              rcpair(itp,ig,ig2,cee,cff,cgg,ctt,cef,ceg,cfg)
+         enddo
       enddo
-   enddo
+   endif
+
+   !--unresolved range (both methods)
+   if (ifunrs.ne.0.and.itp.ne.0) then
+      do ig=1,ngn
+         do ig2=1,ngn
+            cova(ig2,ig)=cova(ig2,ig)+&
+              rcpair(itp,ig,ig2,uee,uff,ugg,utt,uef,ueg,ufg)
+         enddo
+      enddo
+   endif
 
    !--check for nonzero array
  2000 continue
@@ -8875,6 +12134,539 @@ contains
    !--finished
    return
    end subroutine rescon
+
+   real(kr) function rcpair(itp,ig,ig2,see,sff,sgg,stt,sef,seg,sfg)
+   !--------------------------------------------------------------------
+   ! Element (ig,ig2) of the mf32 covariance of the reaction pair itp
+   ! (see rescon): covariance of group ig of the first reaction with
+   ! group ig2 of the second one.  see, sff, sgg and stt (elastic,
+   ! fission, capture, total) are symmetric, stored as the upper
+   ! triangle row by row; sef, seg and sfg are full ngn*ngn arrays,
+   ! sef((i-1)*ngn+j) = cov(elastic group i, fission group j), etc.
+   ! In the resonance ranges total = elastic + fission + capture.
+   ! (DLA, IAEA, 30 Nov 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::itp,ig,ig2
+   real(kr)::see(*),sff(*),sgg(*),stt(*),sef(*),seg(*),sfg(*)
+
+   select case(itp)
+   case(1)  ! fission/fission
+      rcpair=sff(isym(ig,ig2))
+   case(2)  ! fission/capture
+      rcpair=sfg((ig-1)*ngn+ig2)
+   case(3)  ! capture/capture
+      rcpair=sgg(isym(ig,ig2))
+   case(4)  ! elastic/elastic
+      rcpair=see(isym(ig,ig2))
+   case(5)  ! elastic/fission
+      rcpair=sef((ig-1)*ngn+ig2)
+   case(6)  ! elastic/capture
+      rcpair=seg((ig-1)*ngn+ig2)
+   case(7)  ! total/total
+      rcpair=stt(isym(ig,ig2))
+   case(8)  ! total/elastic
+      rcpair=see(isym(ig,ig2))+sef((ig2-1)*ngn+ig)+seg((ig2-1)*ngn+ig)
+   case(9)  ! total/fission
+      rcpair=sef((ig-1)*ngn+ig2)+sff(isym(ig,ig2))+sfg((ig2-1)*ngn+ig)
+   case(10) ! total/capture
+      rcpair=seg((ig-1)*ngn+ig2)+sfg((ig-1)*ngn+ig2)+sgg(isym(ig,ig2))
+   case default
+      rcpair=0
+   end select
+   return
+   end function rcpair
+
+   integer function isym(i,j)
+   !--------------------------------------------------------------------
+   ! Index of element (i,j) of a symmetric ngn*ngn matrix stored as its
+   ! upper triangle row by row (DLA, IAEA, 30 Nov 2026).
+   !--------------------------------------------------------------------
+   integer::i,j,i1,j1
+   i1=min(i,j)
+   j1=max(i,j)
+   isym=(i1-1)*ngn-(i1-1)*(i1-2)/2+j1-i1+1
+   return
+   end function isym
+
+   subroutine sf31(isf)
+   !--------------------------------------------------------------------
+   ! mfcov=31: spontaneous fission (ENDF-102 31.1-31.2, sub-library of
+   ! radioactive decay): nu-bar has no energy dependence (polynomial of
+   ! order zero) and the ni-type sub-subsections are lists
+   ! (0,0,0,lb,2,1/(0.0,f)), lb=0 (absolute) or 1 (relative).  Detected
+   ! by nsub (mf1/451) = 4 or 5, or by ne=1 in an ni-type list.  The
+   ! nu-bar values and their standard deviations (and the nc-type and
+   ! cross terms) are printed; isf=1, no multigroup processing
+   ! (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util ! provides repoz,error
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::isf
+   ! internals
+   integer::nb,nw,nsub,nl,nc,ni,k,n,lb,ne,mt1,mat1,lnu,mtx,lty,ifnd
+   real(kr)::f,v
+   real(kr),dimension(:),allocatable::a
+   real(kr)::nu0(3)
+   integer::mtn(3)=(/452,455,456/)
+   real(kr),parameter::zero=0
+
+   isf=0
+   allocate(a(2*npage+50))
+   call repoz(nendf)
+   call findf(matd,1,451,nendf)
+   call contio(nendf,0,0,a,nb,nw)
+   nsub=0
+   if (iverf.ge.6) then
+      call contio(nendf,0,0,a,nb,nw)
+      call contio(nendf,0,0,a,nb,nw)
+      nsub=n1h
+   endif
+   if (nsub.eq.4.or.nsub.eq.5) isf=1
+   ! ne=1 lists in mf31
+   call fnd(31,0,ifnd)
+   if (ifnd.eq.1.and.isf.eq.0) then
+      nl=n2h
+      do k=1,nl
+         call contio(nendf,0,0,a,nb,nw)
+         nc=n1h
+         ni=n2h
+         do n=1,nc
+            call contio(nendf,0,0,a,nb,nw)
+            call listio(nendf,0,0,a,nb,nw)
+            do while (nb.ne.0)
+               call moreio(nendf,0,0,a,nb,nw)
+            enddo
+         enddo
+         do n=1,ni
+            call listio(nendf,0,0,a,nb,nw)
+            if (n2h.eq.1.and.l2h.le.1) isf=1
+            do while (nb.ne.0)
+               call moreio(nendf,0,0,a,nb,nw)
+            enddo
+         enddo
+      enddo
+   endif
+   if (isf.eq.0) then
+      deallocate(a)
+      return
+   endif
+
+   !--nu-bar values (mf1, polynomial c0 or first table value)
+   do k=1,3
+      nu0(k)=0
+      call fnd(1,mtn(k),ifnd)
+      if (ifnd.eq.0) cycle
+      lnu=l2h
+      if (mtn(k).eq.455) then
+         call listio(nendf,0,0,a,nb,nw)
+         do while (nb.ne.0)
+            call moreio(nendf,0,0,a,nb,nw)
+         enddo
+      endif
+      if (lnu.eq.1) then
+         call listio(nendf,0,0,a,nb,nw)
+         nu0(k)=a(7)
+      else
+         call tab1io(nendf,0,0,a,nb,nw)
+         nu0(k)=a(8+2*n1h)
+      endif
+   enddo
+   write(nsyso,'(/'' mfcov=31, spontaneous fission (nsub='',i2,&
+     &''): nu-bar and covariance components (no energy dependence)'')')&
+     nsub
+   write(nsyso,'('' nu-bar (mf1): mt452'',1p,e13.5,'', mt455'',e13.5,&
+     &'', mt456'',e13.5)') nu0
+
+   !--mf31 sub-subsections
+   call fnd(31,0,ifnd)
+   do while (ifnd.eq.1)
+      if (math.ne.matd.or.mfh.ne.31) exit
+      if (mth.eq.0) then
+         call contio(nendf,0,0,a,nb,nw)
+         cycle
+      endif
+      mtx=mth
+      nl=n2h
+      do k=1,nl
+         call contio(nendf,0,0,a,nb,nw)
+         mat1=l1h
+         mt1=l2h
+         nc=n1h
+         ni=n2h
+         do n=1,nc
+            call contio(nendf,0,0,a,nb,nw)
+            lty=l2h
+            call listio(nendf,0,0,a,nb,nw)
+            write(nsyso,'('' mt'',i4,'' with mt1'',i4,'': nc-type, lty='',&
+              &i2,'' (derived)'')') mtx,mt1,lty
+            do while (nb.ne.0)
+               call moreio(nendf,0,0,a,nb,nw)
+            enddo
+         enddo
+         do n=1,ni
+            call listio(nendf,0,0,a,nb,nw)
+            lb=l2h
+            ne=n2h
+            f=a(8)
+            v=nu0(1)
+            if (mtx.eq.455) v=nu0(2)
+            if (mtx.eq.456) v=nu0(3)
+            if (mat1.ne.0.and.mat1.ne.matd) then
+               write(nsyso,'('' mt'',i4,'' with mat1'',i5,'' mt1'',i4,&
+                 &'': lb='',i2,'', f='',1p,e12.5)') mtx,mat1,mt1,lb,f
+            else if (mt1.ne.mtx) then
+               write(nsyso,'('' mt'',i4,'' with mt1'',i4,'': lb='',i2,&
+                 &'', covariance component f='',1p,e12.5)') mtx,mt1,lb,f
+            else if (lb.eq.1.and.f.ge.zero) then
+               write(nsyso,'('' mt'',i4,'': lb=1, relative variance'',&
+                 &1p,e12.5,'', relative sd'',0p,f9.5,'' %'')')&
+                 mtx,f,100*sqrt(f)
+            else if (lb.eq.0.and.f.ge.zero.and.v.gt.zero) then
+               write(nsyso,'('' mt'',i4,'': lb=0, absolute variance'',&
+                 &1p,e12.5,'', relative sd'',0p,f9.5,'' %'')')&
+                 mtx,f,100*sqrt(f)/v
+            else
+               write(nsyso,'('' mt'',i4,'': lb='',i2,'', f='',1p,e12.5,&
+                 &'' (negative variance, evaluation issue)'')') mtx,lb,f
+            endif
+            if (ne.ne.1) write(nsyso,'('' (ne='',i4,'' energies: only the'',&
+              &'' first value printed)'')') ne
+            do while (nb.ne.0)
+               call moreio(nendf,0,0,a,nb,nw)
+            enddo
+         enddo
+      enddo
+      ! send, then the next head (or fend)
+      call contio(nendf,0,0,a,nb,nw)
+      call contio(nendf,0,0,a,nb,nw)
+   enddo
+   deallocate(a)
+   return
+
+   contains
+
+   subroutine fnd(mf,mt,ifound)
+   ! position nendf after the head record of (matd,mf,mt) (mt=0: the
+   ! first section of mf); ifound=0 if absent (findf stops)
+   integer::mf,mt,ifound
+   ifound=0
+   call repoz(nendf)
+   call tpidio(nendf,0,0,a,nb,nw)
+   do
+      call contio(nendf,0,0,a,nb,nw)
+      if (math.eq.-1) return
+      if (math.eq.matd.and.mfh.eq.mf.and.mth.gt.0.and.&
+        (mt.eq.0.or.mth.eq.mt)) exit
+      if (math.ne.0.and.mfh.ne.0.and.mth.ne.0) call tosend(nendf,0,0,a)
+   enddo
+   ifound=1
+   end subroutine fnd
+
+   end subroutine sf31
+
+   subroutine chk31g(nt,mtmiss)
+   !--------------------------------------------------------------------
+   ! mfcov=31: check that the gendf tape nt has an mf3 section for each
+   ! nu-bar mt of mf31 (iga); mtmiss = the first missing one, 0 if all
+   ! are there (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   use util ! provides repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nt,mtmiss
+   ! internals
+   integer::nb,nw,i,j,nfound
+   integer::found(100)
+   real(kr),dimension(:),allocatable::b
+
+   allocate(b(npage+50))
+   nfound=0
+   call repoz(nt)
+   call tpidio(nt,0,0,b,nb,nw)
+   do
+      call contio(nt,0,0,b,nb,nw)
+      if (math.eq.-1) exit
+      if (math.eq.0.or.mfh.eq.0.or.mth.eq.0) cycle
+      if (math.eq.matd.and.mfh.eq.3.and.nfound.lt.100) then
+         nfound=nfound+1
+         found(nfound)=mth
+      endif
+      call tosend(nt,0,0,b)
+   enddo
+   call repoz(nt)
+   mtmiss=0
+   do i=1,nga
+      if (iga(i).ne.452.and.iga(i).ne.455.and.iga(i).ne.456) cycle
+      do j=1,nfound
+         if (found(j).eq.iga(i)) exit
+      enddo
+      if (j.gt.nfound) then
+         mtmiss=iga(i)
+         exit
+      endif
+   enddo
+   deallocate(b)
+   return
+   end subroutine chk31g
+
+   subroutine nu31(mtd,v)
+   !--------------------------------------------------------------------
+   ! mfcov=31 with gendf and pendf tapes: union-group nu-bar of mtd from
+   ! mf1 and the pendf sigma_f (nuint), so that the covariance follows
+   ! nu-bar inside the gendf groups (the gendf nu-bar is flat there);
+   ! the group nu-bar (mean) stays the gendf one (DLA, IAEA, 1 Dec 2026).
+   !--------------------------------------------------------------------
+   ! externals
+   integer::mtd
+   real(kr)::v(*)
+   ! internals
+   integer::j,k
+   k=1
+   if (mtd.eq.455) k=2
+   if (mtd.eq.456) k=3
+   do j=1,nunion
+      v(j)=0
+      if (sfp31(j).ne.0) v(j)=vnu31(j,k)/sfp31(j)
+   enddo
+   return
+   end subroutine nu31
+
+   subroutine nugrp(mtd,mprint)
+   !--------------------------------------------------------------------
+   ! mfcov=31 without gendf tape (DLA, IAEA, 1 Dec 2026): union-group
+   ! flux, nu-bar and sigma_f of mtd from mf1 and the pendf tape
+   ! (nuint), written on the union tape ngout (-10) as the colaps
+   ! records of a nu-bar section (flux, nu, sigma_f).
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::mtd,mprint
+   ! internals
+   integer::j,nb,nw
+   real(kr)::b(9)
+   real(kr),dimension(:),allocatable::fl,sf,vn
+   real(kr),parameter::zero=0
+
+   allocate(fl(nunion),sf(nunion),vn(nunion))
+   call nuint(mtd,fl,sf,vn)
+   math=matd
+   mfh=3
+   mth=mtd
+   b(1)=za
+   b(2)=awr
+   b(3)=1
+   b(4)=1
+   b(5)=0
+   b(6)=nunion
+   call contio(0,ngout,0,b,nb,nw)
+   if (mprint.ne.0) write(nsyso,'(/'' nu-bar mt'',i3,'' from mf1 and'',&
+     &'' the pendf sigma_f (no gendf tape)''/&
+     &''  group  lower energy        flux       nu-bar      sigma_f'')') mtd
+   do j=1,nunion
+      b(1)=tempin
+      b(2)=0
+      b(3)=3
+      b(4)=1
+      b(5)=3
+      b(6)=j
+      b(7)=fl(j)
+      b(8)=0
+      b(9)=0
+      if (sf(j).ne.zero) b(8)=vn(j)/sf(j)
+      if (fl(j).ne.zero) b(9)=sf(j)/fl(j)
+      nw=9
+      call listio(0,ngout,0,b,nb,nw)
+      if (mprint.ne.0) write(nsyso,'(i6,1p,4e13.5)') j,un(j),b(7),b(8),b(9)
+   enddo
+   call asend(ngout,0)
+   deallocate(fl,sf,vn)
+   return
+   end subroutine nugrp
+
+   subroutine nuint(mtd,flu,sfu,vnu2)
+   !--------------------------------------------------------------------
+   ! mfcov=31 (DLA, IAEA, 1 Dec 2026): union-group integrals for the
+   ! nu-bar of mtd (452, 455 or 456), from mf1 (lnu=1 polynomial or
+   ! lnu=2 table; mt455 with its decay-constant records skipped) and
+   ! the fission cross section (mt18) of the pendf tape at tempin:
+   !   flu = int phi dE, sfu = int sigma_f phi dE,
+   !   vnu2 = int nu sigma_f phi dE   (nu-bar = vnu2/sfu, as groupr).
+   ! Panels between the pendf points, the mf1 energies and the steps
+   ! of the weight function, 4-point gauss-legendre in each.
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util ! provides error,repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::mtd
+   real(kr)::flu(nunion),sfu(nunion),vnu2(nunion)
+   ! internals
+   integer::nb,nw,idone,ldg,lnu,nc,i,j,k,ks,kn,ir,irn,law,nes,nrs,nen,nrn
+   integer::idis,ne,ip,ipn
+   real(kr)::x,e,en,ef,ulo,uhi,wk,s,v,phi,wtf,fl,sf,vn
+   real(kr)::xg(4),wg(4),cpol(20),b(9)
+   integer,dimension(:),allocatable::nbs,jns,nbn,jnn
+   real(kr),dimension(:),allocatable::es,ss,enu,vnu,scr
+   character(60)::strng
+   real(kr),parameter::up=1.000000001e0_kr
+   real(kr),parameter::zero=0
+
+   call gauleg(4,xg,wg)
+   allocate(scr(2*npage+50))
+
+   !--nu-bar from mf1
+   call repoz(nendf)
+   call findf(matd,1,mtd,nendf)
+   call contio(nendf,0,0,scr,nb,nw)
+   ldg=l1h
+   lnu=l2h
+   if (mtd.eq.455) then
+      if (ldg.eq.0) then
+         call listio(nendf,0,0,scr,nb,nw)
+         do while (nb.ne.0)
+            call moreio(nendf,0,0,scr,nb,nw)
+         enddo
+      else
+         call tab2io(nendf,0,0,scr,nb,nw)
+         ne=n2h
+         do i=1,ne
+            call listio(nendf,0,0,scr,nb,nw)
+            do while (nb.ne.0)
+               call moreio(nendf,0,0,scr,nb,nw)
+            enddo
+         enddo
+      endif
+   endif
+   nen=0
+   if (lnu.eq.1) then
+      call listio(nendf,0,0,scr,nb,nw)
+      nc=n1h
+      if (nc.gt.20) call error('nugrp','too many nu-bar coefficients',' ')
+      do i=1,nc
+         cpol(i)=scr(6+i)
+      enddo
+   else
+      call rdtb1(nendf,x,nrn,nbn,jnn,nen,enu,vnu)
+   endif
+
+   !--sigma_f at tempin from the pendf tape
+   call repoz(npend)
+   call findf(matd,1,0,npend)
+   call contio(npend,0,0,scr,nb,nw)
+   idone=0
+   do while (idone.eq.0)
+      if (iverf.ge.5) call contio(npend,0,0,scr,nb,nw)
+      if (iverf.ge.6) call contio(npend,0,0,scr,nb,nw)
+      call hdatio(npend,0,0,scr,nb,nw)
+      if (abs(c1h-tempin).le.tempin/10000) idone=1
+      if (idone.eq.0) then
+         if (c1h.gt.tempin) idone=2
+         if (idone.eq.0) then
+            call tomend(npend,0,0,scr)
+            call contio(npend,0,0,scr,nb,nw)
+            if (math.ne.matd) idone=2
+         endif
+      endif
+   enddo
+   if (idone.eq.2) then
+      write(strng,'(''unable to find temp='',1p,e11.3)') tempin
+      call error('nugrp',strng,' ')
+   endif
+   call findf(matd,3,18,npend)
+   call contio(npend,0,0,scr,nb,nw)
+   call rdtb1(npend,x,nrs,nbs,jns,nes,es,ss)
+
+   !--weight function
+   call egtwtf(zero,ef,idis,0,wtf)
+
+   ks=1
+   kn=1
+   ip=1
+   ir=1
+   ipn=1
+   irn=1
+   do j=1,nunion
+      ulo=un(j)
+      uhi=un(j+1)
+      fl=0
+      sf=0
+      vn=0
+      e=ulo
+      do while (e.lt.uhi/up)
+         en=uhi
+         do while (ks.le.nes)
+            if (es(ks).gt.e*up) exit
+            ks=ks+1
+         enddo
+         if (ks.le.nes) en=min(en,es(ks))
+         if (nen.gt.0) then
+            do while (kn.le.nen)
+               if (enu(kn).gt.e*up) exit
+               kn=kn+1
+            enddo
+            if (kn.le.nen) en=min(en,enu(kn))
+         endif
+         call egtwtf(e,ef,idis,0,wtf)
+         if (ef.gt.e*up) en=min(en,ef)
+         do k=1,4
+            x=e+(en-e)*(1+xg(k))/2
+            wk=wg(k)*(en-e)/2
+            ! sigma_f (forward pointers, x increases)
+            s=0
+            if (x.ge.es(1).and.x.le.es(nes)) then
+               do while (ip.lt.nes-1)
+                  if (es(ip+1).gt.x) exit
+                  ip=ip+1
+               enddo
+               do while (ir.lt.nrs)
+                  if (ip+1.le.nbs(ir)) exit
+                  ir=ir+1
+               enddo
+               law=jns(ir)
+               call terp1(es(ip),ss(ip),es(ip+1),ss(ip+1),x,s,law)
+            endif
+            ! nu-bar
+            if (lnu.eq.1) then
+               v=0
+               do i=nc,1,-1
+                  v=v*x+cpol(i)
+               enddo
+            else if (x.le.enu(1)) then
+               v=vnu(1)
+            else if (x.ge.enu(nen)) then
+               v=vnu(nen)
+            else
+               do while (ipn.lt.nen-1)
+                  if (enu(ipn+1).gt.x) exit
+                  ipn=ipn+1
+               enddo
+               do while (irn.lt.nrn)
+                  if (ipn+1.le.nbn(irn)) exit
+                  irn=irn+1
+               enddo
+               law=jnn(irn)
+               call terp1(enu(ipn),vnu(ipn),enu(ipn+1),vnu(ipn+1),x,v,law)
+            endif
+            call egtwtf(x,ef,idis,0,phi)
+            fl=fl+wk*phi
+            sf=sf+wk*s*phi
+            vn=vn+wk*v*s*phi
+         enddo
+         e=en
+      enddo
+      flu(j)=fl
+      sfu(j)=sf
+      vnu2(j)=vn
+   enddo
+   deallocate(scr)
+   if (allocated(es)) deallocate(es,ss,nbs,jns)
+   if (allocated(enu)) deallocate(enu,vnu,nbn,jnn)
+   return
+   end subroutine nuint
 
    subroutine grpav(mprint,tempin)
    !--------------------------------------------------------------------
@@ -9032,11 +12824,15 @@ contains
    mfd=3
    do imt=1,nga
       mtd=iga(imt)
-      if (mfcov.eq.34 .and. mtd.ne.2) cycle
+      if (mfcov.eq.34 .and. mtd.ne.mt34) cycle
+      ! nu-bar (mfcov=31) without gendf tape: from mf1 and the pendf
+      ! sigma_f (nugrp) (DLA, IAEA, 1 Dec 2026)
       if (mtd.eq.452.or.mtd.eq.455.or.mtd.eq.456) then
-         write(strng,'(''cannot group average mt='',i3)') mtd
-         call error('grpav',strng,&
-           &'use groupr first, then error with ngout.ne.0')
+         if (mfold.ne.3) call afend(ngout,0)
+         call nugrp(mtd,mprint)
+         mfold=3
+         mtold=mtd
+         cycle
       endif
       if (mtd.eq.3) then
          call mess('grpav','mt3 cross sections are constructed',&
@@ -9164,7 +12960,7 @@ contains
    ! internals
    integer::ntp,matn,nun1,nwscr,nb,nw,ntw,nsigz,ng,ng1
    integer::is,i,ib,inuf,jg,nl,iscrx,ig2lo,np
-   integer::iscr2,nwl
+   integer::iscr2,nwl,ipend,nwp
    real(kr)::ea3,flxa,xnua,siga,ea1,ea2
    real(kr)::xnub,sigb,flxb,el,er,flux,temp
    real(kr)::eltst,ehtst,ea12,sfnuf,egu,chiu
@@ -9410,9 +13206,15 @@ contains
       !--will be addressed in a future update)!
 
       !--start by reading the "isotropic" spectrum, save at scr(iscrx)
+      ! modified (DLA, IAEA, 1 Dec 2026): a groupr mf6 matrix made from an
+      ! endf mf6 spectrum (groupr mfd=8, e.g. FENDL-3.2 U-235, U-238 with
+      ! MF6 LAW=7) has no ig=0 "isotropic" record: the first record is
+      ! already a matrix row (it stopped with 'not ready for file6').
       iscrx=1+ng+6
+      iscr2=iscrx+ng
       call listio(ngout,0,0,scr,nb,nw)
-      if (n2h.ne.0) call error('colaps','not ready for file6',' ')
+      ipend=0
+      if (n2h.ne.0) ipend=1
       ig2lo=l2h
       np=n1h
       is=1
@@ -9421,17 +13223,28 @@ contains
          if (is.gt.nwscr) call error('colaps','storage exceeded',' ')
          call moreio(ngout,0,0,scr(is),nb,nw)
       enddo
+      if (ipend.eq.1) then
+         ! keep the first matrix row for the loop below (copied before
+         ! scr(iscrx...) is cleared: the record may extend there)
+         nwp=6+nint(scr(5))
+         if (iscr2+nwp-1.gt.nwscr) call error('colaps',&
+           'storage exceeded',' ')
+         do i=nwp,1,-1
+            scr(iscr2-1+i)=scr(i)
+         enddo
+      endif
       do i=1,ng
          scr(iscrx-1+i)=0
       enddo
-      do i=1,np
-         scr(iscrx+ig2lo-2+i)=scr(6+i)
-      enddo
+      if (ipend.eq.0) then
+         do i=1,np
+            scr(iscrx+ig2lo-2+i)=scr(6+i)
+         enddo
+      endif
       do i=1,ng
          scr(6+i)=0
       enddo
 
-      iscr2=iscrx+ng
       jg=0
       eltst=eclo
       ehtst=echi
@@ -9442,6 +13255,12 @@ contains
       !--for all groups in the eclo-to-echi energy interval,
       !--or for the group that encompasses efmean.
       do while(jg.lt.ng)
+         if (ipend.eq.1) then
+            ipend=0
+            ig2lo=nint(scr(iscr2+3))
+            np=nint(scr(iscr2+2))
+            jg=nint(scr(iscr2+5))
+         else
          call listio(ngout,0,0,scr(iscr2),nb,nw)
          ig2lo=l2h
          np=n1h
@@ -9452,6 +13271,7 @@ contains
             if (is.gt.nwscr) call error('colaps','storage exceeded.',' ')
             call moreio(ngout,0,0,scr(is),nb,nw)
          enddo
+         endif
          flxa=scr(iscr2+6)
          ea1=ela(jg)
          ea2=ela(jg+1)
@@ -9705,6 +13525,9 @@ contains
    ! Perform generalized group constant integrals for one panel.
    ! The upper boundary of the panel is chosen to be the smallest
    ! of ehi, the next cross section point, and the next flux point.
+   ! modified (DLA, IAEA, 30 Nov 2026): the mfcov=34 branch (legendre
+   ! coefficients via egtlgc) was removed; mf34 data are averaged in
+   ! mubgrp.  mfcov is kept in the argument list but not used.
    !--------------------------------------------------------------------
    ! externals
    integer::nl,nz,iglo,mfcov
@@ -9725,11 +13548,7 @@ contains
    iglo=1
    if (idisc.ne.0.or.elo.ne.elast) then
       elast=elo
-      if (mfcov.eq.34) then
-         call egtlgc(elo,enext,idisc,slst)
-      else
-         call egtsig(elo,enext,idisc,slst)
-      endif
+      call egtsig(elo,enext,idisc,slst)
       call egtflx(elo,en,idiscf,flst,nl,nz)
       if (en.eq.enext.and.idiscf.gt.idisc) idisc=idiscf
       if (en.lt.enext) idisc=idiscf
@@ -9740,11 +13559,7 @@ contains
    if (enext.lt.ehi) ehi=enext
    ehigh=ehi
    if (idisc.gt.0) ehigh=ehi*delta
-   if (mfcov.eq.34) then
-      call egtlgc(ehigh,enext,idisc,sig)
-   else
-      call egtsig(ehigh,enext,idisc,sig)
-   endif
+   call egtsig(ehigh,enext,idisc,sig)
    call egtflx(ehigh,en,idiscf,flux,nl,nz)
    if (en.eq.enext.and.idiscf.gt.idisc) idisc=idiscf
    if (en.lt.enext) idisc=idiscf
@@ -10741,112 +14556,6 @@ contains
    return
    end subroutine eabcmat
 
-   subroutine matrixin(awr,res)
-   !-------------------------------------------------------------------
-   ! driver routine for matrix transformation
-   !-------------------------------------------------------------------
-   ! externals
-   real(kr)::awr,res(10)
-   ! internals
-   integer::nlmax
-   real(kr)::bc(800)
-
-   nlmax=20
-   call matrixej(awr,nlmax,bc,res)
-
-   return
-   end subroutine matrixin
-
-   subroutine matrixej(awr,nm,bc,res)
-   !-------------------------------------------------------------------
-   ! calculates a transformation matrix.
-   !-------------------------------------------------------------------
-   ! externals
-   integer::nm
-   real(kr)::awr,bc(*),res(10)
-   ! internals
-   integer::m,mm,i,mup,i1,i2,ilow,l,l1,n1,n2,max,lll,ii,m2,m1,min,ilo
-   real(kr)::a,g,z1,z2,z3,z4,x1,x2,sum,sum1
-   real(kr):: t(65,65)
-   real(kr),parameter::zero=0
-
-   m=nm+1
-   a=awr
-   g=1/a
-   mm=min0(2*m,30)
-   do i=1,mm
-      do l=1,m
-         t(l,i)=0
-      enddo
-   enddo
-   t(1,1)=1
-   t(2,1)=2*g/3
-   t(2,2)=1-6*g**2/10
-   mup=0
-   do 110 i=3,MM
-      i1=i-1
-      z1=i1
-      z2=i1+2
-      z3=2*i1-1
-      z4=2*i1+3
-      i2=i1-1
-      x1=(z1/z3-z2*g**2/z4)*(-g)**I2
-      t(2,I)=x1
-      if (mup.ne.0) go to 105
-      if (abs(x1).ge.1.0e-16_kr) go to 110
-      mup=i1
-  105 if (abs(x1).lt.1.0e-32_kr) go to 120
-  110 continue
-   if (mup.eq.0) mup=m
-  120 continue
-   ilo=1
-   do l=3,m
-      l1=l-2
-      z1=2*l1+1
-      z2=l1+1
-      z3=l1
-      ilow=ilo
-      do 150 i=ilow,mm
-         i1=i-1
-         sum=-z3*t(l1,i)/z2
-         do n1=1,mup
-            x2=t(2,n1)
-            if (abs(x2).eq.zero) cycle
-            n2=n1-1
-            max=n2+i1+1
-            if (max.gt.mm) max=mm
-            min=iabs(n2-i1)+1
-            sum1=0
-            do m1=min,max,2
-               x1=t(l1+1,m1)
-               if (abs(x1).lt.1.0e-16_kr) cycle
-               m2=m1-1
-               sum1=sum+cleb(n2,m2,i1)**2*x1
-            enddo
-            sum=sum+z1*x2*sum1/z2
-         enddo
-         if (i.ge.l) go to 147
-         if (abs(sum).ge.abs(t(l-1,i))) go to 148
-  147    t(l,i)=sum
-         go to 150
-  148    ilo=i+1
-  150 continue
-   enddo
-   do i=1,m
-      do l=1,m
-         ii=i-1
-         lll=l+m*ii
-         bc(lll)=t(l,i)
-         if (abs(bc(lll)).lt.1.0e-20_kr) bc(lll)=0
-      enddo
-   enddo
-   do i=1,10
-      res(i)=t(2,i)
-   enddo
-
-   return
-   end subroutine matrixej
-
    real(kr) function cleb(i1,i2,i3)
    !-------------------------------------------------------------------
    !  cleb = Clebsch-Gordan coefficient
@@ -11010,15 +14719,21 @@ contains
    nbsave=nb
    nwsave=nw
    if (tempin.eq.0 .and. scr1(1).le.0.1) goto 300
-   if (tempin.lt.1.e4 .and. abs(tempin-scr1(1)).gt.0.1) then
+   ! modified (DLA, IAEA, 1 Dec 2026): the head record of the next
+   ! temperature is read in both branches (it was not for tempin>=1e4)
+   ! and the search stops at the end of the material (it went on into
+   ! the next material on the tape)
+   if ((tempin.lt.1.e4 .and. abs(tempin-scr1(1)).gt.0.1) .or. &
+       (tempin.ge.1.e4 .and. &
+       ((scr1(1)/tempin).lt.0.9999 .or. &
+        (scr1(1)/tempin).gt.1.0001))) then
       call tomend(ngout,0,0,c1)
       call contio(ngout,0,0,c1,nb,nw)
-      goto 200
-   endif
-   if (tempin.ge.1.e4 .and. &
-       ((scr1(1)/tempin).lt.0.9999 .or. &
-        (scr1(1)/tempin).gt.1.0001)) then
-      call tomend(ngout,0,0,c1)
+      if (math.ne.matd.and.math.ne.-1) then
+         write(strng,'("can''t find tempin = ",1pe10.4,&
+               &"K for mat ",i4," on the gendf tape")') tempin,matd
+         call error('ngchk',strng,'')
+      endif
       goto 200
    endif
 
@@ -11057,6 +14772,13 @@ contains
    gscr(1:6)=scrl(1:6)                                 !list header
    gscr(7:6+ntw)=scrl(7:6+ntw)                         !title words
    gscr(7+ntw)=scrl(7+ntw)                             !first sig-0 only
+   ! (DLA, IAEA, 1 Dec 2026) the first sigma-0 must be the infinite
+   ! dilution one (errorr uses infinitely dilute cross sections)
+   if (scrl(7+ntw).lt.1.e8_kr) then
+      write(strng,'(''first sigma0 on the gendf tape ='',1p,e10.3,&
+        &'' (not infinite)'')') scrl(7+ntw)
+      call error('ngchk',strng,'put the infinite dilution first in groupr')
+   endif
    gscr(8+ntw:8+ntw+nng)=scrl(7+ntw+ns0:7+ntw+ns0+nng) !n-group e mesh
    gscr(9+ntw+nng)=0                                   !no g-group mesh
    call listio(0,nscr5,0,gscr(1),nb,nw)
@@ -11080,6 +14802,8 @@ contains
    allocate(scrl(lenscrl))
    do while (mfnow.eq.mftest)
       nl=nint(c1(3))
+      ! legendre order of mf6/mt34 (DLA, IAEA, 1 Dec 2026)
+      if (mfnow.eq.6.and.mth.eq.mt34.and.mfcov.eq.34) nlg34=nl-1
       nlnew=nl
       if (nl.gt.1) nlnew=1
       if (nl.gt.1 .and. mfh.ne.3) nlnew=2

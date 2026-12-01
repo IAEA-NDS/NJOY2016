@@ -9403,22 +9403,30 @@ contains
      .2031674267e0_kr,.2334925365e0_kr,.2491470458e0_kr,&
      .2491470458e0_kr,.2334925365e0_kr,.2031674267e0_kr,&
      .1600783285e0_kr,.1069393260e0_kr,.0471753364e0_kr/)
+   ! modified (DLA, IAEA, 30 Nov 2026): 20-point nodes and weights to
+   ! full precision (the lanl values had 7 digits)
    real(kr),dimension(20),parameter::qp20=(/&
-     -.9931286e0_kr,-.9639719e0_kr,-.9122344e0_kr,&
-     -.839117e0_kr,-.7463319e0_kr,-.6360537e0_kr,&
-     -.510867e0_kr,-.3737061e0_kr,-.2277859e0_kr,&
-     -.0765265e0_kr,.0765265e0_kr,.2277859e0_kr,&
-     .3737061e0_kr,.5108670e0_kr,.6360537e0_kr,&
-     .7463319e0_kr,.8391170e0_kr,.9122344e0_kr,&
-     .9639719e0_kr,.9931286e0_kr/)
+     -9.9312859918509500e-01_kr,-9.6397192727791381e-01_kr,&
+     -9.1223442825132595e-01_kr,-8.3911697182221878e-01_kr,&
+     -7.4633190646015080e-01_kr,-6.3605368072651502e-01_kr,&
+     -5.1086700195082713e-01_kr,-3.7370608871541955e-01_kr,&
+     -2.2778585114164507e-01_kr,-7.6526521133497338e-02_kr,&
+     7.6526521133497338e-02_kr,2.2778585114164507e-01_kr,&
+     3.7370608871541955e-01_kr,5.1086700195082713e-01_kr,&
+     6.3605368072651502e-01_kr,7.4633190646015080e-01_kr,&
+     8.3911697182221878e-01_kr,9.1223442825132595e-01_kr,&
+     9.6397192727791381e-01_kr,9.9312859918509500e-01_kr/)
    real(kr),dimension(20),parameter::qw20=(/&
-     .0176140e0_kr,.0406014e0_kr,.0626720e0_kr,&
-     .0832767e0_kr,.1019301e0_kr,.1181945e0_kr,&
-     .1316886e0_kr,.1420961e0_kr,.1491730e0_kr,&
-     .1527534e0_kr,.1527534e0_kr,.1491730e0_kr,&
-     .1420961e0_kr,.1316886e0_kr,.1181945e0_kr,&
-     .1019301e0_kr,.0832767e0_kr,.0626720e0_kr,&
-     .0406014e0_kr,.0176140e0_kr/)
+     1.7614007139150893e-02_kr,4.0601429800386446e-02_kr,&
+     6.2672048334108790e-02_kr,8.3276741576704713e-02_kr,&
+     1.0193011981724071e-01_kr,1.1819453196151861e-01_kr,&
+     1.3168863844917689e-01_kr,1.4209610931838240e-01_kr,&
+     1.4917298647260424e-01_kr,1.5275338713072628e-01_kr,&
+     1.5275338713072628e-01_kr,1.4917298647260424e-01_kr,&
+     1.4209610931838240e-01_kr,1.3168863844917689e-01_kr,&
+     1.1819453196151861e-01_kr,1.0193011981724071e-01_kr,&
+     8.3276741576704713e-02_kr,6.2672048334108790e-02_kr,&
+     4.0601429800386446e-02_kr,1.7614007139150893e-02_kr/)
    real(kr),parameter::fm=1.e-12_kr
    real(kr),parameter::emax=1.e10_kr
    real(kr),parameter::small=1.e-10_kr
@@ -9511,15 +9519,18 @@ contains
      whi.ge.wmax) go to 464
 
    !--integrate between wlo and whi using gaussian quadrature
+   ! modified (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026): the
+   ! number of points is set by the polynomial degree of the integrand
+   ! (npo), not scaled with the width of the sub-interval: a sub-
+   ! interval cut by a group boundary near mu=1, where forward-peaked
+   ! distributions have their weight, was integrated with 4 points
+   ! (degree 7) for a degree-20 Legendre series.  MT251 of FENDL-3.2d
+   ! (vitj211) was up to 2.7 % low at 20-55 MeV; elastic matrices
+   ! were affected too.
    aa=(whi+wlo)/2
    b=(whi-wlo)/2
-   nqp=int(npo*2*b)
    wqp=0
-   if (nqp.gt.npo) nqp=npo
-   if (nqp.le.8) nqp=4
-   if (nqp.gt.8.and.nqp.le.12) nqp=8
-   if (nqp.gt.12.and.nqp.le.16) nqp=12
-   if (nqp.gt.16) nqp=20
+   nqp=nqp0
    do il=1,nl
       flt(il)=0
    enddo
@@ -9819,9 +9830,19 @@ contains
    endif
 
    !--no.  slide raw high energy data into low energy positions.
+   ! modified (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026): the
+   ! coefficients above nhi are set to zero.  They kept the values of
+   ! the previous energy, and the interpolation uses up to
+   ! max(nlo,nhi) coefficients, so when an energy needs fewer
+   ! coefficients than the one below it, stale higher orders were
+   ! interpolated (FENDL-3.2d Be-9 at 550-620 keV: P2 -0.009 instead
+   ! of 0, mu-bar +0.5 %).
   210 continue
    do i=1,nhi
       flo(i)=fhi(i)
+   enddo
+   do i=nhi+1,mxlg
+      flo(i)=0
    enddo
    nlo=nhi
    elo=ehi
@@ -10257,8 +10278,23 @@ contains
    endif
    aed(1,ig)=1
    enext=egn(ig+1)
+
+   !--end the panel at the next bragg edge inside the group
+   !  modified (W. Zywiec, NJOY2016 PR #430, 26 Nov 2026): getaed
+   !  returned the group upper boundary and nq=0, so panel evaluated the
+   !  legendre coefficients only at the panel end points (group mean
+   !  cosine off by up to 1.5e-2 in groups with bragg edges)
+   if (jbrag.ne.0) then
+      if (ib.le.jbrag) then
+         if (aes(ib).lt.enext) enext=aes(ib)
+      endif
+   endif
    idis=1
-   nq=0
+
+   !--the legendre coefficients vary as p(1-2*ebrag/e) between
+   !--edges: use the 10-point lobatto rule in panel
+   !  (W. Zywiec, NJOY2016 PR #430, 26 Nov 2026)
+   nq=8
    return
    end subroutine getaed
 
@@ -10607,6 +10643,21 @@ contains
 
    !--integrate for fl in desired system
   300 continue
+   ! modified (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026):
+   ! tabulated distributions (mf4 ltt=2, mf6 lang>10) are integrated
+   ! panel by panel (tableg); one 64-point rule over [-1,1] did not
+   ! resolve forward-peaked tables (U-238 at 50 MeV: a1 +1.1e-3,
+   ! norm +1.1e-3).
+   if (ltt.eq.2.or.lang.gt.2) then
+      intn=0
+      nmu=0
+      if (lang.gt.2) then
+         nmu=n2h
+         intn=l1h-10
+      endif
+      call tableg(fl,nl,lcd,lct,c,lang,nmu,intn)
+      go to 395
+   endif
    do il=1,nl
       fl(il)=0
    enddo
@@ -10718,6 +10769,7 @@ contains
 
    !--reduce number of significant figures
    !--and count number of coefficients required
+  395 continue
    nlz=1
    do il=2,nl
       j=nint(fl(il)/toler)
@@ -10727,6 +10779,140 @@ contains
    nl=nlz
    return
    end subroutine getco
+
+   subroutine tableg(fl,nl,lcd,lct,c,lang,nmu,intn)
+   !-------------------------------------------------------------------
+   ! Legendre coefficients fl(l+1) = int f(mu) P_l(x) dmu / int f dmu
+   ! of a tabulated angular distribution, integrated panel by panel with
+   ! Gauss-Legendre (n >= 16 points per panel, exact for histogram and
+   ! lin-lin panels when x=mu; x = mu_lab for cm data wanted in the
+   ! lab system).  c holds an mf4 tab1 record (lang<=2) or an mf6
+   ! lang>10 list of nmu (mu,f) pairs with law intn.
+   ! (DLA, IAEA, 30 Nov 2026)
+   !-------------------------------------------------------------------
+   use util    ! provides error,mess
+   use endf    ! provides terp1
+   use mathm   ! provides legndr
+   ! externals
+   integer::nl,lcd,lct,lang,nmu,intn
+   real(kr)::fl(*),c(*)
+   ! internals
+   integer::nr,np,ip,ir,law,iq,il,ix,nq,l
+   real(kr)::x1,x2,y1,y2,hw,cw,xx,yy,xn,ww
+   real(kr)::p(65),fn
+   real(kr),save::xq(40),wq(40)
+   integer,save::nqs=0
+   integer,save::nmsg=0
+   character(60)::strng
+   real(kr),parameter::tnorm=1.e-3_kr
+   real(kr),parameter::zero=0
+
+   if (lcd.eq.2.and.lct.eq.1)&
+     call error('tableg','lab to cm conversion not coded.',' ')
+   nq=max(16,(nl+3)/2)
+   if (nq.gt.40) nq=40
+   if (nq.ne.nqs) then
+      call gauleg(nq,xq,wq)
+      nqs=nq
+   endif
+   l=nl-1
+   do il=1,nl
+      fl(il)=0
+   enddo
+   if (lang.gt.2) then
+      nr=0
+      np=nmu
+      ix=5
+   else
+      nr=nint(c(5))
+      np=nint(c(6))
+      ix=5+2*nr
+   endif
+   ir=1
+   do ip=1,np-1
+      x1=c(ix+2*ip)
+      y1=c(ix+2*ip+1)
+      x2=c(ix+2*ip+2)
+      y2=c(ix+2*ip+3)
+      if (x2.le.x1) cycle
+      if (lang.gt.2) then
+         law=intn
+      else
+         do while (ir.lt.nr.and.ip+1.gt.nint(c(5+2*ir)))
+            ir=ir+1
+         enddo
+         law=nint(c(6+2*ir))
+      endif
+      hw=(x2-x1)/2
+      cw=(x2+x1)/2
+      do iq=1,nq
+         xx=cw+hw*xq(iq)
+         ww=hw*wq(iq)
+         if (law.eq.1) then
+            yy=y1
+         else
+            call terp1(x1,y1,x2,y2,xx,yy,law)
+         endif
+         xn=xx
+         if (lcd.eq.1.and.lct.eq.2) xn=(1+awr*xx)/sqrt(1+awr*awr+2*awr*xx)
+         call legndr(xn,p,l)
+         do il=1,nl
+            fl(il)=fl(il)+ww*yy*p(il)
+         enddo
+      enddo
+   enddo
+   !--normalize (ENDF-6: f is normalized); a deviation above 1.e-3
+   !--is reported (first 10 cases)
+   if (fl(1).gt.zero) then
+      if (abs(fl(1)-1).gt.tnorm.and.nmsg.lt.10) then
+         nmsg=nmsg+1
+         write(strng,'(''int f dmu ='',1p,e12.5,'' at e='',e12.5,&
+           &'' renormalized'')') fl(1),c(2)
+         call mess('tableg',strng,' ')
+      endif
+      fn=fl(1)
+      do il=1,nl
+         fl(il)=fl(il)/fn
+      enddo
+   endif
+   return
+   end subroutine tableg
+
+   subroutine gauleg(n,x,w)
+   !-------------------------------------------------------------------
+   ! Gauss-Legendre nodes and weights on [-1,1] (DLA, IAEA, 30 Nov 2026)
+   !-------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   integer::n
+   real(kr)::x(n),w(n)
+   ! internals
+   integer::i,j,m,it
+   real(kr)::z,z1,p1,p2,p3,pp
+
+   m=(n+1)/2
+   do i=1,m
+      z=cos(pi*(i-0.25e0_kr)/(n+0.5e0_kr))
+      do it=1,100
+         p1=1
+         p2=0
+         do j=1,n
+            p3=p2
+            p2=p1
+            p1=((2*j-1)*z*p2-(j-1)*p3)/j
+         enddo
+         pp=n*(z*p1-p2)/(z*z-1)
+         z1=z
+         z=z1-p1/pp
+         if (abs(z-z1).le.1.e-15_kr) exit
+      enddo
+      x(i)=-z
+      x(n+1-i)=z
+      w(i)=2/((1-z*z)*pp*pp)
+      w(n+1-i)=w(i)
+   enddo
+   return
+   end subroutine gauleg
 
    subroutine getgyl(ed,enext,idis,gyl,eyl,nyl,matd,mfd,mtd,nin)
    !-------------------------------------------------------------------
