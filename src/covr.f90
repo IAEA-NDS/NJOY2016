@@ -678,7 +678,7 @@ contains
    ! externals
    integer::nin,mtl
    ! internals
-   integer::nb,nw,nl,l,l1
+   integer::nb,nw,nl,l,l1,lmn
    character(60)::strng
 
    if (nout.gt.0) then
@@ -690,17 +690,27 @@ contains
    call finds(mat,mf35,mtl,nin)
    call listio(nin,0,0,scr,nb,nw)
    nl=l2h
+   ! first order of the mf3 section: 1 for errorr il0=0,1; 0 for
+   ! il0=2 (a_0=1 in mt291-294, sigma in mt295-298), whose l=0 blocks
+   ! are plotted (DLA, IAEA, 3 Dec 2026)
+   lmn=1
+   if (l1h.eq.0) lmn=0
    ! errorr il0=1: blocks (0,l) (magnitude - shape covariances) not
    ! plotted: the variance of a_0 is in mf33 (DLA, IAEA, 1 Dec 2026)
    call repoz(nin)
    call tpidio(nin,0,0,scr,nb,nw)
    call finds(mat,34,mtl,nin)
    call contio(nin,0,0,scr,nb,nw)
-   if (n2h.gt.nl*(nl+1)/2) then
+   if (lmn.eq.1.and.n2h.gt.nl*(nl+1)/2) then
       write(strng,'(''mt='',i3,'' blocks (0,l) (il0=1) not plotted'')') mtl
       call mess('exp29x',strng,'(variance of a_0 in mf33)')
+   else if (lmn.eq.0.and.n2h.ne.(nl+1)*(nl+2)/2) then
+      ! (DLA, IAEA, 3 Dec 2026)
+      write(strng,'(''mt='',i3,'' has'',i4,'' blocks, expected'',i4)')&
+        mtl,n2h,(nl+1)*(nl+2)/2
+      call mess('exp29x',strng,'missing blocks are not plotted')
    endif
-   do l=1,nl
+   do l=lmn,nl
       do l1=l,nl
          nexp=nexp+1
          if (nexp.gt.max) call error('exp29x','storage exceeded.',' ')
@@ -1403,7 +1413,9 @@ contains
    call repoz(nin)
    call tpidio(nin,0,0,scr,nb,nw)
    call finds(mat,mf35,mt,nin)
-   do k=1,l
+   ! each list record carries its order in l1 (errorr il0=2 adds l=0
+   ! before l=1): read up to the list of order l (DLA, IAEA, 3 Dec 2026)
+   do k=0,l
       call listio(nin,0,0,scr,nb,nw)
       ll=1
       do while (nb.ne.0)
@@ -1411,10 +1423,11 @@ contains
          if (ll.gt.nwscr) call error('rd29x','storage exceeded.',' ')
          call moreio(nin,0,0,scr(ll),nb,nw)
       enddo
-      if (mth.ne.mt) then
+      if (mth.ne.mt.or.l1h.gt.l) then
          write(strng,'(''mt'',i4,'' order'',i3,'' not found'')') mt,l
          call error('rd29x',strng,' ')
       endif
+      if (l1h.eq.l) exit
    enddo
    do i=1,ixmax
       xv(i)=scr(i+6)
@@ -1776,6 +1789,11 @@ contains
    else if (mt.eq.251.or.mt.eq.254) then
       write(nplot,'(a,''#H.75<o>rdinate scales are % relative'',a,''/'')') qu,qu
       write(nplot,'(a,''#H.75<>standard deviation and mu-bar.'',a,''/'')') qu,qu
+   else if (mt.ge.295.and.mt.le.298) then
+      ! sigma*a_l, errorr il0=2 (DLA, IAEA, 3 Dec 2026)
+      write(nplot,'(a,''#H.75<o>rdinate scales are % relative'',a,''/'')') qu,qu
+      write(nplot,'(a,''#H.75<>standard deviation and ]s>a#LH>l#HXLX#H.75> (barns).'',&
+        &a,''/'')') qu,qu
    else if (mt.ge.291.and.mt.le.299) then
       ! (DLA, IAEA, 1 Dec 2026)
       write(nplot,'(a,''#H.75<o>rdinate scales are % relative'',a,''/'')') qu,qu
@@ -2194,7 +2212,7 @@ contains
    character strng*(*)
    ! internals
    integer::l1,l2,lstr3
-   character str1*14,str2*36,str3*39,str4*16
+   character str1*20,str2*36,str3*39,str4*16
 
    l1=6
    if (mt.ge.452.and.mt.le.456.and.mtflg.eq.0) then
@@ -2205,7 +2223,24 @@ contains
        write(str1,'(''    ]m'')')
    else if (mt.ge.291.and.mt.le.299) then
        ! lab legendre moment a_l, l=c (DLA, IAEA, 1 Dec 2026)
-       if (mtflg.ne.0) then
+       ! mt295-298 (errorr il0=2): sigma*a_l (DLA, IAEA, 3 Dec 2026)
+       if (mtflg.ne.0.and.mt.ge.295.and.mt.le.298) then
+          if (nint(c).lt.10) then
+             write(str1,'('']s>a#LH>'',i1,''#HXLX'')') nint(c)
+             l1=14
+          else
+             write(str1,'('']s>a#LH>'',i2,''#HXLX'')') nint(c)
+             l1=15
+          endif
+       else if (mt.ge.295.and.mt.le.298) then
+          if (nint(c).lt.10) then
+             write(str1,'(''[d]>]s>a/]s>a l='',i1)') nint(c)
+             l1=17
+          else
+             write(str1,'(''[d]>]s>a/]s>a l='',i2)') nint(c)
+             l1=18
+          endif
+       else if (mtflg.ne.0) then
           if (nint(c).lt.10) then
              write(str1,'(''a#LH>'',i1,''#HXLX'')') nint(c)
              l1=11
