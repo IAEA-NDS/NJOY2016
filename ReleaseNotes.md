@@ -1,6 +1,30 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 3 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 03Dec26. ERRORR
+MF32 sensitivities, Doppler option and MF34 il0=2; MODER and COVR for the new ERRORR tapes.
+
+This update fixes the following issues and adds the following options:
+  - ERRORR covariance sections taken from the tape, not from the MF1/MT451 dictionary (warnings for the
+    differences); SLBW (LRF=1) cross sections in rpendf for LCOMP=1/2.
+  - ERRORR MF32 sensitivities: group averages of the ERRORJ derivatives (first point lost, end weights exchanged,
+    groups without points), step and grid of the resonance-energy derivative, integration of the SAMMY derivatives,
+    scattering radius (NLS from MF2, APL restored, only AP perturbed for LRF=1/2, no division by DAP, reset per
+    range).  The issues are also in LANL NJOY2016.80.
+  - ERRORR new card 3 entries ndop, npg (default 0 = previous results): MF32 sensitivities Doppler broadened to
+    tempin with the broadr kernel up to the top of the resolved range.
+  - ERRORR MF34 il0=2 (card 7, 10th entry): covariance of sigma*a_l (MF33, MF32 and the MF34 (0,l) and (l,l1)
+    blocks combined on the union grid), MF3/MF34 MT295 (MT2) or MT296 (MT51); two chained runs (mfcov=33, then
+    mfcov=34 with the first tape on nin).  With il0=2 MT291/292 also carry l=0.  il0=0 and il0=1 unchanged.
+  - ERRORR union-group averages from the PENDF with Gauss-Legendre panels (the trapezoid was ~1 % high on the iwt=6
+    tail above 14 MeV) and the flux below the threshold of the first reaction from the weight function.  Also in
+    LANL NJOY2016.80.
+  - MODER: ERRORR MF34 sections with several blocks and MF3 MT291-298 with several lists; ERRORR MF40 tapes in the
+    current and the MF10/MF40 layouts, both directions.
+  - COVR: ERRORR il0=2 tapes (MT291-294 with l=0, MT295-298 sigma*a_l).
+  - Reference tapes of tests 04, 05, 15, 16, 17 and 20 updated (numbers changed); all other tests unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 1 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 01Dec26. ERRORR
 covariance processing (MF31, MF32+MF33, MF34, MF35, MF40), COVR, GROUPR angular distributions, SAMM, new MATHM
