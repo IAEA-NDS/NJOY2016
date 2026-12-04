@@ -2280,6 +2280,7 @@ contains
    ngneg=0
    jg=0
    egl=0
+   igt=0
    do 420 ig=1,ngo
    call finda(ig,aa,1,iold,bufo,nbuf)
    eg=aa(1)
@@ -2304,6 +2305,13 @@ contains
   430 continue
    ngr=ngr-1
   420 continue
+   ! the last grid point was dropped (equal to the one before it): the
+   ! last buffer was not written; rewrite the last point kept with the
+   ! end flag (DLA, IAEA, 4 Dec 2026)
+   if (igt.gt.0) then
+      aa(1)=egl
+      call loada(-igt,aa,1,ngrid,bufn,nbuf)
+   endif
    ngo=ngr
    ngpos=ngo-ngneg
    call timer(time)
@@ -3120,7 +3128,11 @@ contains
    real(kr),parameter::third=.333333333e0_kr
    real(kr),parameter::tmin=10e0_kr
    real(kr),parameter::zero=0
-   save enow
+   ! enow (energy of the last g/h update) kept per section: one value for
+   ! all sections let the first section's update block the others, whose
+   ! g/h stayed at old energies (DLA, IAEA, 4 Dec 2026)
+   real(kr)::enowt(20)=0
+   save enowt
    rpi=sqrt(pi)
    cwaven=sqrt(2*amassn*amu*ev)*1.e-12_kr/hbar
 
@@ -3153,7 +3165,8 @@ contains
 
    !--accelerating the gh calculation
    igh=0
-   if (abs(e-1.e-5_kr).lt.1.e-7_kr) then
+   enow=enowt(isect)
+   if (abs(e-1.e-5_kr).lt.1.e-7_kr.or.enow.eq.zero) then
       enow=e
       igh=1
    endif
@@ -3163,6 +3176,7 @@ contains
       enow=e
       igh=1
    endif
+   enowt(isect)=enow
 
    !--loop over l states
    do l=1,nls
@@ -5021,8 +5035,12 @@ contains
    scr(7)=in-ith+1
    scr(8)=2
    k=8
-   if (ith.gt.0) then
-      do ib=1,ith
+   ! position before ith (it is read again below): reading ith twice
+   ! read the next buffer when ith was the first point of one (ith =
+   ! nl+1, 2*nl+1, ...; nl=nbufg/2): section shifted by nl points or end
+   ! of file (DLA, IAEA, 4 Dec 2026)
+   if (ith.gt.1) then
+      do ib=1,ith-1
          call finda(ib,tot,2,ngrid,bufg,nbufg)
       enddo
    endif
@@ -5508,7 +5526,10 @@ contains
          if (imt.eq.2) l=1
          if (imt.gt.2) l=imt
          do i=k+1,nrtot
-            call finda(i,resl,1+ncoef*nmtres,iang,bufl,nbufl)
+            ! record k+1 is already in resl (loop above): read it again
+            ! only read the next buffer when k+1 was the first record of
+            ! one (DLA, IAEA, 4 Dec 2026)
+            if (i.gt.k+1) call finda(i,resl,1+ncoef*nmtres,iang,bufl,nbufl)
             scr(1)=0
             scr(2)=resl(1)
             scr(3)=0
