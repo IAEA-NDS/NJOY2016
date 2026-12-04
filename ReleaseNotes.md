@@ -1,6 +1,34 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 5 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 05Dec26. Multigroup
+branch GROUPR, GAMINR and MATXSR; RECONR and BROADR review.  Bug fixes, no new options.
+
+This update fixes the following issues (all of them are also in LANL NJOY2016.80):
+  - GROUPR (panel, getwtf): the weighting flux is evaluated at the quadrature points with its own law (TAB1
+    interpolation law, analytic weights directly) instead of linear between the panel ends; Bondarenko
+    self-shielded fluxes rebuilt from W(E) and the flux ratios, linear in E between the PENDF points; group flux
+    and reaction rate with the same quadrature (at least Simpson); analytic weights stepped so that the weight is
+    linear within 1e-4 over a panel.  Shielded groups up to 1.3e-3, P1 fluxes at sigma0=0.1 up to 2.8 % and
+    fluxes on the flanks of the VITAMIN-E fusion peak up to 10 % were off; now ~1e-6 of exact group integrals.
+  - GROUPR: getmf6 panel search read one entry past the subsection; getsig first TAB1 point with nonzero cross
+    section flagged as a discontinuity; cm2lab LAB distribution renormalized to the CM sum.
+  - GAMINR (gpanel, gtflx): weight at the quadrature points with its TAB1 law, steps limited, the same quadrature
+    for flux and reaction rate, integration from the panel bounds; iwt=3 weight extended from 1 keV-30 MeV to
+    10 eV-60 MeV (zero outside before).
+  - MATXSR: constant sub-block (10d) of the non-reference submaterials stored as differences from the reference
+    (MATXS format); no empty 7d/9d record before a first vector or band of maxw words or more; nbmax 2000 -> 20000
+    (up to 9999 groups) with a length check in lst1io; triton continuum MT749/759 named 'tcn' (was 'tcd').
+  - RECONR: double read at a buffer start in emerge and in the SAMMY MF4 output (section shifted or end of file);
+    lunion end flag when the last grid point is dropped; csmlbw2 g/h update energy per section.  UTIL loada/finda:
+    error if a record does not fit in the buffer.
+  - BROADR: bsigma panel search also downward (broadened cross sections were off by up to 1 % at single points,
+    U-238 MT102 12-17 keV; now within ~1e-6 of the exact Doppler integral); tt1old reset only at the first output
+    point (was every page); thinb keeps the last point written across pages.
+  - Reference tapes of tests 02, 03, 04, 07, 10, 11, 15, 16, 17, 20, 21, 24, 26, 30, 31, 32, 35, 40, 42, 46, 47,
+    55, 63, 65, 69, 73, 75 and 86 updated (numbers changed); all other tests unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 3 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 03Dec26. ERRORR
 MF32 sensitivities, Doppler option and MF34 il0=2; MODER and COVR for the new ERRORR tapes.
