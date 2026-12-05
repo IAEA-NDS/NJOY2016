@@ -540,10 +540,13 @@ contains
    ! Read user input for group averaging.
    !------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso
-   use util   ! provides openz
+   use util   ! provides openz,mess
    ! internals
-   integer::i
+   integer::i,nrw,npw
+   real(kr)::ewlo,ewhi
    character(66)::text
+   character(60)::strng1,strng2
+   real(kr),parameter::small=1.e-6_kr
 
    !--read and display user input
    ngam1=0
@@ -579,6 +582,26 @@ contains
    endif
    call genggp
    call gnwtf
+   ! modified (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com, 3 Dec 2026):
+   ! message when the tabulated weight (iwt=1, 3) does not cover the group
+   ! structure: the weight is zero outside its energy range, and a group
+   ! beyond it gets the values at the last energy of the weight (iwt=3
+   ! covers 10 eV-60 MeV).
+   if (iwt.ne.2) then
+      nrw=nint(wght(5))
+      npw=nint(wght(6))
+      ewlo=wght(7+2*nrw)
+      ewhi=wght(5+2*nrw+2*npw)
+      if (egg(1).lt.ewlo*(1-small).or.egg(ngg+1).gt.ewhi*(1+small)) then
+         write(strng1,'(''weight from '',1p,e10.3,'' to '',e10.3,'' eV'')')&
+           ewlo,ewhi
+         write(strng2,'(''groups from '',1p,e10.3,'' to '',e10.3,'' eV'')')&
+           egg(1),egg(ngg+1)
+         call mess('ruing',strng1,strng2)
+         call mess('ruing','groups outside the weight range get',&
+           'the values at its end (zero flux)')
+      endif
+   endif
    return
    end subroutine ruing
 
@@ -792,10 +815,14 @@ contains
    use util   ! provides error
    ! internals
    integer::i
-   real(kr),dimension(16),parameter::wt1=(/&
-     0.e0_kr,0.e0_kr,0.e0_kr,0.e0_kr,1.e0_kr,4.e0_kr,4.e0_kr,&
-     5.e0_kr,1.e3_kr,1.e-4_kr,1.e5_kr,1.e0_kr,1.e7_kr,1.e-2_kr,&
-     3.e7_kr,1.e-4_kr/)
+   ! iwt=3 extended (DLA, IAEA, 3 Dec 2026): lanl table 1 kev-30 mev,
+   ! zero outside (groups above 30 mev got the values at 30 mev); now
+   ! from 10 ev (slope +2 of the 1-100 kev rolloff) to 60 mev (slope -4,
+   ! close to the -4.19 of the 10-30 mev rolloff), log-log.
+   real(kr),dimension(20),parameter::wt1=(/&
+     0.e0_kr,0.e0_kr,0.e0_kr,0.e0_kr,1.e0_kr,6.e0_kr,6.e0_kr,&
+     5.e0_kr,1.e1_kr,1.e-8_kr,1.e3_kr,1.e-4_kr,1.e5_kr,1.e0_kr,&
+     1.e7_kr,1.e-2_kr,3.e7_kr,1.e-4_kr,6.e7_kr,6.25e-6_kr/)
 
    !--branch on weight function option
 
@@ -811,7 +838,7 @@ contains
    !--1/e with high and low energy rolloffs
    else if (iwt.eq.3) then
       write(nsyso,'(/'' weight function......1/e with rolloffs'')')
-      do i=1,16
+      do i=1,20
          wght(i)=wt1(i)
       enddo
 
@@ -837,6 +864,10 @@ contains
    real(kr),parameter::emax=1.e12_kr
    real(kr),parameter::step=1.05e0_kr
    real(kr),parameter::zero=0
+   real(kr),parameter::tolw=1.e-4_kr
+   real(kr),parameter::smin=1.0002e0_kr
+   real(kr),parameter::small7=1.e-7_kr
+   real(kr)::w2,wm
    save ip,ir
 
    !--initialize
@@ -858,6 +889,20 @@ contains
          enxt=step*e
          if (enext.gt.enxt) idis=0
          if (enext.gt.enxt) enext=enxt
+         ! limit the step so that the weight is linear within tolw over
+         ! a panel (midpoint test): gpanel takes the flux linear between
+         ! its ends (iwt=3 rolloffs e**2 and e**-4.2 with 5 % steps)
+         ! (DLA, IAEA, 3 Dec 2026)
+         if (wtf.gt.zero.and.enext.lt.emax) then
+            w2=wtab(e+(enext-e)*(1-small7))
+            wm=wtab((e+enext)/2)
+            do while (abs((wtf+w2)/2-wm).gt.tolw*wm.and.enext.gt.smin*e)
+               enext=e+(enext-e)/2
+               idis=0
+               w2=wtab(enext)
+               wm=wtab((e+enext)/2)
+            enddo
+         endif
 
      !--constant for all orders
       else
@@ -870,6 +915,56 @@ contains
    endif
    return
    end subroutine gtflx
+
+   real(kr) function wtab(e)
+   !------------------------------------------------------------------
+   ! Weight function of the tab1 record wght at e, without the saved
+   ! pointers of terpa (used by gtflx to choose the panel steps).
+   ! (DLA, IAEA, 3 Dec 2026)
+   !------------------------------------------------------------------
+   use endf ! provides terp1
+   ! externals
+   real(kr)::e
+   ! internals
+   integer::nr,np,i,ir,int,l
+   nr=nint(wght(5))
+   np=nint(wght(6))
+   l=6+2*nr
+   wtab=0
+   if (e.lt.wght(l+1).or.e.gt.wght(l+2*np-1)) return
+   ir=1
+   do i=2,np
+      if (i.gt.nint(wght(5+2*ir)).and.ir.lt.nr) ir=ir+1
+      if (e.le.wght(l+2*i-1)) then
+         int=nint(wght(6+2*ir))
+         call terp1(wght(l+2*i-3),wght(l+2*i-2),wght(l+2*i-1),&
+           wght(l+2*i),e,wtab,int)
+         return
+      endif
+   enddo
+   return
+   end function wtab
+
+   real(kr) function gwtq(e)
+   !------------------------------------------------------------------
+   ! Weight function of the tab1 record wght at e, with its own
+   ! interpolation law (terpa, with pointers of its own so that gtflx
+   ! is not disturbed).  Used by gpanel at the quadrature points.
+   ! (DLA, IAEA, 4 Dec 2026)
+   !------------------------------------------------------------------
+   use endf ! provides terpa
+   ! externals
+   real(kr)::e
+   ! internals
+   integer::idis
+   real(kr)::w,enext
+   integer::ip=2
+   integer::ir=1
+   save ip,ir
+   call terpa(w,e,enext,idis,wght,ip,ir)
+   gwtq=w
+   return
+   end function gwtq
 
    subroutine gpanel(elo,ehi,ans,ff,nl,nz,ng,iglo,sdat,pff,nwpff)
    !------------------------------------------------------------------
@@ -885,10 +980,13 @@ contains
    real(kr)::elo,ehi,ans(nl,nz,*),ff(nl,*),sdat(*),pff(nwpff)
    ! internals
    integer::idiscf,ng1,ig1,nq,iz,il,iq,nqp,ig,igt
-   real(kr)::en,ehigh,aq,bq,eq,wq,t1,a,b,rr,enext
+   real(kr)::en,ehigh,aq,bq,eq,wq,t1,a,b,rr,enext,elow
+   real(kr)::efl,ew,wq0
    real(kr)::sig(10,10),slst(10,10),flux(10,10),flst(10,10)
    real(kr),dimension(2),parameter::qp2=(/-1.e0_kr,1.e0_kr/)
    real(kr),dimension(2),parameter::qw2=(/1.e0_kr,1.e0_kr/)
+   real(kr),dimension(3),parameter::qp3=(/-1.e0_kr,0.e0_kr,1.e0_kr/)
+   real(kr),dimension(3),parameter::qw3=(/1.e0_kr/3,4.e0_kr/3,1.e0_kr/3/)
    real(kr),dimension(6),parameter::qp6=(/&
      -1.e0_kr,-.76505532e0_kr,-.28523152e0_kr,.28523152e0_kr,&
      .76505532e0_kr,1.e0_kr/)
@@ -912,6 +1010,7 @@ contains
 
    !--retrieve factors in integrands at lower boundry.
    if (elo.gt.ehi) call error('gpanel','elo gt ehi.',' ')
+   elow=elo
    if (elo.ne.elast) then
       if (elo*rndoff.lt.ehi) elo=elo*rndoff
       elast=elo
@@ -926,6 +1025,9 @@ contains
       if (en.lt.enext) enext=en
       nq=nq+2
       if (nq.gt.10) nq=10
+      ! at least 3 points (simpson): the product of the linear cross
+      ! section and the linear flux is quadratic (DLA, IAEA, 3 Dec 2026)
+      if (nq.lt.3) nq=3
    endif
 
    !--retrieve cross section and flux at upper boundry.
@@ -942,20 +1044,24 @@ contains
    if (en.lt.enext) idisc=idiscf
    if (en.lt.enext) enext=en
 
-   !--compute group fluxes assuming flux is linear over panel.
-   aq=(ehigh+elo)/2
-   bq=(ehigh-elo)/2
-   do iz=1,nz
-      do il=1,nl
-         ans(il,iz,1)=ans(il,iz,1)+(flux(iz,il)+flst(iz,il))*bq
-      enddo
-   enddo
-
-   !--integrate over panel using lobatto quadrature.
+   !--integrate over panel using lobatto quadrature, from the panel
+   !--bounds elow-ehi, as groupr panel: the shifted bounds (elo*rndoff,
+   !--ehi*delta) lost 7e-6 of e per group, 1.8e-3 of the flux of the
+   !--510-512 kev group (DLA, IAEA, 3 Dec 2026).
+   !--the weight is evaluated at the quadrature points with its own
+   !--law (tab1 interpolation law: log-log for iwt=3) and the group
+   !--flux uses the same quadrature as the reaction rate; lanl took
+   !--the flux linear between the panel ends (DLA, IAEA, 4 Dec 2026)
+   efl=elast
+   aq=(ehi+elow)/2
+   bq=(ehi-elow)/2
    do iq=1,nq
       if (nq.eq.2) then
          eq=aq+bq*qp2(iq)
          wq=bq*qw2(iq)
+      else if (nq.eq.3) then
+         eq=aq+bq*qp3(iq)
+         wq=bq*qw3(iq)
       else if (nq.eq.6) then
          eq=aq+bq*qp6(iq)
          wq=bq*qw6(iq)
@@ -963,7 +1069,22 @@ contains
          eq=aq+bq*qp10(iq)
          wq=bq*qw10(iq)
       endif
-      t1=(eq-elo)/(ehi-elo)
+      t1=(eq-elow)/(ehi-elow)
+
+      !--weight at the quadrature point (within the panel ends)
+      ew=eq
+      if (ew.gt.ehigh) ew=ehigh
+      if (ew.lt.efl) ew=efl
+      if (iwt.ne.2) then
+         wq0=gwtq(ew)
+      else
+         wq0=1
+      endif
+      do iz=1,nz
+         do il=1,nl
+            ans(il,iz,1)=ans(il,iz,1)+wq0*wq
+         enddo
+      enddo
 
       !--retrieve the feed function at the quadrature point.
       !--first point was last point of previous panel.
@@ -973,13 +1094,16 @@ contains
       endif
 
       !--accumulate the ng*nl*nz integrals simultaneously.
-      !--assuming that the reaction rate is linear across the panel.
+      !--cross section linear across the panel and the weight above,
+      !--with the same quadrature as the group flux; lanl took the
+      !--reaction rate linear, a trapezoid for mf23 (nq=2)
+      !--(DLA, IAEA, 3 Dec 2026)
       if (iglo.eq.0) iglo=ig1
       do iz=1,nz
          do il=1,nl
-            a=sig(iz,1)*flux(iz,il)
-            b=slst(iz,1)*flst(iz,il)
-            rr=b+(a-b)*t1
+            a=slst(iz,1)+(sig(iz,1)-slst(iz,1))*t1
+            b=wq0
+            rr=a*b
             rr=rr*wq
             do ig=1,ng1
                igt=ig1+ig-iglo+1
@@ -1007,6 +1131,7 @@ contains
    if (enext.le.ehi) enext=rndoff*ehi
    nq=nqp+2
    if (nq.gt.10) nq=10
+   if (nq.lt.3) nq=3
    return
    end subroutine gpanel
 
