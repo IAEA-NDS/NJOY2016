@@ -3233,6 +3233,11 @@ contains
    nskblk=0
    nusblk=0
    nsk034=0
+   ! il0 counters reset for every errorr run (they were reset only with
+   ! legord>1 or il0>=1: stale l=0 message in a later il0=0 run of
+   ! the same job; output tapes not affected) (DLA, IAEA, 5 Dec 2026)
+   nz034=0
+   z00m34=0
    nscr2=13
    if (ngout.lt.0) nscr2=-nscr2
    nscr1=11*imode
