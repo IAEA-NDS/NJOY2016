@@ -6,6 +6,7 @@ module mathm
 
    !--Public routines
    public legndr,e1,gami,erfc
+   public eigsym  ! (DLA, IAEA, dlopezaldama@gmail.com, 1 Dec 2026)
 
 contains
 
@@ -1268,6 +1269,144 @@ contains
    d9lgic=a*alx-x+log(s/xpa)
    return
    end function d9lgic
+
+   subroutine eigsym(n,a,w,ier)
+   !--------------------------------------------------------------------
+   ! Eigenvalues w(1..n), ascending, of the real symmetric matrix a(n,n)
+   ! (lower triangle used; a is destroyed): Householder reduction to
+   ! tridiagonal form and implicit QL iterations (eigenvalues only).
+   ! ier=1 if the QL iterations did not converge (30 per eigenvalue).
+   ! Added (DLA, IAEA, 1 Dec 2026) for the
+   ! covariance checks of errorr and covr (positive semi-definiteness).
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,ier
+   real(kr)::a(n,n),w(n)
+   ! internals
+   integer::i,j,k,l,m,iter
+   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b
+   real(kr),dimension(:),allocatable::e
+   real(kr),parameter::zero=0,one=1,two=2
+
+   ier=0
+   allocate(e(n))
+   e=0
+   !--householder reduction
+   do i=n,2,-1
+      l=i-1
+      h=0
+      scale=0
+      if (l.gt.1) then
+         do k=1,l
+            scale=scale+abs(a(i,k))
+         enddo
+         if (scale.eq.zero) then
+            e(i)=a(i,l)
+         else
+            do k=1,l
+               a(i,k)=a(i,k)/scale
+               h=h+a(i,k)**2
+            enddo
+            f=a(i,l)
+            g=-sign(sqrt(h),f)
+            e(i)=scale*g
+            h=h-f*g
+            a(i,l)=f-g
+            f=0
+            do j=1,l
+               g=0
+               do k=1,j
+                  g=g+a(j,k)*a(i,k)
+               enddo
+               do k=j+1,l
+                  g=g+a(k,j)*a(i,k)
+               enddo
+               e(j)=g/h
+               f=f+e(j)*a(i,j)
+            enddo
+            hh=f/(h+h)
+            do j=1,l
+               f=a(i,j)
+               g=e(j)-hh*f
+               e(j)=g
+               do k=1,j
+                  a(j,k)=a(j,k)-(f*e(k)+g*a(i,k))
+               enddo
+            enddo
+         endif
+      else
+         e(i)=a(i,l)
+      endif
+   enddo
+   do i=1,n
+      w(i)=a(i,i)
+   enddo
+   !--implicit ql iterations on the tridiagonal (w, e)
+   do i=2,n
+      e(i-1)=e(i)
+   enddo
+   e(n)=0
+   do l=1,n
+      iter=0
+      do
+         m=n
+         do k=l,n-1
+            dd=abs(w(k))+abs(w(k+1))
+            if (abs(e(k)).le.epsilon(one)*dd) then
+               m=k
+               exit
+            endif
+         enddo
+         if (m.eq.l) exit
+         iter=iter+1
+         if (iter.gt.30) then
+            ier=1
+            exit
+         endif
+         g=(w(l+1)-w(l))/(two*e(l))
+         r=hypot(g,one)
+         g=w(m)-w(l)+e(l)/(g+sign(r,g))
+         s=1
+         c=1
+         p=0
+         do i=m-1,l,-1
+            f=s*e(i)
+            b=c*e(i)
+            r=hypot(f,g)
+            e(i+1)=r
+            if (r.eq.zero) then
+               w(i+1)=w(i+1)-p
+               e(m)=0
+               exit
+            endif
+            s=f/r
+            c=g/r
+            g=w(i+1)-p
+            r=(w(i)-g)*s+two*c*b
+            p=s*r
+            w(i+1)=g+p
+            g=c*r-b
+         enddo
+         if (r.eq.zero.and.i.ge.l) cycle
+         w(l)=w(l)-p
+         e(l)=g
+         e(m)=0
+      enddo
+   enddo
+   deallocate(e)
+   !--ascending order (insertion sort)
+   do i=2,n
+      p=w(i)
+      j=i-1
+      do while (j.ge.1)
+         if (w(j).le.p) exit
+         w(j+1)=w(j)
+         j=j-1
+      enddo
+      w(j+1)=p
+   enddo
+   return
+   end subroutine eigsym
 
 end module mathm
 
