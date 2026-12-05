@@ -182,6 +182,7 @@ contains
    integer::nls,ner,j,ng,is,ll,iis,kchan,kpp,kres,kpar,jj,nrs,igroup,kback
    integer::nch,ich,iso,ier,ipp,kk,kki,kkf
    integer::kbk,lbk
+   integer::itab  ! (DLA, IAEA, 30 Nov 2026)
    real(kr)::spin,parity,parl,capj,capjmx,gamf,gamf2,el,e1,e2,gamx
    real(kr),dimension(2)::s
    real(kr),parameter::zero=0
@@ -553,23 +554,22 @@ contains
                      call contio(nin,0,0,res(jnow),nb,nw)
                      lbk=l2h
                      if (lbk.eq.1) then
-                        call tab1io(nin,0,0,res(jj),nb,nw)
-                        jj=jnow+nw
-                        do while (nb.ne.0)
-                           call moreio(nin,0,0,res(jj),nb,nw)
+                        ! (DLA, IAEA, 30 Nov 2026) two TAB1 (real and
+                        ! imaginary part); kback = 2 pointers + the words
+                        ! of both tables (jj was reset to jnow+nw after
+                        ! each tab1io, so kback was too small)
+                        jj=jnow
+                        do itab=1,2
+                           call tab1io(nin,0,0,res(jj),nb,nw)
                            jj=jj+nw
-                           if (jj.gt.maxres) call error('s2sammy',&
-                             'res storage exceeded',' ')
+                           do while (nb.ne.0)
+                              if (jj+nw.gt.maxres) call error('s2sammy',&
+                                'res storage exceeded',' ')
+                              call moreio(nin,0,0,res(jj),nb,nw)
+                              jj=jj+nw
+                           enddo
                         enddo
-                        call tab1io(nin,0,0,res(jj),nb,nw)
-                        jj=jnow+nw
-                        do while (nb.ne.0)
-                           call moreio(nin,0,0,res(jj),nb,nw)
-                           jj=jj+nw
-                           if (jj.gt.maxres) call error('s2sammy',&
-                             'res storage exceeded',' ')
-                        enddo
-                        if ((jj-jnow+1).gt.kback) kback=jj-jnow+1
+                        if (jj-jnow+2.gt.kback) kback=jj-jnow+2
                      else if (lbk.eq.2.or.lbk.eq.3) then
                         call listio(nin,0,0,res(jj),nb,nw)
                         jj=jnow+nw
@@ -605,6 +605,11 @@ contains
    enddo
   10 continue
 
+   !--background R-matrix (KBK>0): betset adds 7 parameters per channel
+   !  and spin group after the resonance parameters; npar is the size
+   !  of the derivative arrays (DLA, IAEA, 30 Nov 2026)
+   if (nback.gt.0) npar=npar+7*mchan*ngroup
+
    !--allocate arrays for reading the resonance parameters
    if (nmtres.gt.0) then
       lllmax=lllmaxx
@@ -632,6 +637,7 @@ contains
    integer::nb,nw,nls,is,ng,ll,iis,i,ires,jj,nrs,llll,ig,igxm,lrx
    integer::j,ndig,kres,igroup,ichp1,ichan,ix,ich,ippx,igamma,l,nx,ires1
    integer::kbk,lbk,lch,krm,ifg
+   integer::itab,kk,ibk  ! (DLA, IAEA, 30 Nov 2026)
    real(kr)::pari,parl,capj,capjmx,c,awri,apl,aptru,apeff,spinjj
    real(kr)::gamf,gamf2,s1,s2,hw,ehalf,ell,x,gamx,qx
    real(kr),dimension(:),allocatable::a
@@ -1111,6 +1117,7 @@ contains
          ix=0
          i=0
          jj=jnow+6
+         igamma=0  ! per spin group (DLA, IAEA, 30 Nov 2026)
          do ich=1,ichp1
             ippx=nint(res(jj))
             if (ippx.eq.1) then
@@ -1130,6 +1137,18 @@ contains
             endif
             jj=jj+6
          enddo
+         ! (DLA, IAEA, 30 Nov 2026) the eliminated capture (gamma) channel
+         ! is required in every spin group (ichan = nch-1 channels are
+         ! kept); it was taken from the previous spin group.  With
+         ! derivatives (errorr) it must be the first channel: the mf32
+         ! parameters are in channel order and the sammy parameters are
+         ! E, Gamma_gamma, other channels.  All the LRF=7 files of
+         ! ENDF/B-VIII.1, JEFF-4.0 and JENDL-5 have the gamma channel first.
+         if (igamma.eq.0) call error('rdsammy',&
+           'spin group without the gamma channel (ppi=1)','not coded')
+         if (igamma.ne.1.and.Want_Partial_Derivs) call error('rdsammy',&
+           'gamma channel not first in a spin group:',&
+           'mf32 parameter order not coded')
 
          !--read the resonance parameters
          call listio(nin,0,0,res(jnow),nb,nw)
@@ -1182,13 +1201,16 @@ contains
                do j=1,ichan
                   gamma(j,kres,ier)=res(jj+1+j)
                enddo
-               if (igamma.ne.1) then
-                  x=gamma(igamma+1,kres,ier)
-                  if (igamma.gt.1) then
-                     do i=igamma,2,-1
-                        gamma(i,kres,ier)=gamma(i-1,kres,ier)
-                     enddo
-                  endif
+               ! modified (DLA, IAEA, 30 Nov 2026): gamma channel igamma>1.
+               ! Its width is gamma(igamma-1) (gamma(j) holds channel j+1);
+               ! the channels before it are shifted by one.  It took
+               ! gamma(igamma+1) (channel igamma+2) as the capture width and
+               ! kept the capture width among the particle channels.
+               if (igamma.gt.1) then
+                  x=gamma(igamma-1,kres,ier)
+                  do i=igamma-1,2,-1
+                     gamma(i,kres,ier)=gamma(i-1,kres,ier)
+                  enddo
                   gamma(1,kres,ier)=gamgam(kres,ier)
                   gamgam(kres,ier)=x
                endif
@@ -1207,31 +1229,51 @@ contains
                call contio(nin,0,0,res(jnow),nb,nw)
                lch=l1h
                lbk=l2h
-               if (lbk.ne.0.and.lch.eq.1) then
+               ! modified (DLA, IAEA, 30 Nov 2026): LCH counts all the
+               ! channels of the spin group; the kept channels skip the
+               ! gamma channel igamma (it was assumed to be channel 1).
+               if (lbk.ne.0.and.lch.eq.igamma) then
                   write(strng,'(''channel '',i3,'' in spin group '',i3,&
                                &'' is the eliminated capture channel'')') lch,igroup
                   call error('rdsammy',strng,&
                              'Background rmatrix data is not allowed for this channel')
                endif
-               if (lbk.ne.0.and.lch.ne.1) then
-                  backgr(lch-1,igroup,ier)=lbk
+               ibk=lch
+               if (lch.gt.igamma) ibk=lch-1
+               if (lbk.ne.0) then
+                  backgr(ibk,igroup,ier)=lbk
                endif
                if (lbk.eq.1) then
                   !--store the tables
+                  ! modified (DLA, IAEA, 30 Nov 2026): each TAB1 is read
+                  ! into res and copied to backgrdata(ibk,igroup,ier,
+                  ! 3...); backgrdata(...,1) and (...,2) point to the real
+                  ! and imaginary tables.  The tables were read directly
+                  ! into backgrdata(ibk,igroup,ier,jj): the next words
+                  ! in memory belong to the other channels, spin groups
+                  ! and ranges (first index fastest), so the tables
+                  ! overwrote their data; the second table also restarted
+                  ! at jnow+nw.  No evaluated file uses LBK=1; coded as in
+                  ! ENDF-102 (2023) 2.2.1.6 and the endf-parserpy MF2
+                  ! recipe, tested with synthetic files.
                   jj=3
-                  backgrdata(lch-1,igroup,ier,1)=jj
-                  call tab1io(nin,0,0,backgrdata(lch-1,igroup,ier,jj),nb,nw)
-                  jj=jj+nw
-                  do while (nb.ne.0)
-                     call moreio(nin,0,0,backgrdata(lch-1,igroup,ier,jj),nb,nw)
-                     jj=jj+nw
-                  enddo
-                  backgrdata(lch-1,igroup,ier,2)=jj
-                  call tab1io(nin,0,0,backgrdata(lch-1,igroup,ier,jj),nb,nw)
-                  jj=jnow+nw
-                  do while (nb.ne.0)
-                     call moreio(nin,0,0,backgrdata(lch-1,igroup,ier,jj),nb,nw)
-                     jj=jj+nw
+                  do itab=1,2
+                     backgrdata(ibk,igroup,ier,itab)=jj
+                     kk=jnow
+                     call tab1io(nin,0,0,res(kk),nb,nw)
+                     kk=kk+nw
+                     do while (nb.ne.0)
+                        if (kk+nw.gt.maxres) call error('rdsammy',&
+                          'res storage exceeded',' ')
+                        call moreio(nin,0,0,res(kk),nb,nw)
+                        kk=kk+nw
+                     enddo
+                     if (jj+kk-jnow-1.gt.nback) call error('rdsammy',&
+                       'background table storage exceeded',' ')
+                     do i=jnow,kk-1
+                        backgrdata(ibk,igroup,ier,jj)=res(i)
+                        jj=jj+1
+                     enddo
                   enddo
                else if (lbk.eq.2.or.lbk.eq.3) then
                   call listio(nin,0,0,res(jnow),nb,nw)
@@ -1242,14 +1284,14 @@ contains
                      if (jj.gt.maxres) call error('rdsammy',&
                        'res storage exceeded',' ')
                   enddo
-                  backgrdata(lch-1,igroup,ier,1)=c1h
-                  backgrdata(lch-1,igroup,ier,2)=c2h
-                  backgrdata(lch-1,igroup,ier,3)=res(jnow+6)
-                  backgrdata(lch-1,igroup,ier,4)=res(jnow+7)
-                  backgrdata(lch-1,igroup,ier,5)=res(jnow+8)
+                  backgrdata(ibk,igroup,ier,1)=c1h
+                  backgrdata(ibk,igroup,ier,2)=c2h
+                  backgrdata(ibk,igroup,ier,3)=res(jnow+6)
+                  backgrdata(ibk,igroup,ier,4)=res(jnow+7)
+                  backgrdata(ibk,igroup,ier,5)=res(jnow+8)
                   if (lbk.eq.2) then
-                     backgrdata(lch-1,igroup,ier,6)=res(jnow+9)
-                     backgrdata(lch-1,igroup,ier,7)=res(jnow+10)
+                     backgrdata(ibk,igroup,ier,6)=res(jnow+9)
+                     backgrdata(ibk,igroup,ier,7)=res(jnow+10)
                   endif
                endif
             enddo
@@ -1606,9 +1648,10 @@ contains
    allocate(betapr(mchan,nres,nerm))
    allocate(gbetpr(3,nres,nerm))
    allocate(beta(ntriag,nres,nerm))
-   allocate(uuuu((mchan+2)*nres,nerm))
-   allocate(duuu((mchan+2)*nres,nerm))
-   allocate(iduu((mchan+2)*nres,nerm))
+   ! (DLA, IAEA, 30 Nov 2026) room for the background R-matrix parameters
+   allocate(uuuu(max((mchan+2)*nres,npar),nerm))
+   allocate(duuu(max((mchan+2)*nres,npar),nerm))
+   allocate(iduu(max((mchan+2)*nres,npar),nerm))
 
    if (Want_Partial_Derivs) then
       allocate(br(ntriag,npar,nerm))
@@ -2045,24 +2088,28 @@ contains
    nparr=knpar
 
    !--rexternal parameters
+   ! modified (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026): the loop
+   ! ran over ngroupm(ires) (ires left by the resonance loop) and the
+   ! seven factors were stored in uuuu(1..7), i.e. over the conversion
+   ! factors of the first resonance parameters, with the parameter values
+   ! (ed, eu, r0, r1, sqrt(s0), s1, r2) instead of dp/du; the background
+   ! entries were not set.  derext gives the derivatives with respect to
+   ! ed, eu, r0, r1, s0, s1 and r2 directly, so uuuu=1, duuu=0, iduu=0.
+   ! Only ENDF/B-VIII.1 Sr-88 uses a background R-matrix (LBK=2, no MF32,
+   ! so no derivatives); no evaluated file with MF32 has KBK>0
+   ! (ENDF/B-VIII.1, JEFF-4.0, JENDL-5): coded as in ENDF-102 (2023)
+   ! 2.2.1.6 and D.1.7.5 and the endf-parserpy MF2 recipe, tested with
+   ! synthetic files (LBK=1, 2, 3).
    if (nrext.gt.0.and.Want_Partial_Derivs) then
-      do kgroup=1,ngroupm(ires)
+      do kgroup=1,ngroupm(ier)
          mmaxc=nchan(kgroup,ier)
          do j=1,mmaxc
             do kqq=1,7
                knpar=knpar+1
                iduu(knpar,ier)=0
-               if (Want_Partial_U) then
-                  uuuu(knpar,ier)=1
-               endif
+               uuuu(knpar,ier)=1
+               duuu(knpar,ier)=0
             enddo
-            uuuu(1,ier)=backgrdata(j,kgroup,ier,1)
-            uuuu(2,ier)=backgrdata(j,kgroup,ier,2)
-            uuuu(3,ier)=backgrdata(j,kgroup,ier,3)
-            uuuu(4,ier)=backgrdata(j,kgroup,ier,4)
-            uuuu(5,ier)=sqrt(backgrdata(j,kgroup,ier,6))
-            uuuu(6,ier)=backgrdata(j,kgroup,ier,7)
-            uuuu(7,ier)=backgrdata(j,kgroup,ier,5)
          enddo
       enddo
    endif
@@ -3171,7 +3218,9 @@ contains
          enddo
 
          kstart=kstart+npr
-         jstart=jstart+nchan(n,ier)
+         ! derext advances jstart by 7 per channel; the extra nchan shifted
+         ! the background parameters of the next spin groups
+         ! (DLA, IAEA, 30 Nov 2026)
       endif
 
    enddo
@@ -3241,6 +3290,8 @@ contains
    real(kr)::aloge,ex,rho,rhof,eta,hr,hi,p,dp,ds,esum,ediff,temp,enext
    real(kr)::sinphx,cosphx,dphix
    real(kr)::hrx,hix,px,dpx,dsx
+   integer::j1,j2
+   real(kr),dimension(:),allocatable::tb
    real(kr),parameter::zero=0
    real(kr),parameter::one=1
    real(kr),parameter::tiny=1.e-8_kr
@@ -3266,14 +3317,25 @@ contains
             ! add background rmatrix elements if defined for the channel
             if (backgr(k,n,ier).gt.0) then
                if (backgr(k,n,ier).eq.1) then      ! arbitrary tabulated complex function
+                  ! modified (DLA, IAEA, 30 Nov 2026): each table is copied
+                  ! to the contiguous array tb before terpa (see rdsammy);
+                  ! terpa read backgrdata(k,n,ier,3...) along the first
+                  ! index (other channels).  No evaluated file uses LBK=1.
+                  j1=nint(backgrdata(k,n,ier,1))
+                  j2=nint(backgrdata(k,n,ier,2))
+                  if (.not.allocated(tb)) allocate(tb(nback))
+                  do ji=j1,j2-1
+                     tb(ji-j1+1)=backgrdata(k,n,ier,ji)
+                  enddo
                   ip=2
                   ir=1
-                  call terpa(rmat(1,kl,ier),su,enext,idis,&
-                             backgrdata(k,n,ier,3),ip,ir)
+                  call terpa(rmat(1,kl,ier),su,enext,idis,tb,ip,ir)
+                  do ji=j2,nback
+                     tb(ji-j2+1)=backgrdata(k,n,ier,ji)
+                  enddo
                   ip=2
                   ir=1
-                  call terpa(rmat(2,kl,ier),su,enext,idis,&
-                             backgrdata(k,n,ier,int(backgrdata(k,n,ier,2))),ip,ir)
+                  call terpa(rmat(2,kl,ier),su,enext,idis,tb,ip,ir)
                else if (backgr(k,n,ier).eq.2) then ! Sammy parametrisation
                   rmat(1,kl,ier)=backgrdata(k,n,ier,3)&
                                 -backgrdata(k,n,ier,7)*(backgrdata(k,n,ier,2)-backgrdata(k,n,ier,1))&
@@ -4866,6 +4928,7 @@ contains
    integer::k,n
    real(kr),parameter::zero=0
    real(kr),parameter::half=0.5e0_kr
+   real(kr),parameter::one=1
 
    eta=eeta
    rho=rrho
@@ -4892,7 +4955,10 @@ contains
    do k=1,100
       if (sum+a*b.eq.sum) go to 20
       sum=sum+a*b
-      b=b+1./(k+1)
+      ! modified (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026): one
+      ! instead of 1. (default real): 1./(k+1) was single precision in
+      ! the harmonic sum (LANL fix #415 of the integer 1/(k+1))
+      b=b+one/(k+1)
       a=a*q/(k+1)**2
    enddo
    call error('bigeta','K0 sum failed',' ')
@@ -4920,7 +4986,7 @@ contains
       if (sum-a*(b+c).eq.sum) go to 40
       sum=sum-a*(b+c)
       c=half/(k+2)
-      b=b+1./(k+1)
+      b=b+one/(k+1)  ! (DLA, IAEA, 30 Nov 2026)
       a=a*q/((k+1)*(k+2))
    enddo
    call error('bigeta','K1 sum failed',' ')
@@ -6862,12 +6928,16 @@ contains
    ij=0
    do i=1,nchan
 
-      !--only for the Sammy background option
-      if (backgr(i,nnnn,ier).ne.2) then
-         call error('derext','Partial derivatives are only coded for the Sammy formalism','')
-      endif
-
       ij=ij+I
+      ! modified (DLA, IAEA, 30 Nov 2026): a channel without background
+      ! (backgr=0, every channel of a spin group with KBK=0 included) or
+      ! with LBK=1 or 3 has zero derivatives (its 7 parameters are kept in
+      ! the numbering); it stopped every errorr run with KBK>0.  Partial
+      ! derivatives are coded for the Sammy option (LBK=2) only.
+      if (backgr(i,nnnn,ier).ne.2) then
+         jstart=jstart+7
+         cycle
+      endif
       !  note that tr = 1/2 times partial (sigma) wrt (re R),
       !  ergo need to multiply by 2 here
       a=2*goj(n,ier)
@@ -6902,10 +6972,10 @@ contains
       jstart=jstart+1
       do m=1,npp
          if (m.le.2) then
-            deriv(m,jstart,ier)=-2*tr(m,ij,ier)*a*sqrt(backgrdata(i,nnnn,ier,6))*&
+            ! derivative with respect to s0 (it was with respect to
+            ! u=sqrt(s0)) (DLA, IAEA, 30 Nov 2026)
+            deriv(m,jstart,ier)=-tr(m,ij,ier)*a*&
               log((backgrdata(i,nnnn,ier,2)-su)/(su-backgrdata(i,nnnn,ier,1)))
-              !   Remember that the u-parameter is the
-              !   square root of backgrdata(6)
          endif
       enddo
       jstart=jstart+1

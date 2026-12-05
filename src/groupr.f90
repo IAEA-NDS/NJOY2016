@@ -5182,6 +5182,10 @@ contains
    real(kr),parameter::exmin=-89.e0_kr
    real(kr),parameter::two=2
    real(kr),parameter::zero=0
+   real(kr),parameter::tolw=1.e-4_kr
+   real(kr),parameter::smin=1.0002e0_kr
+   real(kr),parameter::small7=1.e-7_kr
+   real(kr)::w2,wm
    save ip,ir,ipl,step
 
    !--initialize
@@ -5317,10 +5321,155 @@ contains
       endif
    endif
 
+   !--analytic weights: limit the step so that the weight is linear
+   !--within tolw over a panel (midpoint test).  panel takes the flux
+   !--linear between its ends; the 1 % steps gave group fluxes up to
+   !--13 % high on the flanks of the vitamin-e fusion peak and errors
+   !--of 1-2 % at thresholds on the fission tail (DLA, IAEA, 3 Dec 2026)
+   if (iwtt.eq.4.or.iwtt.eq.6.or.iwtt.eq.7.or.iwtt.eq.11.or.iwtt.eq.12)&
+     then
+      if (wtf.gt.zero.and.enext.lt.emax) then
+         w2=wtfan(e+(enext-e)*(1-small7),iwtt)
+         wm=wtfan((e+enext)/2,iwtt)
+         do while (abs((wtf+w2)/2-wm).gt.tolw*wm.and.enext.gt.smin*e)
+            enext=e+(enext-e)/2
+            w2=wtfan(enext,iwtt)
+            wm=wtfan((e+enext)/2,iwtt)
+         enddo
+      endif
+   endif
+
    !--return enext on an even grid
    enext=sigfig(enext,6,1)
    return
    end subroutine getwtf
+
+   real(kr) function wtfan(e,iwtt)
+   !-------------------------------------------------------------------
+   ! Analytic weight functions of getwtf (iwt=4,6,7,11,12) at e, used
+   ! to choose the panel steps (DLA, IAEA, 3 Dec 2026).
+   !-------------------------------------------------------------------
+   use physics ! provides bk
+   ! externals
+   integer::iwtt
+   real(kr)::e
+   ! internals
+   real(kr)::tt,bb,cc,pow
+   real(kr),parameter::con1=7.45824e+07_kr
+   real(kr),parameter::con2=1.e0_kr
+   real(kr),parameter::con3=1.44934e-09_kr
+   real(kr),parameter::con4=3.90797e-02_kr
+   real(kr),parameter::con5=2.64052e-05_kr
+   real(kr),parameter::con6=6.76517e-02_kr
+   real(kr),parameter::en1=.414e0_kr
+   real(kr),parameter::en2=2.12e6_kr
+   real(kr),parameter::en3=1.e7_kr
+   real(kr),parameter::en4=1.252e7_kr
+   real(kr),parameter::en5=1.568e7_kr
+   real(kr),parameter::therm=.0253e0_kr
+   real(kr),parameter::theta=1.415e6_kr
+   real(kr),parameter::fusion=2.5e4_kr
+   real(kr),parameter::ep=1.407e7_kr
+   real(kr),parameter::half=0.5e0_kr
+   real(kr),parameter::wt6a=.054e0_kr
+   real(kr),parameter::wt6b=1.578551e-3_kr
+   real(kr),parameter::wt6c=2.1e6_kr
+   real(kr),parameter::wt6d=2.32472e-12_kr
+   real(kr),parameter::wt6e=1.4e6_kr
+   real(kr),parameter::wt6f=2.5e4_kr
+   real(kr),parameter::wt6g=1.407e7_kr
+   real(kr),parameter::wt6h=2.51697e-11_kr
+   real(kr),parameter::exmin=-89.e0_kr
+   real(kr),parameter::two=2
+
+   wtfan=0
+   if (iwtt.eq.4) then
+      if (e.le.wght(1)) then
+         wtfan=wght(3)*e*exp(-e/wght(2))
+      else if (e.le.wght(4)) then
+         wtfan=1/e
+      else
+         wtfan=wght(6)*sqrt(e)*exp(-e/wght(5))
+      endif
+   else if (iwtt.eq.6.or.iwtt.eq.7) then
+      tt=wt6a
+      if (iwtt.gt.6) tt=temp(jtemp)*bk
+      bb=2*tt
+      cc=1
+      if (iwtt.gt.6) cc=wt6b*exp(two)/bb**2
+      if (e.le.bb) then
+         wtfan=cc*e*exp(-e/tt)
+      else if (e.le.wt6c) then
+         wtfan=wt6b/e
+      else
+         wtfan=wt6d*sqrt(e)*exp(-e/wt6e)
+         pow=-(sqrt(e/wt6f)-sqrt(wt6g/wt6f))**2/2
+         if (pow.gt.exmin) wtfan=wtfan+wt6h*exp(pow)
+      endif
+   else if (iwtt.eq.11.or.iwtt.eq.12) then
+      if (e.lt.en1) then
+         tt=therm
+         if (iwtt.gt.11) tt=temp(jtemp)*bk
+         cc=con1
+         if (iwtt.gt.11) cc=con2*exp(en1/tt)/en1**2
+         wtfan=cc*e*exp(-e/tt)
+      else if (e.lt.en2) then
+         wtfan=con2/e
+      else if (e.lt.en3) then
+         wtfan=con3*e**half*exp(-e/theta)
+      else if (e.lt.en4) then
+         wtfan=con4/e
+      else if (e.lt.en5) then
+         wtfan=con5*exp(-5*(e**half-ep**half)**2/fusion)
+      else
+         wtfan=con6/e
+      endif
+   endif
+   return
+   end function wtfan
+
+   real(kr) function wtq(e)
+   !-------------------------------------------------------------------
+   ! Weight function of getwtf at e, with its own law: tab1 records
+   ! with their interpolation law (terpa, with pointers of its own so
+   ! that getwtf is not disturbed), analytic functions directly.
+   ! Used by panel at the quadrature points (DLA, IAEA, 4 Dec 2026).
+   !-------------------------------------------------------------------
+   use physics ! provides bk
+   use endf    ! provides terpa
+   ! externals
+   real(kr)::e
+   ! internals
+   integer::iwtt,idis
+   real(kr)::w,enext,ea,eb
+   integer::ip=2
+   integer::ir=1
+   real(kr),parameter::wt10a=.15e0_kr
+   real(kr),parameter::wt10b=300.e0_kr
+   real(kr),parameter::wt10c=1.15e6_kr
+   save ip,ir
+
+   iwtt=iabs(iwt)
+   if (iwtt.eq.1.or.iwtt.eq.5.or.iwtt.eq.8.or.iwtt.eq.9) then
+      call terpa(w,e,enext,idis,wght,ip,ir)
+   else if (iwtt.eq.2) then
+      w=1
+   else if (iwtt.eq.3) then
+      w=1/e
+   else if (iwtt.eq.10) then
+      ea=bk*temp(jtemp)
+      eb=wt10a*temp(jtemp)/wt10b
+      if (e.lt.eb) then
+         w=wt10c*(e/eb**2)*exp(-(e-eb)/ea)
+      else
+         call terpa(w,e,enext,idis,wght,ip,ir)
+      endif
+   else
+      w=wtfan(e,iwtt)
+   endif
+   wtq=w
+   return
+   end function wtq
 
    subroutine genflx(b)
    !-------------------------------------------------------------------
@@ -5890,9 +6039,18 @@ contains
    integer::nqp,iq,ig,igt
    real(kr)::elow,ehigh,enext,en,yld,aq,bq,eq,a,b,rr
    real(kr)::eqw,wq,t1
+   integer::nsub,isub,izm,ilm
+   real(kr)::efl,wlo,whi,plo,phi,r,rkm,tsl,tsh,dtr,ew,tr,wq0
+   logical::linall,lwx
+   logical::lr(nz,nl)
+   real(kr)::rl(nz,nl),rh(nz,nl),fq(nz,nl)
+   real(kr),parameter::rsub=1.1e0_kr
+   integer,parameter::nsubmx=100
    character(60)::strng1,strng2
    real(kr),dimension(2),parameter::qp2=(/-1.e0_kr,1.e0_kr/)
    real(kr),dimension(2),parameter::qw2=(/1.e0_kr,1.e0_kr/)
+   real(kr),dimension(3),parameter::qp3=(/-1.e0_kr,0.e0_kr,1.e0_kr/)
+   real(kr),dimension(3),parameter::qw3=(/1.e0_kr/3,4.e0_kr/3,1.e0_kr/3/)
    real(kr),dimension(6),parameter::qp6=(/&
      -1.e0_kr,-.76505532e0_kr,-.28523152e0_kr,.28523152e0_kr,&
      .76505532e0_kr,1.e0_kr/)
@@ -5968,6 +6126,9 @@ contains
       if (en.lt.enext*(1-small)) enext=en
       nq=nq+2
       if (nq.gt.10) nq=10
+      ! at least 3 points (simpson): the product of the linear cross
+      ! section and the linear flux is quadratic (DLA, IAEA, 3 Dec 2026)
+      if (nq.lt.3) nq=3
    endif
 
    !--retrieve cross section and flux at upper boundary
@@ -6003,20 +6164,89 @@ contains
    go to 220
   125 continue
 
-   !--compute group fluxes assuming flux is linear over panel.
-   aq=(ehi+elow)/2
-   bq=(ehi-elow)/2
-   do iz=1,nz
-      do il=1,nl
-         ans(il,iz,1)=ans(il,iz,1)+(ftmp(iz,il)+flst(iz,il))*bq
+   !--weighting flux inside the panel (DLA, IAEA, 4 Dec 2026).
+   !--lanl took the flux linear between the panel ends.  now the
+   !--weight w(e) is evaluated at the quadrature points with its own
+   !--law: tab1 records with their interpolation law, analytic
+   !--functions directly, lin-lin where no law is known (flux read
+   !--from ninwt, flux computed by genflx between felo and fehi).
+   !--the bondarenko fluxes of genflx, phi_l=w*f**l with
+   !--f=(sigpot+sigz)/(sigt+sigz) and sigt lin-lin, are rebuilt from
+   !--w(e) and the ratios w/phi_0 and phi_(l-1)/phi_l, which are
+   !--linear in e.  the lanl linear flux gave errors up to 0.1-1 % in
+   !--shielded resonance groups.  where a ratio changes by more than
+   !--rsub across the panel, the panel is split into sub-panels with
+   !--a constant ratio step, so that the simpson rule stays accurate
+   !--for the 1/(sigt+sigz) shape.  the group flux and the reaction
+   !--rate use the same quadrature.
+   efl=elast
+   linall=.false.
+   if (nsigz.gt.1.and.nflmax.gt.0.and.ehigh.gt.felo*(1+small)&
+     .and.efl.lt.fehi*(1-small)) linall=.true.
+   lwx=iwt.ne.0.and..not.linall
+   if (lwx) then
+      wlo=wtq(efl)
+      whi=wtq(ehigh)
+   else
+      wlo=flst(1,1)
+      whi=ftmp(1,1)
+   endif
+   rkm=1
+   izm=0
+   ilm=0
+   do il=1,nl
+      do iz=1,nz
+         lr(iz,il)=.false.
+         if (.not.linall) then
+            if (il.eq.1) then
+               plo=wlo
+               phi=whi
+            else
+               plo=flst(iz,il-1)
+               phi=ftmp(iz,il-1)
+            endif
+            if (plo.gt.zero.and.phi.gt.zero.and.flst(iz,il).gt.zero&
+              .and.ftmp(iz,il).gt.zero) then
+               lr(iz,il)=.true.
+               rl(iz,il)=plo/flst(iz,il)
+               rh(iz,il)=phi/ftmp(iz,il)
+               r=max(rh(iz,il)/rl(iz,il),rl(iz,il)/rh(iz,il))
+               if (r.gt.rkm) then
+                  rkm=r
+                  izm=iz
+                  ilm=il
+               endif
+            endif
+         endif
       enddo
    enddo
+   nsub=1
+   if (rkm.gt.rsub) nsub=min(nsubmx,1+int(log(rkm)/log(rsub)))
+   tsl=0
+   if (ehigh.gt.efl) then
+      dtr=1/(ehigh-efl)
+   else
+      dtr=0
+   endif
 
    !--integrate over panel using lobatto quadrature.
+   do isub=1,nsub
+      if (isub.eq.nsub) then
+         tsh=1
+      else
+         r=rl(izm,ilm)*(rh(izm,ilm)/rl(izm,ilm))**(real(isub,kr)/nsub)
+         tsh=(r-rl(izm,ilm))/(rh(izm,ilm)-rl(izm,ilm))
+      endif
+      aq=elow+(ehi-elow)*(tsh+tsl)/2
+      bq=(ehi-elow)*(tsh-tsl)/2
+      tsl=tsh
    do iq=1,nq
       if (nq.eq.2) then
          eq=aq+bq*qp2(iq)
          wq=bq*qw2(iq)
+      else if (nq.eq.3) then
+         eq=aq+bq*qp3(iq)
+         wq=bq*qw3(iq)
       else if (nq.eq.6) then
          eq=aq+bq*qp6(iq)
          wq=bq*qw6(iq)
@@ -6029,6 +6259,32 @@ contains
       eq=sigfig(eq,9,0)
       t1=(eq-elow)/(ehi-elow)
 
+      !--weighting flux at the quadrature point
+      ew=eq
+      if (ew.gt.ehigh) ew=ehigh
+      if (ew.lt.efl) ew=efl
+      tr=(ew-efl)*dtr
+      if (lwx) then
+         wq0=wtq(ew)
+      else
+         wq0=wlo+(whi-wlo)*tr
+      endif
+      do il=1,nl
+         do iz=1,nz
+            if (lr(iz,il)) then
+               r=rl(iz,il)+(rh(iz,il)-rl(iz,il))*tr
+               if (il.eq.1) then
+                  fq(iz,il)=wq0/r
+               else
+                  fq(iz,il)=fq(iz,il-1)/r
+               endif
+            else
+               fq(iz,il)=flst(iz,il)+(ftmp(iz,il)-flst(iz,il))*t1
+            endif
+            ans(il,iz,1)=ans(il,iz,1)+fq(iz,il)*wq
+         enddo
+      enddo
+
       !--retrieve the feed function at the quadrature point.
       !--first point was last point of previous panel.
       if (iq.gt.1) then
@@ -6037,13 +6293,17 @@ contains
       endif
 
       !--accumulate the ng*nl*nz integrals simultaneously.
-      !--assuming that the reaction rate is linear across the panel.
+      !--cross section linear across the panel and the weighting flux
+      !--above, with the same quadrature as the group flux; lanl took
+      !--the reaction rate linear, a trapezoid for mf3 (nq=2): errors
+      !--of 1-15 % on steep weights (vitamin-e fusion peak, fission tail
+      !--at thresholds) (DLA, IAEA, 3 Dec 2026)
       if (iglo.eq.0) iglo=ig1
       do iz=1,nz
          do il=1,nl
-            a=stmp(iz,il)*ftmp(iz,il)
-            b=slst(iz,il)*flst(iz,il)
-            rr=b+(a-b)*t1
+            a=slst(iz,il)+(stmp(iz,il)-slst(iz,il))*t1
+            b=fq(iz,il)
+            rr=a*b
             rr=rr*wq
             do ig=1,ng1
                if (ff(il,ig).ne.zero) then
@@ -6070,6 +6330,7 @@ contains
             enddo
          enddo
       enddo
+   enddo
    enddo
 
    !--remove partial thermal group.
@@ -6103,6 +6364,7 @@ contains
    if (enext.le.ehi) enext=rndoff*ehi
    nq=nqp+2
    if (nq.gt.10) nq=10
+   if (nq.lt.3) nq=3
    return
    end subroutine panel
 
@@ -6671,7 +6933,7 @@ contains
    integer::idis,nl,nz
    real(kr)::e,enext,sig(nz,nl)
    ! internals
-   integer::nsig,mf,mt,nb,nw,i,il,iz,mtt,nskip,nfs,jfs
+   integer::nsig,mf,mt,nb,nw,i,il,iz,mtt,nskip,nfs,jfs,nrs
    real(kr)::en,s
    character(60)::strng
    real(kr),parameter::emin=1.e-5_kr
@@ -6798,6 +7060,14 @@ contains
    else
       ! other reactions
       call gety1(e,enext,idis,s,nsig,sigma)
+      ! below a first point with nonzero sigma (threshold jump), gety1
+      ! returns enext just below it without idis: flag the jump so that
+      ! panel does not spread it over the panel below the threshold
+      ! (DLA, IAEA, 3 Dec 2026)
+      if (s.eq.zero.and.idis.eq.0) then
+         nrs=nint(sigma(5))
+         if (enext.lt.sigma(7+2*nrs).and.sigma(8+2*nrs).ne.zero) idis=1
+      endif
       do il=1,nl
          do iz=1,nz
             sig(iz,il)=s
@@ -8034,7 +8304,9 @@ contains
    ! force unit base interpolation for smoother scattering source
    if (int.eq.2) int=22
    jj=jjss(iss)
-   do 230 ie=1,nne
+   ! last panel is (nne-1,nne): jloss(jj+nne) is past the subsection
+   ! (not set, saved value of an earlier section) (DLA, IAEA, 3 Dec 2026)
+   do 230 ie=1,nne-1
       jlo=jloss(jj+ie-1)
       jhi=jloss(jj+ie)
       if (ed.ge.ddmf6(jlo+1)*(1-small).and.&
@@ -8268,6 +8540,16 @@ contains
       write(strng,'(''mt='',i3,'' e='',1p,e10.3,'' lab sum='',0p,f6.3)')&
         mth,c(inow+1),sum
       call mess('cm2lab','lab normalization problem ',strng)
+   endif
+   ! renormalize the lab distribution: the cm one is normalized and the
+   ! deficit is numerical (first energies above threshold, very high
+   ! e); the yield was lost in the matrices (DLA, IAEA, 3 Dec 2026)
+   if (sum.gt.zero.and.abs(sum-1).gt.eps) then
+      do i=jnow+6,lnow-1,nl+1
+         do l=1,nl
+            c(i+l)=c(i+l)/sum
+         enddo
+      enddo
    endif
 
    !--linearization and conversion complete.
@@ -9403,22 +9685,30 @@ contains
      .2031674267e0_kr,.2334925365e0_kr,.2491470458e0_kr,&
      .2491470458e0_kr,.2334925365e0_kr,.2031674267e0_kr,&
      .1600783285e0_kr,.1069393260e0_kr,.0471753364e0_kr/)
+   ! modified (DLA, IAEA, 30 Nov 2026): 20-point nodes and weights to
+   ! full precision (the lanl values had 7 digits)
    real(kr),dimension(20),parameter::qp20=(/&
-     -.9931286e0_kr,-.9639719e0_kr,-.9122344e0_kr,&
-     -.839117e0_kr,-.7463319e0_kr,-.6360537e0_kr,&
-     -.510867e0_kr,-.3737061e0_kr,-.2277859e0_kr,&
-     -.0765265e0_kr,.0765265e0_kr,.2277859e0_kr,&
-     .3737061e0_kr,.5108670e0_kr,.6360537e0_kr,&
-     .7463319e0_kr,.8391170e0_kr,.9122344e0_kr,&
-     .9639719e0_kr,.9931286e0_kr/)
+     -9.9312859918509500e-01_kr,-9.6397192727791381e-01_kr,&
+     -9.1223442825132595e-01_kr,-8.3911697182221878e-01_kr,&
+     -7.4633190646015080e-01_kr,-6.3605368072651502e-01_kr,&
+     -5.1086700195082713e-01_kr,-3.7370608871541955e-01_kr,&
+     -2.2778585114164507e-01_kr,-7.6526521133497338e-02_kr,&
+     7.6526521133497338e-02_kr,2.2778585114164507e-01_kr,&
+     3.7370608871541955e-01_kr,5.1086700195082713e-01_kr,&
+     6.3605368072651502e-01_kr,7.4633190646015080e-01_kr,&
+     8.3911697182221878e-01_kr,9.1223442825132595e-01_kr,&
+     9.6397192727791381e-01_kr,9.9312859918509500e-01_kr/)
    real(kr),dimension(20),parameter::qw20=(/&
-     .0176140e0_kr,.0406014e0_kr,.0626720e0_kr,&
-     .0832767e0_kr,.1019301e0_kr,.1181945e0_kr,&
-     .1316886e0_kr,.1420961e0_kr,.1491730e0_kr,&
-     .1527534e0_kr,.1527534e0_kr,.1491730e0_kr,&
-     .1420961e0_kr,.1316886e0_kr,.1181945e0_kr,&
-     .1019301e0_kr,.0832767e0_kr,.0626720e0_kr,&
-     .0406014e0_kr,.0176140e0_kr/)
+     1.7614007139150893e-02_kr,4.0601429800386446e-02_kr,&
+     6.2672048334108790e-02_kr,8.3276741576704713e-02_kr,&
+     1.0193011981724071e-01_kr,1.1819453196151861e-01_kr,&
+     1.3168863844917689e-01_kr,1.4209610931838240e-01_kr,&
+     1.4917298647260424e-01_kr,1.5275338713072628e-01_kr,&
+     1.5275338713072628e-01_kr,1.4917298647260424e-01_kr,&
+     1.4209610931838240e-01_kr,1.3168863844917689e-01_kr,&
+     1.1819453196151861e-01_kr,1.0193011981724071e-01_kr,&
+     8.3276741576704713e-02_kr,6.2672048334108790e-02_kr,&
+     4.0601429800386446e-02_kr,1.7614007139150893e-02_kr/)
    real(kr),parameter::fm=1.e-12_kr
    real(kr),parameter::emax=1.e10_kr
    real(kr),parameter::small=1.e-10_kr
@@ -9511,15 +9801,18 @@ contains
      whi.ge.wmax) go to 464
 
    !--integrate between wlo and whi using gaussian quadrature
+   ! modified (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026): the
+   ! number of points is set by the polynomial degree of the integrand
+   ! (npo), not scaled with the width of the sub-interval: a sub-
+   ! interval cut by a group boundary near mu=1, where forward-peaked
+   ! distributions have their weight, was integrated with 4 points
+   ! (degree 7) for a degree-20 Legendre series.  MT251 of FENDL-3.2d
+   ! (vitj211) was up to 2.7 % low at 20-55 MeV; elastic matrices
+   ! were affected too.
    aa=(whi+wlo)/2
    b=(whi-wlo)/2
-   nqp=int(npo*2*b)
    wqp=0
-   if (nqp.gt.npo) nqp=npo
-   if (nqp.le.8) nqp=4
-   if (nqp.gt.8.and.nqp.le.12) nqp=8
-   if (nqp.gt.12.and.nqp.le.16) nqp=12
-   if (nqp.gt.16) nqp=20
+   nqp=nqp0
    do il=1,nl
       flt(il)=0
    enddo
@@ -9819,9 +10112,19 @@ contains
    endif
 
    !--no.  slide raw high energy data into low energy positions.
+   ! modified (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026): the
+   ! coefficients above nhi are set to zero.  They kept the values of
+   ! the previous energy, and the interpolation uses up to
+   ! max(nlo,nhi) coefficients, so when an energy needs fewer
+   ! coefficients than the one below it, stale higher orders were
+   ! interpolated (FENDL-3.2d Be-9 at 550-620 keV: P2 -0.009 instead
+   ! of 0, mu-bar +0.5 %).
   210 continue
    do i=1,nhi
       flo(i)=fhi(i)
+   enddo
+   do i=nhi+1,mxlg
+      flo(i)=0
    enddo
    nlo=nhi
    elo=ehi
@@ -10257,8 +10560,23 @@ contains
    endif
    aed(1,ig)=1
    enext=egn(ig+1)
+
+   !--end the panel at the next bragg edge inside the group
+   !  modified (W. Zywiec, NJOY2016 PR #430, 26 Nov 2026): getaed
+   !  returned the group upper boundary and nq=0, so panel evaluated the
+   !  legendre coefficients only at the panel end points (group mean
+   !  cosine off by up to 1.5e-2 in groups with bragg edges)
+   if (jbrag.ne.0) then
+      if (ib.le.jbrag) then
+         if (aes(ib).lt.enext) enext=aes(ib)
+      endif
+   endif
    idis=1
-   nq=0
+
+   !--the legendre coefficients vary as p(1-2*ebrag/e) between
+   !--edges: use the 10-point lobatto rule in panel
+   !  (W. Zywiec, NJOY2016 PR #430, 26 Nov 2026)
+   nq=8
    return
    end subroutine getaed
 
@@ -10607,6 +10925,21 @@ contains
 
    !--integrate for fl in desired system
   300 continue
+   ! modified (DLA, IAEA, dlopezaldama@gmail.com, 30 Nov 2026):
+   ! tabulated distributions (mf4 ltt=2, mf6 lang>10) are integrated
+   ! panel by panel (tableg); one 64-point rule over [-1,1] did not
+   ! resolve forward-peaked tables (U-238 at 50 MeV: a1 +1.1e-3,
+   ! norm +1.1e-3).
+   if (ltt.eq.2.or.lang.gt.2) then
+      intn=0
+      nmu=0
+      if (lang.gt.2) then
+         nmu=n2h
+         intn=l1h-10
+      endif
+      call tableg(fl,nl,lcd,lct,c,lang,nmu,intn)
+      go to 395
+   endif
    do il=1,nl
       fl(il)=0
    enddo
@@ -10718,6 +11051,7 @@ contains
 
    !--reduce number of significant figures
    !--and count number of coefficients required
+  395 continue
    nlz=1
    do il=2,nl
       j=nint(fl(il)/toler)
@@ -10727,6 +11061,140 @@ contains
    nl=nlz
    return
    end subroutine getco
+
+   subroutine tableg(fl,nl,lcd,lct,c,lang,nmu,intn)
+   !-------------------------------------------------------------------
+   ! Legendre coefficients fl(l+1) = int f(mu) P_l(x) dmu / int f dmu
+   ! of a tabulated angular distribution, integrated panel by panel with
+   ! Gauss-Legendre (n >= 16 points per panel, exact for histogram and
+   ! lin-lin panels when x=mu; x = mu_lab for cm data wanted in the
+   ! lab system).  c holds an mf4 tab1 record (lang<=2) or an mf6
+   ! lang>10 list of nmu (mu,f) pairs with law intn.
+   ! (DLA, IAEA, 30 Nov 2026)
+   !-------------------------------------------------------------------
+   use util    ! provides error,mess
+   use endf    ! provides terp1
+   use mathm   ! provides legndr
+   ! externals
+   integer::nl,lcd,lct,lang,nmu,intn
+   real(kr)::fl(*),c(*)
+   ! internals
+   integer::nr,np,ip,ir,law,iq,il,ix,nq,l
+   real(kr)::x1,x2,y1,y2,hw,cw,xx,yy,xn,ww
+   real(kr)::p(65),fn
+   real(kr),save::xq(40),wq(40)
+   integer,save::nqs=0
+   integer,save::nmsg=0
+   character(60)::strng
+   real(kr),parameter::tnorm=1.e-3_kr
+   real(kr),parameter::zero=0
+
+   if (lcd.eq.2.and.lct.eq.1)&
+     call error('tableg','lab to cm conversion not coded.',' ')
+   nq=max(16,(nl+3)/2)
+   if (nq.gt.40) nq=40
+   if (nq.ne.nqs) then
+      call gauleg(nq,xq,wq)
+      nqs=nq
+   endif
+   l=nl-1
+   do il=1,nl
+      fl(il)=0
+   enddo
+   if (lang.gt.2) then
+      nr=0
+      np=nmu
+      ix=5
+   else
+      nr=nint(c(5))
+      np=nint(c(6))
+      ix=5+2*nr
+   endif
+   ir=1
+   do ip=1,np-1
+      x1=c(ix+2*ip)
+      y1=c(ix+2*ip+1)
+      x2=c(ix+2*ip+2)
+      y2=c(ix+2*ip+3)
+      if (x2.le.x1) cycle
+      if (lang.gt.2) then
+         law=intn
+      else
+         do while (ir.lt.nr.and.ip+1.gt.nint(c(5+2*ir)))
+            ir=ir+1
+         enddo
+         law=nint(c(6+2*ir))
+      endif
+      hw=(x2-x1)/2
+      cw=(x2+x1)/2
+      do iq=1,nq
+         xx=cw+hw*xq(iq)
+         ww=hw*wq(iq)
+         if (law.eq.1) then
+            yy=y1
+         else
+            call terp1(x1,y1,x2,y2,xx,yy,law)
+         endif
+         xn=xx
+         if (lcd.eq.1.and.lct.eq.2) xn=(1+awr*xx)/sqrt(1+awr*awr+2*awr*xx)
+         call legndr(xn,p,l)
+         do il=1,nl
+            fl(il)=fl(il)+ww*yy*p(il)
+         enddo
+      enddo
+   enddo
+   !--normalize (ENDF-6: f is normalized); a deviation above 1.e-3
+   !--is reported (first 10 cases)
+   if (fl(1).gt.zero) then
+      if (abs(fl(1)-1).gt.tnorm.and.nmsg.lt.10) then
+         nmsg=nmsg+1
+         write(strng,'(''int f dmu ='',1p,e12.5,'' at e='',e12.5,&
+           &'' renormalized'')') fl(1),c(2)
+         call mess('tableg',strng,' ')
+      endif
+      fn=fl(1)
+      do il=1,nl
+         fl(il)=fl(il)/fn
+      enddo
+   endif
+   return
+   end subroutine tableg
+
+   subroutine gauleg(n,x,w)
+   !-------------------------------------------------------------------
+   ! Gauss-Legendre nodes and weights on [-1,1] (DLA, IAEA, 30 Nov 2026)
+   !-------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   integer::n
+   real(kr)::x(n),w(n)
+   ! internals
+   integer::i,j,m,it
+   real(kr)::z,z1,p1,p2,p3,pp
+
+   m=(n+1)/2
+   do i=1,m
+      z=cos(pi*(i-0.25e0_kr)/(n+0.5e0_kr))
+      do it=1,100
+         p1=1
+         p2=0
+         do j=1,n
+            p3=p2
+            p2=p1
+            p1=((2*j-1)*z*p2-(j-1)*p3)/j
+         enddo
+         pp=n*(z*p1-p2)/(z*z-1)
+         z1=z
+         z=z1-p1/pp
+         if (abs(z-z1).le.1.e-15_kr) exit
+      enddo
+      x(i)=-z
+      x(n+1-i)=z
+      w(i)=2/((1-z*z)*pp*pp)
+      w(n+1-i)=w(i)
+   enddo
+   return
+   end subroutine gauleg
 
    subroutine getgyl(ed,enext,idis,gyl,eyl,nyl,matd,mfd,mtd,nin)
    !-------------------------------------------------------------------

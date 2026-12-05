@@ -676,7 +676,11 @@ contains
                nfg=ia(loc)
                nlg=ia(loc+n1d)
                nw=nlg-nfg+1
-               if (nwds+nw.ge.maxw) then
+               ! a vector of maxw words or more is written alone, without
+               ! the empty 7d record written before it when it was the
+               ! first vector (format: blocks of whole vectors, length
+               ! within maxw) (DLA, IAEA, 4 Dec 2026)
+               if (nwds+nw.ge.maxw.and.nwds.gt.0) then
                   irec3=irec3+1
                   read(nscrt3) (a(ivdat+i-1),i=1,nwds)
                   irec=irec+1
@@ -921,7 +925,12 @@ contains
    integer::nnmat,iref,mz,nl,ng,max,ig,loc,n1d,ihmatc
    real(kr)::temp,awr,sec
    character(60)::strng
-   integer,parameter::nbmax=2000
+   ! the gendf mf1/mt451 record (title, sigma0 values, neutron and
+   ! gamma group bounds) is read into b: nbmax 2000 -> 20000 for up to
+   ! 9999 groups (with 2000, 2500 groups wrote past b and stopped with
+   ! a segmentation fault); lst1io checks the length (DLA, IAEA,
+   ! 4 Dec 2026)
+   integer,parameter::nbmax=20000
    real(kr)::b(nbmax)
    real(kr)::sigz(15)
    integer::noned(15),ntwod(15)
@@ -1074,7 +1083,7 @@ contains
    nz=l2h
    ntw=n2h
    nsh=1
-   call lst1io(nin,0,0,b(ll),nb,nw,nbmax)
+   call lst1io(nin,0,0,b(ll),nb,nw,nbmax-ll+1)
    temp=c1h
    nnmat=nnmat+1
    nsigz=nz
@@ -1099,7 +1108,7 @@ contains
       enddo
    else
       ntw=n2h
-      call lst1io(nin,0,0,b(ll),nb,nw,nbmax)
+      call lst1io(nin,0,0,b(ll),nb,nw,nbmax-ll+1)
       temp=c1h
    endif
 
@@ -1473,7 +1482,9 @@ contains
    if (mt.eq.739) write(strng,'(''dcn'')')
    if (mt.ge.740.and.mt.lt.750) write(strng,'(''t0'',i1)') mt-740
    if (mt.ge.750.and.mt.lt.759) write(strng,'(''t'',i2)') mt-740
-   if (mt.eq.759) write(strng,'(''tcd'')')
+   !--triton continuum: 'tcn' as pcn, dcn, hcn, acn (was 'tcd')
+   !  (DLA, IAEA, 4 Dec 2026)
+   if (mt.eq.759) write(strng,'(''tcn'')')
    if (mt.ge.760.and.mt.lt.770) write(strng,'(''h0'',i1)') mt-760
    if (mt.ge.770.and.mt.lt.779) write(strng,'(''h'',i2)') mt-760
    if (mt.eq.779) write(strng,'(''hcn'')')
@@ -1493,7 +1504,8 @@ contains
    if (mt.eq.699) write(strng,'(''dcn'')')
    if (mt.ge.700.and.mt.lt.710) write(strng,'(''t0'',i1)') mt-700
    if (mt.ge.710.and.mt.lt.749) write(strng,'(''t'',i2)') mt-700
-   if (mt.eq.749) write(strng,'(''tcd'')')
+   !--triton continuum: 'tcn' (was 'tcd') (DLA, IAEA, 4 Dec 2026)
+   if (mt.eq.749) write(strng,'(''tcn'')')
    if (mt.ge.750.and.mt.lt.760) write(strng,'(''h0'',i1)') mt-750
    if (mt.ge.760.and.mt.lt.799) write(strng,'(''h'',i2)') mt-750
    if (mt.eq.799) write(strng,'(''hcn'')')
@@ -1843,7 +1855,9 @@ contains
    do i=1,n1d
       loc=ivcon-1+mult*n1d+i
       nw=ia(loc+n1d)-ia(loc)+1
-      if (nwds+nw.ge.maxw) then
+      ! no empty record before a first vector of maxw words or more
+      ! (DLA, IAEA, 4 Dec 2026)
+      if (nwds+nw.ge.maxw.and.nwds.gt.0) then
          irec3=irec3+1
          write(nscrt3) (a(ivnow+j-1),j=1,nwds)
          ivnow=ivnow+nwds
@@ -2138,6 +2152,7 @@ contains
    integer::kp,jp,np,noloc,j
    integer,parameter::maxb=30000
    real(kr)::b(maxb)
+   real(kr),parameter::stolc=1.e-5_kr
 
    !--loop over records on input tape
    ng2z=0
@@ -2206,12 +2221,39 @@ contains
          call moreio(iref,0,0,b(loc),nb,nw)
          loc=loc+nw
       enddo
+      ! reference constant spectrum (ig=0 record, read after the ig=0
+      ! record of this submaterial): store the difference (see comment
+      ! at 135) (DLA, IAEA, 3 Dec 2026)
+      if (igr.eq.0) then
+         do ik=1,ng2r
+            jg2=noutg-ig2lor-ik+2
+            a(icdat-1+jg2)=a(icdat-1+jg2)-b(idref+lz+nz*(ik-1))
+            if (abs(a(icdat-1+jg2)).lt.stolc*abs(b(idref+lz+nz*(ik-1))))&
+              a(icdat-1+jg2)=0
+         enddo
+      endif
    endif
 
    !--store constant sub-block if present
    if (ig.eq.0) go to 135
    if (ig2lo.eq.0) go to 140
    go to 145
+   ! constant sub-block (10d record): spectrum (ig=0 record, here) and
+   ! production (ig2lo=0 records, at 140).  Their product gives the
+   ! matrix elements of the jconst lowest source groups.  As for the
+   ! vectors and the matrix sub-blocks (145-240), the submaterials other
+   ! than the reference one (first temperature, infinite dilution) store
+   ! the difference from the reference, word by word, for both spectrum
+   ! and production (MATXS format, applied literally: the reader adds
+   ! the differences to the reference spectrum and production and then
+   ! multiplies); differences below stolc=1e-5 of the reference value
+   ! are set to zero (below the 6-digit MATXS precision of the reference
+   ! value; groupr writes the spectrum of each sigma0 with last-digit
+   ! differences, up to 4e-6).  LANL NJOY2016 stored the shielded
+   ! values as they are (no difference).  TRANSX does not use these
+   ! quantities (only the infinite-dilution constant sub-block; shielded
+   ! fission comes from the nftot vectors).  E.g. FENDL-3.2d U-234 nftot
+   ! at sigma0=1e4,3e3,1e3 (DLA, IAEA, 3 Dec 2026)
   135 do ik=1,ng2
       jg2=noutg-ig2lo-ik+2
       ! modified (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com)
@@ -2221,6 +2263,13 @@ contains
   140 jconst=ig
    jg1=ning+1-ig
    a(icdat-1+noutg+jg1)=b(irinp+lz+nz+iz-1)
+   ! difference from the reference production (see comment at 135)
+   ! (DLA, IAEA, 3 Dec 2026)
+   if (iref.ne.0.and.igr.eq.ig.and.ig2lor.eq.0) then
+      a(icdat-1+noutg+jg1)=a(icdat-1+noutg+jg1)-b(idref+lz+nz)
+      if (abs(a(icdat-1+noutg+jg1)).lt.stolc*abs(b(idref+lz+nz)))&
+        a(icdat-1+noutg+jg1)=0
+   endif
    go to 240
 
    !--store matrix sub-blocks
@@ -2351,6 +2400,10 @@ contains
    if (nin.lt.0) go to 140
    call contio(nin,0,0,a,nb1,nw1)
    nw=6+n1h
+   ! record longer than the array: stop instead of writing past it
+   ! (DLA, IAEA, 4 Dec 2026)
+   if (nw.gt.namax) call error('lst1io',&
+     'mf1/mt451 record longer than the storage (too many groups)',' ')
    ng=l1h
    if (ng.eq.0) ng=l2h
    if (ntw.eq.0) go to 130

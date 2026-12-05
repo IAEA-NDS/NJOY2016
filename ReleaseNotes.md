@@ -1,6 +1,133 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 5 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 05Dec26. Multigroup
+branch GROUPR, GAMINR and MATXSR; RECONR and BROADR review.  Bug fixes, no new options.
+
+This update fixes the following issues (all of them are also in LANL NJOY2016.80):
+  - GROUPR (panel, getwtf): the weighting flux is evaluated at the quadrature points with its own law (TAB1
+    interpolation law, analytic weights directly) instead of linear between the panel ends; Bondarenko
+    self-shielded fluxes rebuilt from W(E) and the flux ratios, linear in E between the PENDF points; group flux
+    and reaction rate with the same quadrature (at least Simpson); analytic weights stepped so that the weight is
+    linear within 1e-4 over a panel.  Shielded groups up to 1.3e-3, P1 fluxes at sigma0=0.1 up to 2.8 % and
+    fluxes on the flanks of the VITAMIN-E fusion peak up to 10 % were off; now ~1e-6 of exact group integrals.
+  - GROUPR: getmf6 panel search read one entry past the subsection; getsig first TAB1 point with nonzero cross
+    section flagged as a discontinuity; cm2lab LAB distribution renormalized to the CM sum.
+  - GAMINR (gpanel, gtflx): weight at the quadrature points with its TAB1 law, steps limited, the same quadrature
+    for flux and reaction rate, integration from the panel bounds; iwt=3 weight extended from 1 keV-30 MeV to
+    10 eV-60 MeV (zero outside before).
+  - MATXSR: constant sub-block (10d) of the non-reference submaterials stored as differences from the reference
+    (MATXS format); no empty 7d/9d record before a first vector or band of maxw words or more; nbmax 2000 -> 20000
+    (up to 9999 groups) with a length check in lst1io; triton continuum MT749/759 named 'tcn' (was 'tcd').
+  - RECONR: double read at a buffer start in emerge and in the SAMMY MF4 output (section shifted or end of file);
+    lunion end flag when the last grid point is dropped; csmlbw2 g/h update energy per section.  UTIL loada/finda:
+    error if a record does not fit in the buffer.
+  - BROADR: bsigma panel search also downward (broadened cross sections were off by up to 1 % at single points,
+    U-238 MT102 12-17 keV; now within ~1e-6 of the exact Doppler integral); tt1old reset only at the first output
+    point (was every page); thinb keeps the last point written across pages.
+  - Reference tapes of tests 02, 03, 04, 07, 10, 11, 15, 16, 17, 20, 21, 24, 26, 30, 31, 32, 35, 40, 42, 46, 47,
+    55, 63, 65, 69, 73, 75 and 86 updated (numbers changed); all other tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 3 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 03Dec26. ERRORR
+MF32 sensitivities, Doppler option and MF34 il0=2; MODER and COVR for the new ERRORR tapes.
+
+This update fixes the following issues and adds the following options:
+  - ERRORR covariance sections taken from the tape, not from the MF1/MT451 dictionary (warnings for the
+    differences); SLBW (LRF=1) cross sections in rpendf for LCOMP=1/2.
+  - ERRORR MF32 sensitivities: group averages of the ERRORJ derivatives (first point lost, end weights exchanged,
+    groups without points), step and grid of the resonance-energy derivative, integration of the SAMMY derivatives,
+    scattering radius (NLS from MF2, APL restored, only AP perturbed for LRF=1/2, no division by DAP, reset per
+    range).  The issues are also in LANL NJOY2016.80.
+  - ERRORR new card 3 entries ndop, npg (default 0 = previous results): MF32 sensitivities Doppler broadened to
+    tempin with the broadr kernel up to the top of the resolved range.
+  - ERRORR MF34 il0=2 (card 7, 10th entry): covariance of sigma*a_l (MF33, MF32 and the MF34 (0,l) and (l,l1)
+    blocks combined on the union grid), MF3/MF34 MT295 (MT2) or MT296 (MT51); two chained runs (mfcov=33, then
+    mfcov=34 with the first tape on nin).  With il0=2 MT291/292 also carry l=0.  il0=0 and il0=1 unchanged.
+  - ERRORR union-group averages from the PENDF with Gauss-Legendre panels (the trapezoid was ~1 % high on the iwt=6
+    tail above 14 MeV) and the flux below the threshold of the first reaction from the weight function.  Also in
+    LANL NJOY2016.80.
+  - MODER: ERRORR MF34 sections with several blocks and MF3 MT291-298 with several lists; ERRORR MF40 tapes in the
+    current and the MF10/MF40 layouts, both directions.
+  - COVR: ERRORR il0=2 tapes (MT291-294 with l=0, MT295-298 sigma*a_l).
+  - Reference tapes of tests 04, 05, 15, 16, 17 and 20 updated (numbers changed); all other tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 1 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 01Dec26. ERRORR
+covariance processing (MF31, MF32+MF33, MF34, MF35, MF40), COVR, GROUPR angular distributions, SAMM, new MATHM
+routine eigsym, and two LANL pull requests (W. Zywiec).
+
+LANL pull requests taken unchanged (author W. Zywiec, njoy/NJOY2016):
+  - [#429](https://github.com/njoy/NJOY2016/pull/429) THERMR (rdelas): the nearest coherent elastic temperature is
+    used; every MF7/MT2 table within temp/1000+5 K was accepted and the last one read was kept; error when the
+    nearest one is outside that tolerance.
+  - [#430](https://github.com/njoy/NJOY2016/pull/430) GROUPR (getaed): coherent elastic angular data integrated
+    across the Bragg edges inside a group (10-point Lobatto rule); the group mean cosine was off by up to 1.5e-2.
+
+This update fixes the following issues and adds the following options:
+  - GROUPR (getdis, getco, getfle): Gauss points of the elastic/discrete feed functions not reduced with the width
+    of the cosine sub-intervals; tabulated angular distributions converted panel by panel (new routine tableg) and
+    normalized; stale Legendre coefficients when their number decreases with energy.  MT251 at 34-55 MeV was up to
+    2.7 % low (FENDL-3.2d), elastic matrix P1-P6 up to 3.4e-2.  The three issues are also in LANL NJOY2016.80.
+  - ERRORR MF34: MT251 covariance with the mean from MF4 and the PENDF (sigma_el*phi weighting) or the GENDF; new
+    card 7 entries ireg (8th), mt34 (9th, MF34/MT51 -> MT254) and il0 (10th, L=0 blocks; il0=2 not coded yet);
+    legord (4th) > 1 adds the lab Legendre moments a_l and their joint covariance (MF3 and MF34 MT291, MT292 for
+    MT51).  Defaults give the previous results.
+  - ERRORR covariance checks for every mfcov: negative variances, |r|>1 and eigenvalues of the correlation matrix
+    (MATHM eigsym; invalid below -1e-3 of the largest eigenvalue), reported; with ireg=1 an invalid diagonal block is
+    regularized, R' = (R + delta I)/(1 + delta), a valid matrix but not a corrected evaluation.
+  - ERRORR MF31: nu-bar weighted with sigma_f*phi (it was phi); no GENDF tape required (nu-bar from MF1 and the
+    PENDF); spontaneous fission printed only.
+  - ERRORR MF32+MF33: total/partial terms of MT1, SAMMY cross-reaction matrices, explicit MT1, MT1 derived from the
+    MF33 partials when missing; relative covariances divided by sigma*sigma' without the 1e-20 clamp.  At tempin
+    the MF32 relative covariances are the 0 K ones in both resonance methods (errorj: 0 K sensitivities were
+    divided by the cross sections at tempin; sammy: the MF3 background was missing from the denominator, also at
+    0 K, and the groups at the range limits used an approximation); message where Doppler broadening matters.
+  - ERRORR MF35: no 1e-20 clamp, chi at efmean, zero-sum test, spectra from MF6 (LAW=1, LAW=7), absolute values
+    written down to 1e-38.  MF40: several subsections and products per MT.
+  - COVR: MF40 products, MF34 MT254 and MT291-299, eigenvalue checks and warnings, mean of mu-bar and a_l on a
+    linear scale.
+  - SAMM: bigeta precision (LANL fix #415 used a single-precision literal); background R-matrix (LRF=7, KBK>0).
+  - Reference tapes of tests 02, 04, 11, 15, 16, 17, 18, 20, 27, 30, 34, 46, 47, 65 and 88 updated (numbers changed);
+    all other tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 28 November 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 28Nov26. ACER changes
+(acefc: products given with MF6 LAW=6, mean laboratory energies of LEP=1 data; acer: new input option no61).
+
+This update fixes the following issues:
+  - ACER (acefc, acelcp, heating of MF6 LAW=6 products): the mean laboratory energy of a phase-space product was
+    integrated over the laboratory cosine with 11 points. When the product goes into a forward cone this integration
+    fails, and the heating jumps when the edge of the cone crosses a grid point (d+H-3 MT51 triton: heating number times
+    total cross section 1.072 -> 0.924 MeV-b between 8.6 and 9 MeV). It is now the exact value, <E_lab> = E_cm + <E'>
+    (isotropic emission in the centre of mass), with <E'> from the x-table written to the ACE file. The same code is in
+    LANL NJOY2016.80. A message is given when NPSX is outside 3-5, the range for which ENDF-102 (Section 6.2.8) defines
+    the phase-space law.
+  - ACER (acefc, acelf6 and acelcp, MF6 LAW=6 two-step reactions): every LAW=6 product was written as ACE law 66, with
+    the maximum energy from the whole available energy. For a two-step reaction (APSX < AWR+AWI) ENDF-102 (Section 6.2.8)
+    gives the phase-space particles only the fraction (M-APSX)/M of it (M = AWR+AWI), which ACE law 66 cannot carry (the
+    transport code computes the maximum energy with its own formula). Such products, and those with NPSX outside 3-5
+    (n=2 as a delta at the maximum energy), are now written as law 67 in the laboratory system (isotropic phase space in
+    the centre of mass, Newtonian transformation with the incident and product masses), with an angular-distribution
+    entry for the product, and their heating uses the same energy. ENDF/B-VIII.1 and JEFF-4.0 d+H-3 MT51: mean proton
+    energy 0.691 MeV at 6 MeV instead of 1.381 MeV; mean energy of the tables within 1.2e-5 of the exact value. One-step
+    reactions with NPSX = 3-5 (n+H-2 MT16, p+H-2 MT28, p+He-3) keep law 66.
+  - ACER (acefc, aveep, ef0int, IAEA routine): for LEP=1 (histogram in the outgoing energy) the upper end of each energy
+    interval used the cosine of the next point; the ENDF-6 rule for INT=1 (y = y(i) for x(i) <= x < x(i+1)) gives the
+    value of the lower point. Production heating of MF6 LAW=1, LEP=1 data in the centre of mass changes by 1e-6 to 1e-4
+    (tests 14, 55 and 71: largest change 1.6e-4 in test 14; their reference tapes are updated, all other tests are
+    unchanged).
+
+New input option:
+  - ACER card 6, no61 (sixth entry after newfor, iopp, ismooth, no7, icpel; default 0 = as NJOY2016): MF6 LAW=1 data in
+    the centre of mass with Legendre (LANG=1) or tabulated (LANG>=11) angular distributions, written as ACE law 61 by
+    default, are written as law 67 in the laboratory system. no61=1: for incident charged particles (production blocks
+    and the outgoing particle of the incident type); no61=2: also the charged products of incident neutrons. Outgoing
+    neutrons are never converted. The mean energy of the tables agrees with the exact value within 1e-6 to 6e-4. The
+    option is echoed only when it is not 0; with no61=0 the ACE files are identical to those of vers 14Nov26 except for
+    the changes above.
+
 ## NJOY2016.80+ (IAEA-NDS, 14 November 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 14Nov26. ACER
 changes (acepa, photo-atomic data; acefc, incident charged particles and generalized yields); BROADR change (MT4 of
