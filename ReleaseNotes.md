@@ -1,6 +1,26 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 6 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 06Dec26. GROUPR
+weighting flux on a union grid.  Bug fix, no new options.
+
+This update fixes the following issue (also in LANL NJOY2016.80):
+  - GROUPR (genflx): the weighting flux table is taken linear between its points, but its grid missed points
+    where the flux is not linear.  The flux calculator (iwt<0, felo-fehi) used the total cross-section grid only
+    (the elastic grid, the steps of the weight function and the group bounds were missing): with VITAMIN-E the
+    Maxwellian/1-E breakpoint at 0.414 eV fell between two PENDF points and the infinite-dilution group fluxes
+    were up to 1 % high (0.1 % in the 1/E region), with MT252/MT253 and the elastic matrix of that group off by
+    up to 12 % (FENDL-3.2d W-184, U-238).  The narrow-resonance (Bondarenko) table (iwt>0 with nsigz>1, and above
+    fehi with iwt<0) did not contain the group bounds.  Now the grid is the union of the total and elastic
+    grids, the weight-function steps and the neutron group bounds (computed flux), and of the total grid, the
+    weight-function steps, the unresolved points and the group bounds (narrow-resonance table).  With the flux
+    calculator the infinite-dilution values now agree with iwt>0 to about 3e-5 (FENDL-3.2d, 162 materials, all
+    MF3 reactions and MF6 P0 matrices).  Without the flux calculator the changes are small: MF3 <= 6e-5 for
+    FENDL-3.2d (MT252/MT253 up to 4e-3 at 40-50 MeV), MF6 row sums <= 2e-5.
+  - Reference tapes of tests 02 (tape29), 11 (tape27, tape28) and 47 (tape55) updated (numbers changed, GROUPR
+    with nsigz>1); all other tests unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 5 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 05Dec26. Multigroup
 branch GROUPR, GAMINR and MATXSR; RECONR and BROADR review.  Bug fixes, no new options.
