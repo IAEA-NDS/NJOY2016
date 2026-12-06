@@ -5510,9 +5510,9 @@ contains
    real(kr)::b(*)
    ! internals
    integer::idis,ie,li,iz,lim,k,je,lj,l,il,indx,mt,nscr
-   integer::nl,nw,nb,net2,nin,nalph,nemax,nx,net,ne,net1,nett
+   integer::nl,nw,nb,net2,nin,nalph,nemax,nx,net,ne,net1,nett,kgb
    real(kr)::e,enext,en,ebot,f1,ej,ejp,f2,f3,f4
-   real(kr)::elim,g3,g4,ei,enxt,fac,flag,t,wtf,xc,time
+   real(kr)::elim,g3,g4,ei,enxt,fac,flag,t,wtf,xc,time,eel,ewt
    real(kr)::tt,ss,s1,s2,sigzj,ttt
    real(kr)::alpha(3)
    real(kr),dimension(:),allocatable::fout
@@ -5520,6 +5520,7 @@ contains
    real(kr),dimension(:),allocatable::scr1,scr2
    real(kr),parameter::up=1.001e0_kr
    real(kr),parameter::dn=0.999e0_kr
+   real(kr),parameter::tolgb=1.e-9_kr
    real(kr),parameter::tenth=0.1e0_kr
    real(kr),parameter::sigzmx=1.e10_kr
    real(kr),parameter::etop=1.e10_kr
@@ -5599,13 +5600,33 @@ contains
       enext=felo
       net=0
       ne=0
+      kgb=1
       do while (e.lt.fehi.and.ne.lt.nemax)
          ne=ne+1
          e=enext
          if (e.gt.fehi) e=fehi
          call gety1(e,enext,idis,tt,nscr,scr1)
-         call gety2(e,en,idis,ss,nin,scr2)
-         call getwtf(e,en,idis,0,wtf)
+         call gety2(e,eel,idis,ss,nin,scr2)
+         call getwtf(e,ewt,idis,0,wtf)
+         en=ewt
+         !--union grid of the computed flux (DLA, IAEA, 6 Dec 2026):
+         !--the next point is the nearest of the total and elastic
+         !--grids, the weight-function steps of getwtf (breakpoints and
+         !--steps linear within tolw) and the next neutron group bound.
+         !--the flux is taken linear between these points: with the
+         !--total grid alone, a weight-function breakpoint between two
+         !--pendf points (vitamin-e 0.414 ev) gave group fluxes up to
+         !--1 % high (w-184 group 0.414-0.532 ev of vitj211, mt252 xi
+         !--12 % high) and the 1/e region about 0.1 % high.
+         if (eel.gt.e.and.eel.lt.enext) enext=eel
+         if (ewt.gt.e.and.ewt.lt.enext) enext=ewt
+         do while (kgb.le.ngn+1)
+            if (egn(kgb).gt.e*(1+tolgb)) exit
+            kgb=kgb+1
+         enddo
+         if (kgb.le.ngn+1) then
+            if (egn(kgb).lt.enext) enext=egn(kgb)
+         endif
          li=nx*(ne-1)
          b(li+1)=e
          b(li+2)=tt
@@ -5787,6 +5808,7 @@ contains
 
    !--complete flux using nr approximation
    nett=1
+   kgb=1
    do while (nett.gt.0)
       ie=ie+1
       e=enext
@@ -5795,6 +5817,17 @@ contains
       call gety1(e,en,idis,tt,nscr,scr1)
       if (en.lt.enext) enext=en
       if (en.gt.dn*etop) enext=etop
+      !--the neutron group bounds are points of the nr (bondarenko)
+      !--flux too, with and without the flux calculator: the flux
+      !--is taken linear between the points of this table, also
+      !--across a group bound (DLA, IAEA, 6 Dec 2026).
+      do while (kgb.le.ngn+1)
+         if (egn(kgb).gt.e*(1+tolgb)) exit
+         kgb=kgb+1
+      enddo
+      if (kgb.le.ngn+1) then
+         if (egn(kgb).lt.enext) enext=egn(kgb)
+      endif
       fout(1)=e
       ttt=tt
       do il=1,nl
