@@ -4049,6 +4049,17 @@ contains
       else if (mfcov.eq.31) then
          ! weight sigma_f*phi (DLA, IAEA, 1 Dec 2026)
          b(ic)=cov(ij)*wsf31(jg)*wsf31(ij)
+      else if (mfcov.eq.35) then
+         ! mf35: weights = union group widths (DLA, IAEA, 7 Dec 2026).
+         ! cov is the covariance of the spectrum density (covbin), so
+         ! the covariance of the probabilities of two user groups is
+         ! the sum of cov*dE*dE' over their union groups (exact).  The
+         ! flux weights (of the incident neutron) gave the same only
+         ! when each user group is within one gendf group (colaps flux
+         ! constant per eV); with gendf groups finer than the user
+         ! groups the zero-sum test failed (2.6e-2) and the standard
+         ! deviations changed up to 4 %.
+         b(ic)=cov(ij)*(un(jg+1)-un(jg))*(un(ij+1)-un(ij))
       else
          b(ic)=cov(ij)*flx(jg)*flx(ij)
       endif
@@ -10718,13 +10729,15 @@ contains
    mth=18
    call rdchi(math,b,sig)
    ix=1
+   ! modified (DLA, IAEA, 7 Dec 2026): the union-group chi of colaps is
+   ! the probability of the union group, so the chi of a user group is
+   ! the sum over its union groups (it was their flux-weighted average)
    do ig=1,ngn
       csig(ig,ix)=0
       do jg=1,nunion
          if (egt(jg).lt.egn(ig).or.egt(jg).ge.egn(ig+1)) cycle
-         csig(ig,ix)=csig(ig,ix)+sig(jg)*flux(jg)
+         csig(ig,ix)=csig(ig,ix)+sig(jg)
       enddo
-      csig(ig,ix)=csig(ig,ix)/cflx(ig)
    enddo
    ! modified (DLA, IAEA, 1 Dec 2026): the gendf chi corresponds to
    ! the mf35 subsection only for a groupr mf6/mt18 matrix with efmean
@@ -12702,6 +12715,12 @@ contains
             else
                scr(ibase+ip)=0
             endif
+         else if (mfcov.eq.35) then
+            ! mf35: density averaged over the user groups with the union
+            ! group widths (covcal), same quantity as before (DLA, IAEA,
+            ! 7 Dec 2026)
+            scr(ibase+ip)=cova(igp,ig)/&
+              ((egn(ig+1)-egn(ig))*(egn(igp+1)-egn(igp)))
          else
             scr(ibase+ip)=cova(igp,ig)/(cflx(ig)*cflx(igp))
          endif
@@ -15609,7 +15628,7 @@ contains
    real(kr)::ea3,flxa,xnua,siga,ea1,ea2
    real(kr)::xnub,sigb,flxb,el,er,flux,temp
    real(kr)::eltst,ehtst,ea12,sfnuf,egu,chiu
-   real(kr)::enl,enu,egl,dea,flxu,flxg,chig,enuu
+   real(kr)::enl,enu,egl,dea,flxu,ovl
    integer::nz=1
    integer::nt=1
    integer::ngg=0
@@ -15962,53 +15981,41 @@ contains
    endif
 
    !--translate GROUPR's chi and flux to nunion's group structure
-   ib=0
-   jg=0
-   egu=0
+   ! modified (DLA, IAEA, 7 Dec 2026): each groupr group is shared among
+   ! the union groups it overlaps in proportion to the overlap width
+   ! (chi and flux constant per unit energy within a groupr group), and
+   ! the chi of a union group is its probability (sum of its shares).
+   ! It was chiu/flxu, the chi of the whole groupr group in every union
+   ! group inside it: fssigc then averaged these values with the flux,
+   ! right only when the user groups are the groupr groups (with the
+   ! evaluator grid, ign=-1, chi summed 2.15).  The branch for a union
+   ! group spanning several groupr groups was never taken (its test used
+   ! er and ea3 left by the mf3 loop, er<=ea3): only the first groupr
+   ! group was counted.
+   jg=1
    do 350 ib=1,nunion
       chiu=0
       flxu=0
       enl=un(ib)
       enu=un(ib+1)
-      do while (egu.le.enl)
+      ! first groupr group that ends above the union group bound
+      do while (jg.lt.ng.and.ela(jg+1).le.enl)
          jg=jg+1
-         egu=ela(jg+1)
       enddo
-      egl=ela(jg)
-      dea=egu-egl
-      flxg=scr18(jg)
-      chig=scr(jg+6)
-      if (er.le.ea3) then
-         ! union group ib is within groupr group jg.
-         flux=flxg*(enu-enl)/dea
-         chiu=chig*flux
-         flxu=flux
-         else
-         ! union group ib spans multiple groupr groups, make
-         ! partial chiu, flxu calculation then start looping
-         ! over additional groupr groups.
-         enuu=egu
-         flux=flxg*(enuu-enl)/dea
-         chiu=chig*flux
-         flxu=flux
-         do while (egu.le.enu)
-            jg=jg+1
-            enl=enuu
-            egl=egu
-            egu=ela(jg+1)
-            dea=egu-egl
-            flxg=scr18(jg)
-            chig=scr(jg+6)
-            if (egu.le.enu) then
-               enuu=egu
-            else
-               enuu=enu
-            endif
-            flux=flxg*(enuu-enl)/dea
-            chiu=chiu+chig*flux
-            flxu=flxu+flux
-         enddo
-      endif
+      ! shares of the groupr groups that overlap union group ib
+      i=jg
+      do while (i.le.ng)
+         egl=ela(i)
+         egu=ela(i+1)
+         if (egl.ge.enu) exit
+         dea=egu-egl
+         ovl=min(egu,enu)-max(egl,enl)
+         if (ovl.gt.zero.and.dea.gt.zero) then
+            chiu=chiu+scr(i+6)*ovl/dea
+            flxu=flxu+scr18(i)*ovl/dea
+         endif
+         i=i+1
+      enddo
 
       !--write the union group flux and chi (using the groupr
       !--mf3 format even though it is mf5 data) to ntp.
@@ -16022,11 +16029,8 @@ contains
       scr0(5)=nw
       scr0(6)=ib
       scr0(7)=flxu
-      if (flxu.ne.0) then
-         scr0(8)=chiu/flxu
-      else
-         scr0(8)=0
-      endif
+      ! chi of the union group: its probability (DLA, IAEA, 7 Dec 2026)
+      scr0(8)=chiu
       call listio(0,ntp,0,scr0,nb,nw)
   350 continue
    call tosend(ngout,0,0,scr)
