@@ -4843,10 +4843,79 @@ contains
    if (jg.lt.ngt) go to 240
    if (mti.eq.-2) go to 210
    if (mtlast.eq.3.and.mtd.eq.2) mtd=3
+   ! flux from mt1 (mti=-1): groups without an mt1 record have no flux
+   ! (gendf records only where the cross section is not zero).  Taken
+   ! from the other mf3 sections of the tape (same flux in all of them).
+   ! A file without mf3 (IRDFF-II Zn: mf10 productions only, mt1 of
+   ! reconr only in the last group) gave a zero flux and zero mf40
+   ! productions (DLA, IAEA, 7 Dec 2026).
+   if (mti.eq.-1.and.mtd.eq.1) call fillfx(mfd,ngt,b,sig)
    if (mtlast.ne.3.or.mtd.eq.3) return
    mtd=2
    go to 210
    end subroutine rdgout
+
+   subroutine fillfx(mfd,ngt,b,flx)
+   !--------------------------------------------------------------------
+   ! Fill the groups of the flux vector read from mt1 (rdgout) that
+   ! have no mt1 record with the flux of the other mf3 sections of the
+   ! scratch gendf tape (first section that has the group).
+   ! (DLA, IAEA, 7 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides repoz,mess
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::mfd,ngt
+   real(kr)::b(*),flx(*)
+   ! internals
+   integer::i,nzero,nfill,nb,nwds,jg,ifx
+   character(60)::strng
+
+   !--groups without flux
+   nzero=0
+   do i=1,ngt
+      if (flx(i).eq.0) nzero=nzero+1
+   enddo
+   if (nzero.eq.0) return
+
+   !--loop over the sections of the scratch tape
+   nfill=0
+   call repoz(nscr2)
+   do
+      call contio(nscr2,0,0,b,nb,nwds)
+      ! end of the material
+      if (math.lt.1) exit
+      ! send and fend records
+      if (mfh.eq.0.or.mth.eq.0) cycle
+      ! other files and mt1 itself
+      if (mfh.ne.mfd.or.mth.eq.1) then
+         call tosend(nscr2,0,0,b)
+         cycle
+      endif
+      ! flux (first word of each group record, first sigma-zero)
+      jg=0
+      do while (jg.lt.ngt)
+         call listio(nscr2,0,0,b,nb,nwds)
+         jg=n2h
+         ifx=1
+         if (jg.ge.1.and.jg.le.ngt.and.ifx+6.le.nwds) then
+            if (flx(jg).eq.0.and.b(ifx+6).ne.0) then
+               flx(jg)=b(ifx+6)
+               nfill=nfill+1
+            endif
+         endif
+         do while (nb.ne.0)
+            call moreio(nscr2,0,0,b,nb,nwds)
+         enddo
+      enddo
+   enddo
+   call repoz(nscr2)
+   if (nfill.gt.0) then
+      write(strng,'(i6,'' groups without mt1 record'')') nfill
+      call mess('rdgout',strng,'flux taken from the other mf3 sections')
+   endif
+   return
+   end subroutine fillfx
 
    subroutine stand(li,l,loc,lty,scr)
    !--------------------------------------------------------------------
