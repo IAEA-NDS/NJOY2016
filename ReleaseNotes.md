@@ -1,6 +1,35 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 7 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 07Dec26. ERRORR
+review: MF35 with a GENDF tape, MF40 flux, joint check of the covariance matrices, PENDF and GENDF together.  New
+value ireg=2 (card 7); the default results change only in the cases listed.
+
+This update fixes the following issues (also in LANL NJOY2016.80):
+  - ERRORR (colaps, fssigc; mfcov=35 with a GENDF tape): every union group got the chi of the whole GROUPR group
+    and the user-group chi was their flux-weighted average (chi treated as a cross section); right only when the
+    user groups are the GENDF groups (U-235 ENDF/B-VIII.0 on the MF35 grid: chi summed 20.6).  A union group
+    spanning several GROUPR groups counted only the first (GENDF VITAMIN-J 175, output LANL 30: chi summed 0.16).
+    Now the union chi is the probability of the union group and the user-group chi their sum; the MF35 covariance
+    is collapsed with the union widths (exact; was the incident flux).  Same groups in GROUPR and ERRORR:
+    unchanged.
+  - ERRORR (rdgout): the union flux was read from the MF3/MT1 records only, written by GROUPR only where the cross
+    section is not zero; for a file without MF3 (IRDFF-II Zn-nat) the MF40 productions came out zero.  The groups
+    without an MT1 record now take the flux of the other MF3 sections (message).
+  - ERRORR (covout): only the block of each reaction with itself was checked.  Now, for every pair of reactions,
+    the correlations |r|>1 in the user groups are listed (U-235 ENDF/B-VIII.0 MF33: 19 pairs, up to 22.6, already
+    in the evaluated file).  New ireg=2 (mfcov=31, 33, 40): the joint matrix of all the reactions (up to 15000
+    rows) is regularized (negative variances in absolute value, |r| clipped to 1, eigenvalue shift); the output
+    tape is rewritten.
+  - ERRORR (colaps): with a GENDF tape the union-group values are constant in each GENDF group and the flux is
+    proportional to the width, an approximation because the union grid holds the covariance energies of the
+    evaluation inside the user groups (U-238 JENDL-3.3, LANL 30: standard deviations up to 39 % off for MT102 and
+    90 % for threshold reactions against the PENDF path).  Now, when npend and ngout are both given (mfcov=33, 34,
+    not iread=2), the PENDF shape within each GENDF group is used, normalized to the GENDF averages (PENDF path
+    within 7e-7, GENDF averages kept); with ngout only, a message.
+  - All tests unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 6 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 06Dec26. GROUPR
 weighting flux on a union grid.  Bug fix, no new options.
