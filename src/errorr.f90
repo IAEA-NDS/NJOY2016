@@ -209,6 +209,10 @@ module errorm
    ! lgrpav: union-group averages from the pendf (grpav, ngout=0) with
    ! the weight function of the input (DLA, IAEA, 3 Dec 2026)
    logical::lgrpav=.false.
+   ! lpgnd: npend and ngout given (mfcov=33, 34): union-group values
+   ! from the pendf (grpav) normalized to the gendf group averages
+   ! (DLA, IAEA, 7 Dec 2026)
+   logical::lpgnd=.false.
    real(kr),dimension(:,:),allocatable::xu34,sg34
    real(kr),dimension(:,:,:),allocatable::gs34
    ! gx34: relative covariance of sigma of mt34 in the user groups (the
@@ -348,6 +352,16 @@ contains
    !             (no energy dependence): nu-bar and sd printed only.)
    !            (if mfcov eq 35 (see card 7),
    !              ngout cannot be zero)
+   !            (added DLA, IAEA, 7 Dec 2026: with mfcov=33 or 34
+   !             (not iread=2), if npend and ngout are both given the
+   !             union-group values have the pendf shape within each
+   !             gendf group, normalized to the gendf group averages
+   !             (the gendf averages are kept); with ngout only they are
+   !             constant within each gendf group and the flux is
+   !             proportional to the width, an approximation when the
+   !             union grid (user groups plus the covariance energies
+   !             of the evaluation) is finer than the gendf groups:
+   !             a message is then given)
    !            (default=0)
    !    nout    unit for output covariance tape (default=0)
    !    nin     unit for input covariance tape (default=0)
@@ -923,6 +937,11 @@ contains
          write(strng,'(''illegal iread='',i3)') iread
          call error('errorr',strng,' ')
       endif
+      ! npend and ngout given (DLA, IAEA, 7 Dec 2026): mfcov=33, 34
+      ! (not iread=2: grpav is for one material) use the pendf shape
+      ! within each gendf group, normalized to the gendf averages
+      lpgnd=(npend.ne.0.and.ngout.ne.0.and.iread.ne.2.and.&
+        (mfcov.eq.33.or.mfcov.eq.34))
 
       if (mfcov.eq.33.and.dap.ne.0) isru=1
 
@@ -1303,7 +1322,8 @@ contains
    nga=0
    nwi=200
    ! mfcov=31: list also with a gendf tape (chk31g) (DLA, IAEA, 1 Dec 2026)
-   if (ngout.eq.0.or.mfcov.eq.34.or.mfcov.eq.31) allocate(iga(nwi))
+   if (ngout.eq.0.or.mfcov.eq.34.or.mfcov.eq.31.or.lpgnd)&
+     allocate(iga(nwi))
    nlump=0
    nwl=nlmt*2
    allocate(lump(nwl))
@@ -1329,7 +1349,8 @@ contains
             cycle
          endif
          if (mt.gt.850.and.mt.le.870) go to 121
-         if (ngout.ne.0.and.mfcov.ne.34.and.mfcov.ne.31) go to 125
+         if (ngout.ne.0.and.mfcov.ne.34.and.mfcov.ne.31.and..not.lpgnd)&
+           go to 125
          nga=nga+1
          if (nga.gt.nwi) call error('errorr','too many reactions for mf34.',' ')
          iga(nga)=mt
@@ -1667,6 +1688,9 @@ contains
    if (mfcov.eq.31.and.ngout.ne.0) igd31=1
    if (ngout.eq.0) then
       call grpav(mprint,tempin)
+   else if (lpgnd) then
+      ! (DLA, IAEA, 7 Dec 2026) pendf shapes, gendf group averages
+      call grpcol(mprint)
    else
       call colaps
    endif
@@ -16157,6 +16181,7 @@ contains
    integer::ntp,matn,nun1,nwscr,nb,nw,ntw,nsigz,ng,ng1
    integer::is,i,ib,inuf,jg,nl,iscrx,ig2lo,np
    integer::iscr2,nwl,ipend,nwp
+   character(60)::strng
    real(kr)::ea3,flxa,xnua,siga,ea1,ea2
    real(kr)::xnub,sigb,flxb,el,er,flux,temp
    real(kr)::eltst,ehtst,ea12,sfnuf,egu,chiu
@@ -16238,6 +16263,26 @@ contains
    enddo
    if (ela(1).gt.un(1)) call error('colaps',&
      'ngout group structure does not span union grid.',' ')
+   ! (DLA, IAEA, 7 Dec 2026) gendf groups that contain several union
+   ! groups: the values are constant in each gendf group and the flux
+   ! proportional to the width, an approximation (with a threshold or
+   ! resonances inside the group the covariances can differ much from
+   ! the pendf ones); warning when the pendf tape is not given
+   if (.not.lpgnd.and.math.eq.matd) then
+      i=0
+      jg=1
+      do ib=1,nunion
+         do while (jg.lt.ng.and.ela(jg+1).le.un(ib))
+            jg=jg+1
+         enddo
+         if (un(ib).gt.ela(jg).and.un(ib).lt.ela(jg+1)) i=i+1
+      enddo
+      if (i.gt.0) then
+         write(strng,'(i6,'' union bounds inside gendf groups:'')') i
+         call mess('colaps',strng,&
+           'values constant per gendf group; give npend too')
+      endif
+   endif
    scr(3)=nunion
    scr(4)=ngg
    scr(5)=nt+nz+nun1+1
@@ -16589,6 +16634,306 @@ contains
    if (allocated(scr0)) deallocate(scr0)
    return
    end subroutine colaps
+
+   subroutine grpcol(mprint)
+   !--------------------------------------------------------------------
+   ! npend and ngout given (mfcov=33, 34): union-group cross sections
+   ! and fluxes with the shape of the pendf averages (grpav) within each
+   ! gendf group, normalized so that the gendf group averages (colaps)
+   ! are kept.  The union grid has the covariance energies of the
+   ! evaluation inside the user (gendf) groups; colaps alone takes the
+   ! cross section constant in each gendf group and the flux
+   ! proportional to the width, and the covariances collapsed with these
+   ! weights can differ much from the pendf ones (thresholds,
+   ! resonances).  (DLA, IAEA, 7 Dec 2026)
+   !--------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util   ! provides openz,closz,repoz
+   ! externals
+   integer::mprint
+   ! internals
+   integer::ngsave,na,nc
+
+   ngsave=ngout
+   ! pendf averages on the union grid (grpav writes the tape -10)
+   call grpav(mprint,tempin)
+   na=-17
+   call openz(na,1)
+   call cpytap(-10,na)
+   ! gendf averages on the union grid (colaps writes the tape -10)
+   ngout=ngsave
+   call colaps
+   ! combination on nc, copied back to -10
+   nc=-19
+   call openz(nc,1)
+   call cmbgav(na,-10,ngsave,nc)
+   call cpytap(nc,-10)
+   ngout=-10
+   call repoz(ngout)
+   call closz(na)
+   call closz(nc)
+   ! fluxes of the groups without data: lanl estimate (gendf scale)
+   lgrpav=.false.
+   write(nsyso,'(/'' npend and ngout given: union-group values with'',&
+     &'' the pendf shape in each gendf group,''/&
+     &'' normalized to the gendf group averages'')')
+   return
+   end subroutine grpcol
+
+   subroutine cpytap(nin,nout2)
+   !--------------------------------------------------------------------
+   ! Copy the tape nin on nout2 (both rewound before and after).
+   ! (DLA, IAEA, 7 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nin,nout2
+   ! internals
+   integer::nb,nw
+   real(kr),dimension(:),allocatable::b
+
+   allocate(b(max(npage+50,nunion+50)))
+   call repoz(nin)
+   call repoz(nout2)
+   call tpidio(nin,nout2,0,b,nb,nw)
+   call contio(nin,nout2,0,b,nb,nw)
+   do
+      if (math.gt.0) call tomend(nin,nout2,0,b)
+      call contio(nin,0,0,b,nb,nw)
+      if (math.eq.-1) exit
+      call contio(0,nout2,0,b,nb,nw)
+   enddo
+   call atend(nout2,0)
+   call repoz(nin)
+   call repoz(nout2)
+   deallocate(b)
+   return
+   end subroutine cpytap
+
+   subroutine cmbgav(na,nbt,ng0,nc)
+   !--------------------------------------------------------------------
+   ! Combine the union-group tapes of grpav (na, pendf) and colaps (nbt,
+   ! gendf) on nc (see grpcol).  In each gendf group G:
+   !   phi(u) = phiA(u) * PhiB(G)/PhiA(G)
+   !   sig(u) = sigA(u) * [RB(G)/PhiB(G)] / [RA(G)/PhiA(G)]
+   ! with Phi the sums of the fluxes and R of sig*phi over the union
+   ! groups u of G, so that the gendf average RB/PhiB is kept.  Sections
+   ! not on na, or groups G where the pendf gives no data, keep the
+   ! colaps values (with phi).  Sections with nu-bar records (three
+   ! words) are copied unchanged.  (DLA, IAEA, 7 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides repoz,error,sigfig
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::na,nbt,ng0,nc
+   ! internals
+   integer::nb,nw,nwb,ntw,nsg,ngr,i,k,u,ig,nma,ka,nrec,loc,iw
+   integer,dimension(:),allocatable::mga,mta
+   real(kr),dimension(:),allocatable::b,ela,phia,phib,phi,sgb,sg
+   real(kr),dimension(:),allocatable::pha,phb,ra,rb
+   real(kr),dimension(:,:),allocatable::sga,rec
+   logical::raw
+   real(kr),parameter::zero=0
+   integer,parameter::nmamax=500
+
+   nwb=max(npage+50,nunion+50)
+   allocate(b(nwb))
+
+   !--gendf group bounds (mf1/mt451 of matd on ng0)
+   call repoz(ng0)
+   call tpidio(ng0,0,0,b,nb,nw)
+   do
+      call contio(ng0,0,0,b,nb,nw)
+      if (math.eq.-1) call error('cmbgav','mat not on the gendf tape',' ')
+      if (math.eq.matd.and.mfh.eq.1.and.mth.eq.451) exit
+      if (math.gt.0) call tomend(ng0,0,0,b)
+   enddo
+   ntw=n2h
+   nsg=l2h
+   call listio(ng0,0,0,b,nb,nw)
+   ngr=l1h
+   loc=1
+   do while (nb.ne.0)
+      loc=loc+nw
+      if (loc+npage.gt.nwb) call error('cmbgav','storage exceeded',' ')
+      call moreio(ng0,0,0,b(loc),nb,nw)
+   enddo
+   allocate(ela(ngr+1))
+   do i=1,ngr+1
+      ela(i)=sigfig(b(6+ntw+nsg+i),ndig,0)
+   enddo
+   call repoz(ng0)
+
+   !--gendf group of each union group (by its midpoint)
+   allocate(mga(nunion))
+   ig=1
+   do u=1,nunion
+      mga(u)=0
+      do while (ig.lt.ngr.and.ela(ig+1).le.(un(u)+un(u+1))/2)
+         ig=ig+1
+      enddo
+      if ((un(u)+un(u+1))/2.ge.ela(ig).and.&
+        (un(u)+un(u+1))/2.lt.ela(ig+1)) mga(u)=ig
+   enddo
+
+   !--pendf union averages (na): cross sections and flux
+   allocate(mta(nmamax),sga(nunion,nmamax),phia(nunion))
+   sga=0
+   phia=0
+   nma=0
+   call repoz(na)
+   call tpidio(na,0,0,b,nb,nw)
+   do
+      call contio(na,0,0,b,nb,nw)
+      if (math.le.0) exit
+      if (mth.eq.0) cycle
+      if (mfh.ne.3) then
+         call tosend(na,0,0,b)
+         cycle
+      endif
+      nma=nma+1
+      if (nma.gt.nmamax) call error('cmbgav','too many sections',' ')
+      mta(nma)=mth
+      do
+         call listio(na,0,0,b,nb,nw)
+         u=n2h
+         if (n1h.eq.2) then
+            sga(u,nma)=b(8)
+            if (phia(u).eq.zero) phia(u)=b(7)
+         endif
+         if (u.ge.nunion) exit
+      enddo
+      call tosend(na,0,0,b)
+   enddo
+   call repoz(na)
+
+   !--gendf union flux (nbt): from any section that has the group
+   allocate(phib(nunion))
+   phib=0
+   call repoz(nbt)
+   call tpidio(nbt,0,0,b,nb,nw)
+   do
+      call contio(nbt,0,0,b,nb,nw)
+      if (math.le.0) exit
+      if (mth.eq.0) cycle
+      if (mfh.ne.3) then
+         call tosend(nbt,0,0,b)
+         cycle
+      endif
+      do
+         call listio(nbt,0,0,b,nb,nw)
+         u=n2h
+         if (phib(u).eq.zero) phib(u)=b(7)
+         if (u.ge.nunion) exit
+      enddo
+      call tosend(nbt,0,0,b)
+   enddo
+
+   !--group sums of the fluxes and combined flux
+   allocate(pha(ngr),phb(ngr),phi(nunion))
+   pha=0
+   phb=0
+   do u=1,nunion
+      ig=mga(u)
+      if (ig.eq.0) cycle
+      pha(ig)=pha(ig)+phia(u)
+      phb(ig)=phb(ig)+phib(u)
+   enddo
+   do u=1,nunion
+      ig=mga(u)
+      phi(u)=phib(u)
+      if (ig.eq.0) cycle
+      if (pha(ig).gt.zero) phi(u)=phia(u)*phb(ig)/pha(ig)
+   enddo
+
+   !--write nc: mf3 sections combined, the rest copied
+   allocate(sgb(nunion),sg(nunion),ra(ngr),rb(ngr),rec(9,nunion))
+   call repoz(nbt)
+   call repoz(nc)
+   call tpidio(nbt,nc,0,b,nb,nw)
+   do
+      call contio(nbt,0,0,b,nb,nw)
+      if (math.eq.-1) exit
+      call contio(0,nc,0,b,nb,nw)
+      if (math.eq.0.or.mth.eq.0) cycle
+      if (mfh.ne.3) then
+         call tosend(nbt,nc,0,b)
+         cycle
+      endif
+      ! read the records of this section
+      sgb=0
+      raw=.false.
+      nrec=0
+      do
+         call listio(nbt,0,0,b,nb,nw)
+         u=n2h
+         nrec=nrec+1
+         if (n1h.ne.2) raw=.true.
+         do iw=1,min(9,6+n1h)
+            rec(iw,nrec)=b(iw)
+         enddo
+         if (n1h.eq.2) sgb(u)=b(8)
+         if (u.ge.nunion) exit
+      enddo
+      call tosend(nbt,0,0,b)
+      if (raw) then
+         ! nu-bar records: unchanged
+         do k=1,nrec
+            do iw=1,9
+               b(iw)=rec(iw,k)
+            enddo
+            nw=6+nint(b(5))
+            call listio(0,nc,0,b,nb,nw)
+         enddo
+         call asend(nc,0)
+         cycle
+      endif
+      ! pendf section of this mt
+      ka=0
+      do k=1,nma
+         if (mta(k).eq.mth) ka=k
+      enddo
+      do u=1,nunion
+         sg(u)=sgb(u)
+      enddo
+      if (ka.gt.0) then
+         ra=0
+         rb=0
+         do u=1,nunion
+            ig=mga(u)
+            if (ig.eq.0) cycle
+            ra(ig)=ra(ig)+sga(u,ka)*phia(u)
+            rb(ig)=rb(ig)+sgb(u)*phib(u)
+         enddo
+         do u=1,nunion
+            ig=mga(u)
+            if (ig.eq.0) cycle
+            if (ra(ig).gt.zero.and.pha(ig).gt.zero.and.phb(ig).gt.zero)&
+              sg(u)=sga(u,ka)*(rb(ig)/phb(ig))/(ra(ig)/pha(ig))
+         enddo
+      endif
+      do u=1,nunion
+         if (sg(u).eq.zero.and.u.lt.nunion) cycle
+         b(1)=0
+         b(2)=0
+         b(3)=2
+         b(4)=1
+         b(5)=2
+         b(6)=u
+         b(7)=phi(u)
+         b(8)=sg(u)
+         nw=8
+         call listio(0,nc,0,b,nb,nw)
+      enddo
+      call asend(nc,0)
+   enddo
+   call atend(nc,0)
+   call repoz(nbt)
+   call repoz(nc)
+   deallocate(b,ela,mga,mta,sga,phia,phib,pha,phb,phi,sgb,sg,ra,rb,rec)
+   return
+   end subroutine cmbgav
 
    subroutine uniong(nendf)
    !--------------------------------------------------------------------
