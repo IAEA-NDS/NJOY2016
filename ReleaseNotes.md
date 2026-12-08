@@ -15,6 +15,15 @@ This update fixes the following issues (also in LANL NJOY2016.80):
     psmall /= 0, so it was missed when the penetrability factor is zero.  psmall is now initialised to -1.  It is
     used only for the partial derivatives (ERRORR); RECONR cross sections do not change.
 
+ERRORR MF32 LRF=7 read as in the ENDF-6 manual and the endf-parserpy recipe mf32.  No real files with these cases are
+known (ENDF/B-VIII.0, VIII.1, JEFF-4.0, JENDL-5, FENDL-3.2d); results of all real files unchanged:
+  - ERRORR (rpxsamm, LCOMP=2): the uncertainties of a resonance follow its values padded to full lines of 6 words;
+    the stride was 12 words, right only for NCH <= 5.
+  - ERRORR (resprx, ISR > 0): the LIST of the scattering-radius uncertainties DAP (LCOMP=1 and 2) was not read and the
+    following records were misread; it is now skipped (DAP not used for LRF=7).
+  - ERRORR (rpxsamm, LCOMP=1): only the first of the NSRS short-range subsections was read; now all, each covariance
+    block after those of the previous subsections.
+
 ## NJOY2016.80+ (IAEA-NDS, 7 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 07Dec26. ERRORR
 review: MF35 with a GENDF tape, MF40 flux, joint check of the covariance matrices, PENDF and GENDF together.  New
