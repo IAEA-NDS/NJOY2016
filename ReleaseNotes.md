@@ -1,6 +1,23 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 9 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 09Dec26. ERRORR
+joint regularization (ireg=2) of the independent reactions only; the default results (ireg=0) do not change.
+
+  - ERRORR (jntcov, ireg=2, mfcov=31 and 33): the derived reactions (sums of other reactions: NC sub-subsections with
+    LTY=0, e.g. MT1 and MT4, or MT1 added by addmt1) were in the joint matrix with their parts, so the same defect was
+    counted several times, delta was over-estimated (ENDF/B-VIII.0 on the evaluator grid: correlations divided by
+    20.98 instead of 15.15 for U-238, 442.7 instead of 297.2 for U-235) and the derived reactions were no longer the
+    sums of their parts.  Now only the independent reactions form the joint matrix and the derived ones are rebuilt
+    from the regularized independent ones (C_D = T C_I T^T), so they stay the sums of their parts.  In the joint
+    check the |r| > 1 of the blocks of derived reactions are listed as inherited; the evaluation-issue message counts
+    the independent reactions.  A derived reaction whose covariance is not the sum of its parts is reported and left
+    unchanged; a user group across a boundary of the NC energy ranges takes the formula of its mid-point (message).
+    mfcov=40 unchanged (all reactions independent).
+  - ERRORR (gridd): non-zero NI data of a derived reaction in the energy range of its NC formula (LTY=0) are not used
+    (the covariance is that of the sum of its parts); this was silent, now a message (evaluation issue).
+
 ## NJOY2016.80+ (IAEA-NDS, 8 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 08Dec26. Two fixes
 of W. Haeck (LANL NJOY2016 branch fix/sammy-derivatives) taken into the IAEA version; the third fix of that branch
