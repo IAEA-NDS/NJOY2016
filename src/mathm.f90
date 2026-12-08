@@ -1661,7 +1661,15 @@ contains
    dsh=0
    allocate(w(n),r(n,n),x(n,n),y(n,n),z(n,n),yo(n,n),zer(n,n))
    allocate(rh(n,n,mand+1),fh(n,n,mand+1))
-   ! zero entries of a (kept)
+   ! a made exactly symmetric (the projections assume it), then its
+   ! zero entries (kept)
+   do j=1,n
+      do i=j+1,n
+         t=(a(i,j)+a(j,i))/2
+         a(i,j)=t
+         a(j,i)=t
+      enddo
+   enddo
    do j=1,n
       do i=1,n
          zer(i,j)=(i.ne.j.and.a(i,j).eq.zero)
