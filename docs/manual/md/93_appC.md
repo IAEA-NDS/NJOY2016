@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(09Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(10Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -834,29 +834,38 @@ This appendix reproduces the input instructions written as comments at the begin
     ireg    (added DLA, IAEA, 1 Dec 2026) regularization of
             invalid correlation matrices (8th entry of card 7):
             0 = none, warning only (default, lanl values)
-            1 = for each reaction (diagonal block) whose correlation
-                matrix R (groups with variance>0) has an eigenvalue
-                below -epsreg*largest (epsreg=1e-3),
+            1 = eigenvalue shift of the joint correlation matrix
+                R (rows with variance>0, at most 15000):
                 R'=(R+delta*I)/(1+delta), delta=-lowest+epsreg*
-                largest: variances unchanged, correlations divided
-                by 1+delta.  Negative variances are first taken
-                in absolute value (listed).  Cross-reaction blocks
-                are not changed.
-                Not done for mfcov=35 (zero-sum rule).
-            2 = (added DLA, IAEA, 7 Dec 2026; mfcov=31, 33, 40)
-                the same on the joint matrix of all the reactions
-                of the run (cross-reaction blocks included; rows
-                with variance>0, at most 15000), after negative
-                variances are taken in absolute value and the
-                correlations |r|>1 are clipped to +-1; the output
-                tape is rewritten.  The diagonal blocks are not
-                regularized separately.  With mfcov=34 it is ireg=1.
-                modified (DLA, IAEA, 8 Dec 2026): mfcov=31, 33: only
-                the independent reactions form the joint matrix; the
-                derived ones (sums of other reactions, e.g. mt1 and
-                mt4) are rebuilt from the regularized independent
-                ones and stay the sums of their parts (with them in
-                the joint matrix delta was over-estimated).
+                largest (epsreg=1e-3): variances unchanged, every
+                correlation divided by 1+delta.
+            2 = nearest correlation matrix (Higham): the
+                correlation matrix nearest to R (Frobenius norm)
+                with eigenvalues not below epsreg*largest and the
+                zero correlations of R kept (none is created);
+                variances unchanged, the correlations change
+                mostly where R is invalid (rows with variance>0,
+                at most 5000; larger: ireg=1, message; not
+                converged in 2000 iterations: the last iterate,
+                a valid matrix, with a warning).
+            Both: negative variances first taken in absolute
+            value (listed) and correlations |r|>1 clipped to +-1;
+            the output tape is rewritten.  Joint matrix: for
+            mfcov=31, 33, 40 the independent reactions of the run
+            (cross-reaction blocks included); the derived ones
+            (sums of other reactions, e.g. mt1 and mt4) are
+            rebuilt from the regularized independent ones and
+            stay the sums of their parts.  For mfcov=34 the
+            legendre orders l>=1 of the reaction (the (0,l)
+            blocks of il0 are not changed).  Not done for
+            mfcov=35 (zero-sum rule) nor for the intermediate
+            tape of mfcov=33 with il0=2.  The result is a valid
+            matrix, not a corrected evaluation.
+            modified (DLA, IAEA, 8 Dec 2026): ireg=1 was the
+            shift of each reaction alone (diagonal blocks), which
+            left the joint matrix invalid and the derived
+            reactions no longer the sums of their parts; ireg=2
+            (7 Dec 2026) was the joint shift, now ireg=1.
             Whatever ireg, the correlations |r|>1 of every pair
             of reactions (user groups) are listed (before, only
             the diagonal blocks were checked) (DLA, IAEA, 7 Dec
