@@ -1599,85 +1599,141 @@ contains
    ! below eta (0 < eta < 1) and whose off-diagonal entries are zero
    ! where those of a are zero (no correlation is created where the
    ! data give none; the identity matrix satisfies both conditions).
-   ! Alternating projections with Dykstra's correction: on the matrices
+   ! Alternating projections with Dykstra's correction, on the matrices
    ! with eigenvalues >= eta (eigenvalues below eta set to eta) and on
-   ! the matrices with unit diagonal and the zeros of a, until the
-   ! relative change of the second one (Y) between two iterations is
-   ! below tol (at most maxit iterations; the distance between the two
-   ! projections decreases much more slowly, and the final shift below
-   ! makes the result valid).
-   ! The result is the last projection Y (unit diagonal, zeros of a);
-   ! if its lowest eigenvalue is below eta (not fully converged) it is
-   ! shifted, Y'=(Y+dsh*I)/(1+dsh) with the lowest eigenvalue of Y'
-   ! equal to eta, so it is always a valid correlation matrix.
+   ! the matrices with unit diagonal and the zeros of a, written as the
+   ! fixed-point iteration r -> r + Pu(Ps(r)) - Ps(r) (r = y - ds) and
+   ! accelerated with Anderson mixing of depth mand (N. J. Higham and
+   ! N. Strabic, Numer. Algorithms 72 (2016) 1021), until the relative
+   ! change of y = Pu(Ps(r)) between two iterations is below tol (at
+   ! most maxit iterations).  The result is the last y (unit diagonal,
+   ! zeros of a); if its lowest eigenvalue is below eta (not fully
+   ! converged) it is shifted, y'=(y+dsh*I)/(1+dsh) with the lowest
+   ! eigenvalue of y' equal to eta, so it is always a valid
+   ! correlation matrix.
    ! nit: iterations done; dist: Frobenius norm of the change of a;
    ! dmx: largest change of an element of a; dsh: final shift (0 when
    ! not needed); ier=1: not converged in maxit iterations; ier=2:
    ! eigenvalue iterations not converged (eigsyv, eigsym).
+   ! Memory: (5+2*(mand+1)) matrices n*n.
    ! Added (DLA, IAEA, 8 Dec 2026) for errorr, ireg=2.
    !--------------------------------------------------------------------
    ! externals
    integer::n,maxit,nit,ier
    real(kr)::a(n,n),eta,tol,dist,dmx,dsh
    ! internals
-   integer::i,j,k,it,iev
-   real(kr)::dy,ny,t
+   integer,parameter::mand=3
+   integer::i,j,k,it,iev,nh,ih,jh,i1,i2,j1,j2,kk
+   real(kr)::dy,ny,t,sm
    real(kr),dimension(:),allocatable::w
-   real(kr),dimension(:,:),allocatable::y,ds,x,z,pr
+   real(kr),dimension(:,:),allocatable::r,x,y,z,yo
+   real(kr),dimension(:,:,:),allocatable::rh,fh
    logical,dimension(:,:),allocatable::zer
+   real(kr)::gm(mand,mand),gv(mand),gam(mand)
+   integer::ord(mand+1)
    real(kr),parameter::zero=0,one=1
 
    ier=0
    nit=0
    dsh=0
-   allocate(w(n),y(n,n),ds(n,n),x(n,n),z(n,n),pr(n,n),zer(n,n))
+   allocate(w(n),r(n,n),x(n,n),y(n,n),z(n,n),yo(n,n),zer(n,n))
+   allocate(rh(n,n,mand+1),fh(n,n,mand+1))
    ! zero entries of a (kept)
    do j=1,n
       do i=1,n
          zer(i,j)=(i.ne.j.and.a(i,j).eq.zero)
       enddo
    enddo
-   y=a
-   ds=0
+   r=a
+   yo=a
+   nh=0
+   ih=0
    do it=1,maxit
       nit=it
-      !--projection on the matrices with eigenvalues >= eta
-      x=y-ds
-      z=x
+      !--x = Ps(r): eigenvalues below eta set to eta
+      z=r
       call eigsyv(n,z,w,iev)
       if (iev.ne.0) ier=2
       do k=1,n
          w(k)=max(w(k),eta)
       enddo
-      ! x holds y-ds; projection P(y-ds) = z w z^T and Dykstra's
-      ! correction ds = P(y-ds) - (y-ds)
-      do j=1,n
-         do i=j,n
-            t=0
-            do k=1,n
-               t=t+z(i,k)*w(k)*z(j,k)
+      x=0
+      do k=1,n
+         do j=1,n
+            t=w(k)*z(j,k)
+            do i=j,n
+               x(i,j)=x(i,j)+z(i,k)*t
             enddo
-            ds(i,j)=t-x(i,j)
-            ds(j,i)=ds(i,j)
-            pr(i,j)=t
-            pr(j,i)=t
          enddo
       enddo
-      !--projection on the matrices with unit diagonal and the zeros
+      do j=1,n
+         do i=j+1,n
+            x(j,i)=x(i,j)
+         enddo
+      enddo
+      !--y = Pu(x): unit diagonal and the zeros of a
       dy=0
       ny=0
       do j=1,n
          do i=1,n
-            t=pr(i,j)
+            t=x(i,j)
             if (i.eq.j) t=1
             if (zer(i,j)) t=0
-            dy=dy+(t-y(i,j))**2
-            ny=ny+t**2
             y(i,j)=t
+            dy=dy+(t-yo(i,j))**2
+            ny=ny+t**2
          enddo
       enddo
+      yo=y
       if (sqrt(dy/ny).lt.tol) exit
-      if (it.eq.maxit) ier=max(ier,1)
+      if (it.eq.maxit) then
+         ier=max(ier,1)
+         exit
+      endif
+      !--history: r and f = g - r = y - x (circular, last mand+1)
+      ih=mod(ih,mand+1)+1
+      nh=min(nh+1,mand+1)
+      rh(:,:,ih)=r
+      fh(:,:,ih)=y-x
+      ! order of the stored iterates, oldest first
+      do jh=1,nh
+         ord(jh)=mod(ih-nh+jh-1+mand+1,mand+1)+1
+      enddo
+      !--next r: g = r + f, Anderson mixing when history exists
+      r=r+fh(:,:,ih)
+      if (nh.gt.1) then
+         kk=nh-1
+         ! normal equations of min |f - dF gam|, dF_j = f_(j+1) - f_j
+         do i1=1,kk
+            j1=ord(i1)
+            j2=ord(i1+1)
+            do i2=1,i1
+               sm=0
+               do j=1,n
+                  do i=1,n
+                     sm=sm+(fh(i,j,j2)-fh(i,j,j1))*&
+                       (fh(i,j,ord(i2+1))-fh(i,j,ord(i2)))
+                  enddo
+               enddo
+               gm(i1,i2)=sm
+               gm(i2,i1)=sm
+            enddo
+            sm=0
+            do j=1,n
+               do i=1,n
+                  sm=sm+(fh(i,j,j2)-fh(i,j,j1))*fh(i,j,ih)
+               enddo
+            enddo
+            gv(i1)=sm
+         enddo
+         call ncmsol(kk,gm,gv,gam)
+         ! r = g - sum gam_j dG_j, dG_j = (r+f)_(j+1) - (r+f)_j
+         do i1=1,kk
+            j1=ord(i1)
+            j2=ord(i1+1)
+            r=r-gam(i1)*(rh(:,:,j2)+fh(:,:,j2)-rh(:,:,j1)-fh(:,:,j1))
+         enddo
+      endif
    enddo
    !--lowest eigenvalue of y; shift if below eta
    z=y
@@ -1697,8 +1753,62 @@ contains
       enddo
    enddo
    dist=sqrt(dist)
-   deallocate(w,y,ds,x,z,pr,zer)
+   deallocate(w,r,x,y,z,yo,zer,rh,fh)
    return
+
+   contains
+
+   subroutine ncmsol(m,g,v,c)
+   ! small symmetric system g c = v (gauss elimination with partial
+   ! pivoting; a relative 1e-12 added to the diagonal against a
+   ! singular g)
+   integer::m
+   real(kr)::g(mand,mand),v(mand),c(mand)
+   real(kr)::b(mand,mand+1),tt,dmax
+   integer::p,q,l,ip
+   dmax=0
+   do p=1,m
+      dmax=max(dmax,abs(g(p,p)))
+   enddo
+   do p=1,m
+      do q=1,m
+         b(p,q)=g(p,q)
+      enddo
+      b(p,p)=b(p,p)+1.e-12_kr*dmax
+      b(p,m+1)=v(p)
+   enddo
+   do p=1,m
+      ip=p
+      do l=p+1,m
+         if (abs(b(l,p)).gt.abs(b(ip,p))) ip=l
+      enddo
+      if (ip.ne.p) then
+         do q=1,m+1
+            tt=b(p,q)
+            b(p,q)=b(ip,q)
+            b(ip,q)=tt
+         enddo
+      endif
+      if (b(p,p).eq.zero) then
+         c(1:m)=0
+         return
+      endif
+      do l=p+1,m
+         tt=b(l,p)/b(p,p)
+         do q=p,m+1
+            b(l,q)=b(l,q)-tt*b(p,q)
+         enddo
+      enddo
+   enddo
+   do p=m,1,-1
+      tt=b(p,m+1)
+      do q=p+1,m
+         tt=tt-b(p,q)*c(q)
+      enddo
+      c(p)=tt/b(p,p)
+   enddo
+   end subroutine ncmsol
+
    end subroutine ncmcor
 
 end module mathm
