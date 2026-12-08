@@ -194,11 +194,11 @@ When the output tape is complete (`mfcov`=31, 33, 40), ERRORR checks the blocks 
 
 ### Joint regularization (`ireg`=2)
 
-With `ireg`=2 the joint correlation matrix R of all the reactions (all the user groups with a positive variance, at most 15000 rows) is built from the output tape. Negative variances are taken in absolute value, the correlations |r| > 1 are set to ±1, and Eq. (8.14) is applied to the whole matrix:
+With `ireg`=2 the joint correlation matrix R of the independent reactions (all their user groups with a positive variance, at most 15000 rows) is built from the output tape. Negative variances are taken in absolute value, the correlations |r| > 1 are set to ±1, and Eq. (8.14) is applied to the whole matrix:
 
 $$\mathbf{R}'_{\mathrm{joint}}=\frac{\mathbf{R}_{\mathrm{joint}}+\delta\,\mathbf{I}}{1+\delta},\qquad \delta=-\lambda_{\min}+\varepsilon\,\lambda_{\max}, \qquad (8.16)$$
 
-with λ the eigenvalues of R~joint~ after the clipping. The output tape is rewritten with the new covariances; the variances and the group averages do not change, and all the correlations, of each reaction with itself and between reactions, are divided by 1+δ. The diagonal blocks are not regularized separately. The listing gives the number of rows, the clipped values, the lowest and largest eigenvalues, δ and the lowest eigenvalue after the change; a message warns when δ > 1, that is, when more than half of every correlation is removed: the matrix is then valid but far from the evaluated correlations. Derived reactions (for example MT4 = MT51 + MT851) are no longer exactly the sum of their parts. Above 15000 rows (about 1.8 GB for the matrix) the matrix is not regularized and a message is given.
+with λ the eigenvalues of R~joint~ after the clipping. The output tape is rewritten with the new covariances; the variances and the group averages do not change, and all the correlations, of each reaction with itself and between reactions, are divided by 1+δ. The diagonal blocks are not regularized separately. The listing gives the number of rows, the clipped values, the lowest and largest eigenvalues, δ and the lowest eigenvalue after the change; a message warns when δ > 1, that is, when more than half of every correlation is removed: the matrix is then valid but far from the evaluated correlations. Derived reactions, sums of other reactions (NC sub-subsections with LTY = 0, for example MT4 = MT51 + MT851, or MT1 when ERRORR adds it), are not in R~joint~: their covariance is a linear combination of those of their parts and adds no information (the full matrix has the same negative eigenvalues), while with them in R~joint~ the same defect would be counted several times and δ over-estimated. Their blocks are rebuilt from the regularized independent ones, C~D~ = T C′~I~ T^T^ and C~DI~ = T C′~I~, so they remain exactly the sums of their parts. In the joint check the values |r| > 1 of their blocks are listed as inherited, and the message counts the pairs of independent reactions. Non-zero NI data given for a derived reaction in the energy range of its NC formula are not used there; ERRORR gives a message (evaluation issue). Above 15000 rows (about 1.8 GB for the matrix) the matrix is not regularized and a message is given.
 
 ## 8.9 Examples
 
@@ -289,29 +289,31 @@ stop
 Both runs list the same check of the 11 reactions of the output tape (excerpt):
 
 ```
- joint check of the covariance matrices (user groups,   11 reactions): pairs of reactions with |r|>1:   21
-   mt   2 / mt   4:     24 |r|>1, max 1.709E+00 (groups    6,   22)
-   mt   4 / mt  18:    202 |r|>1, max 2.259E+01 (groups   22,    9)
-   mt   4 / mt 102:     45 |r|>1, max 9.541E+00 (groups   22,    1)
+ joint check: derived reactions (sums of other reactions in some groups, not in the joint matrix):    1    4
+
+ joint check of the covariance matrices (user groups,   11 reactions): pairs of reactions with |r|>1:   21 (independent reactions:   10)
+   mt   2 / mt   4:     24 |r|>1, max 1.709E+00 (groups    6,   22) (derived reaction, inherited)
+   mt   4 / mt  18:    202 |r|>1, max 2.259E+01 (groups   22,    9) (derived reaction, inherited)
    mt  18 / mt  51:    138 |r|>1, max 7.653E+00 (groups   12,   16)
    mt  18 / mt 102:    154 |r|>1, max 4.384E+00 (groups    9,   20)
    mt  18 / mt 851:    149 |r|>1, max 2.259E+01 (groups    9,   22)
    ...
- ---message from jntcov---   21 pairs of reactions with |r|>1 (cross blocks)
+ ---message from jntcov---   10 pairs of reactions with |r|>1 (cross blocks)
 ```
 
 and the second one adds:
 
 ```
- ireg=2: joint matrix of    254 rows with variance>0:    0 negative variances (absolute value),   1944 correlations |r|>1 clipped
-   eigenvalues of the clipped correlation matrix: min -3.606E+01, max  6.068E+01, below -epsreg*max    36
-   regularized: delta= 3.612E+01, correlations divided by  37.1179, lowest eigenvalue now 1.635E-03
- ---message from jntcov---ireg=2: correlations divided by  37.1179
-                          valid matrix, far from the evaluated correlations
+ ireg=2: joint matrix of the independent reactions,    201 rows with variance>0:    0 negative variances (absolute value),    809 correlations |r|>1 clipped
+   eigenvalues of the clipped correlation matrix: min -2.202E+01, max  4.232E+01, below -epsreg*max    29
+   derived reactions rebuilt from the regularized independent ones
+   regularized: delta= 2.206E+01, correlations divided by  23.0620, lowest eigenvalue now 1.835E-03
+ ---message from jntcov---ireg=2: correlations divided by  23.0620
+                          most of the evaluated correlation is removed
 ```
 
-The correlations above 1 are already in the evaluated MF33: on the evaluator grids, without any processing, the cross blocks give |r| up to 23.9 (MT102/MT851), 18.5 (MT18/MT851) and 14.3 (MT18/MT51); the diagonal blocks are valid. Figure 8.3 shows the joint correlation matrix of MT2, MT4, MT18 and MT102 from both tapes, and Figure 8.4 one row of the MT18/MT102 block and the eigenvalues. Because the evaluated joint matrix is far from valid (36 eigenvalues below −ε·λ~max~, the lowest −36), δ = 36 and every correlation is divided by 37: the matrix of tape 25 is valid, with the same standard deviations, but its correlations are practically zero. For this evaluation `ireg`=2 makes the matrix usable in a sensitivity calculation, but the right solution is a consistent evaluation; the listing of the joint check is the information to give to the evaluators. When an evaluation has only small inconsistencies, δ is small and `ireg`=2 changes the correlations little.
+The correlations above 1 are already in the evaluated MF33: on the evaluator grids, without any processing, the cross blocks give |r| up to 23.9 (MT102/MT851), 18.5 (MT18/MT851) and 14.3 (MT18/MT51); the diagonal blocks are valid. Figure 8.3 shows the joint correlation matrix of MT2, MT4, MT18 and MT102 from both tapes, and Figure 8.4 one row of the MT18/MT102 block and the eigenvalues. Because the evaluated joint matrix is far from valid (29 eigenvalues below −ε·λ~max~ for the independent reactions, the lowest −22), δ = 22 and every correlation is divided by 23 (with MT1 and MT4 also in the joint matrix, before vers(09Dec26), δ was 36: the defect was counted several times); the matrix of tape 25 is valid, with the same standard deviations, but its correlations are practically zero. For this evaluation `ireg`=2 makes the matrix usable in a sensitivity calculation, but the right solution is a consistent evaluation; the listing of the joint check is the information to give to the evaluators. When an evaluation has only small inconsistencies, δ is small and `ireg`=2 changes the correlations little.
 
-![Figure 8.3. ENDF/B-VIII.0 U-235, LANL 30 groups: joint correlation matrix of MT2, MT4, MT18 and MT102 with `ireg`=0 (left, as evaluated; correlations |r| > 1 in black) and `ireg`=2 (right). Colour scale clipped to ±1.](fig/errorr_u235_ireg2_corr.png){width=15.5cm}
+![Figure 8.3. ENDF/B-VIII.0 U-235, LANL 30 groups: joint correlation matrix of MT2, MT4, MT18 and MT102 with `ireg`=0 (left, as evaluated; correlations |r| > 1 in black) and `ireg`=2 (right; MT4 rebuilt as MT51 + MT851). Colour scale clipped to ±1.](fig/errorr_u235_ireg2_corr.png){width=15.5cm}
 
 ![Figure 8.4. Same tapes. Left: correlation of MT18 in group 9 (167–454 eV) with MT102 in each group; with `ireg`=0 down to −4.4. Right: eigenvalues of the joint correlation matrix of the four reactions (symmetric logarithmic scale): with `ireg`=0 negative down to −107; with `ireg`=2 all positive.](fig/errorr_u235_ireg2_row.png){width=15.5cm}

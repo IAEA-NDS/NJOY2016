@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(07Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(09Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -850,9 +850,13 @@ This appendix reproduces the input instructions written as comments at the begin
                 variances are taken in absolute value and the
                 correlations |r|>1 are clipped to +-1; the output
                 tape is rewritten.  The diagonal blocks are not
-                regularized separately.  Derived reactions (e.g.
-                mt4) are then no longer exactly the sum of their
-                parts.  With mfcov=34 it is ireg=1.
+                regularized separately.  With mfcov=34 it is ireg=1.
+                modified (DLA, IAEA, 8 Dec 2026): mfcov=31, 33: only
+                the independent reactions form the joint matrix; the
+                derived ones (sums of other reactions, e.g. mt1 and
+                mt4) are rebuilt from the regularized independent
+                ones and stay the sums of their parts (with them in
+                the joint matrix delta was over-estimated).
             Whatever ireg, the correlations |r|>1 of every pair
             of reactions (user groups) are listed (before, only
             the diagonal blocks were checked) (DLA, IAEA, 7 Dec
