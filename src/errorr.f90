@@ -180,8 +180,10 @@ module errorm
    ! added (DLA, IAEA, 1 Dec 2026): optional entries 8-10 of card 7
    ! (order: ireg, mt34, il0; mt34 is declared above); the highest lab
    ! Legendre order for mfcov=34 is legord (4th entry, default 1)
-   ! ireg   = 1: regularization of invalid correlation matrices
-   !          (diagonal blocks), see covout; 0 = none (lanl, default)
+   ! ireg   = regularization of invalid correlation matrices of the
+   !          joint matrix (jntcov; mfcov=34: cov34j, covout): 0 = none
+   !          (lanl, default); 1 = eigenvalue shift; 2 = nearest
+   !          correlation matrix (DLA, IAEA, 8 Dec 2026)
    ! il0    = cross section - angle correlation (mf34 l=0 blocks):
    !          0 none (lanl, default); 1 the (0,l) blocks in mf34/mt291;
    !          2 covariance of sigma*a_l (mt295/296), with the mf33 tape
@@ -235,6 +237,16 @@ module errorm
    integer::dopt_n=0
    real(kr),dimension(:),allocatable::dopt_w
    real(kr),parameter::epsreg=1.e-3_kr
+   ! ireg=2, legord>1 (DLA, IAEA, 8 Dec 2026): ncm34 = the joint matrix
+   ! of the orders was replaced by its nearest correlation matrix; rg34
+   ! = correlations of its (1,1) block (mt251 in covout)
+   logical::ncm34=.false.
+   real(kr),dimension(:,:),allocatable::rg34
+   ! ireg=2 (DLA, IAEA, 8 Dec 2026): nearest correlation matrix (ncmcor)
+   ! for at most njncm rows (larger: ireg=1), at most ncmit iterations,
+   ! relative change tolerance ncmtol
+   integer,parameter::njncm=1000,ncmit=2000
+   real(kr),parameter::ncmtol=1.e-6_kr
    integer::ipb34=0              ! 1: mean from the gendf mt251 (path B)
    real(kr)::q34=0
    real(kr),dimension(:,:),allocatable::cbm  ! mt51, cm: <U_1l(E) a_l>
@@ -458,29 +470,38 @@ contains
    !    ireg    (added DLA, IAEA, 1 Dec 2026) regularization of
    !            invalid correlation matrices (8th entry of card 7):
    !            0 = none, warning only (default, lanl values)
-   !            1 = for each reaction (diagonal block) whose correlation
-   !                matrix R (groups with variance>0) has an eigenvalue
-   !                below -epsreg*largest (epsreg=1e-3),
+   !            1 = eigenvalue shift of the joint correlation matrix
+   !                R (rows with variance>0, at most 15000):
    !                R'=(R+delta*I)/(1+delta), delta=-lowest+epsreg*
-   !                largest: variances unchanged, correlations divided
-   !                by 1+delta.  Negative variances are first taken
-   !                in absolute value (listed).  Cross-reaction blocks
-   !                are not changed.
-   !                Not done for mfcov=35 (zero-sum rule).
-   !            2 = (added DLA, IAEA, 7 Dec 2026; mfcov=31, 33, 40)
-   !                the same on the joint matrix of all the reactions
-   !                of the run (cross-reaction blocks included; rows
-   !                with variance>0, at most 15000), after negative
-   !                variances are taken in absolute value and the
-   !                correlations |r|>1 are clipped to +-1; the output
-   !                tape is rewritten.  The diagonal blocks are not
-   !                regularized separately.  With mfcov=34 it is ireg=1.
-   !                modified (DLA, IAEA, 8 Dec 2026): mfcov=31, 33: only
-   !                the independent reactions form the joint matrix; the
-   !                derived ones (sums of other reactions, e.g. mt1 and
-   !                mt4) are rebuilt from the regularized independent
-   !                ones and stay the sums of their parts (with them in
-   !                the joint matrix delta was over-estimated).
+   !                largest (epsreg=1e-3): variances unchanged, every
+   !                correlation divided by 1+delta.
+   !            2 = nearest correlation matrix (Higham): the
+   !                correlation matrix nearest to R (Frobenius norm)
+   !                with eigenvalues not below epsreg*largest and the
+   !                zero correlations of R kept (none is created);
+   !                variances unchanged, the correlations change
+   !                mostly where R is invalid (rows with variance>0,
+   !                at most 1000; larger: ireg=1, message; not
+   !                converged in 2000 iterations: the last iterate,
+   !                a valid matrix, with a warning).
+   !            Both: negative variances first taken in absolute
+   !            value (listed) and correlations |r|>1 clipped to +-1;
+   !            the output tape is rewritten.  Joint matrix: for
+   !            mfcov=31, 33, 40 the independent reactions of the run
+   !            (cross-reaction blocks included); the derived ones
+   !            (sums of other reactions, e.g. mt1 and mt4) are
+   !            rebuilt from the regularized independent ones and
+   !            stay the sums of their parts.  For mfcov=34 the
+   !            legendre orders l>=1 of the reaction (the (0,l)
+   !            blocks of il0 are not changed).  Not done for
+   !            mfcov=35 (zero-sum rule) nor for the intermediate
+   !            tape of mfcov=33 with il0=2.  The result is a valid
+   !            matrix, not a corrected evaluation.
+   !            modified (DLA, IAEA, 8 Dec 2026): ireg=1 was the
+   !            shift of each reaction alone (diagonal blocks), which
+   !            left the joint matrix invalid and the derived
+   !            reactions no longer the sums of their parts; ireg=2
+   !            (7 Dec 2026) was the joint shift, now ireg=1.
    !            Whatever ireg, the correlations |r|>1 of every pair
    !            of reactions (user groups) are listed (before, only
    !            the diagonal blocks were checked) (DLA, IAEA, 7 Dec
@@ -844,13 +865,14 @@ contains
            ' rule of mf35',&
            'would be broken by the regularization (warnings only)')
       endif
-      ! ireg=2 (joint matrix of all the reactions, DLA, IAEA, 7 Dec 2026)
-      ! with mfcov=34: one reaction, its orders l>=1 are already
-      ! regularized jointly by ireg=1
-      if (mfcov.eq.34.and.ireg.eq.2) then
-         ireg=1
-         call mess('errorr','ireg=2 with mfcov=34 is ireg=1',&
-           '(joint matrix of the legendre orders)')
+      ! modified (DLA, IAEA, 8 Dec 2026): ireg=1 and 2 act on the joint
+      ! matrix for every mfcov (mfcov=34: the legendre orders l>=1 of
+      ! the reaction); the fine union tape of mfcov=33 with il0=2 is an
+      ! intermediate tape, regularized in the mfcov=34 run
+      if (mfcov.eq.33.and.il0.eq.2.and.ireg.ne.0) then
+         ireg=0
+         call mess('errorr','ireg ignored for mfcov=33 with il0=2:',&
+           'intermediate tape (fine union grid)')
       endif
       if (mfcov.eq.34.and.(il0.lt.0.or.il0.gt.2)) then
          write(strng,'(''illegal il0='',i3)') il0
@@ -1248,34 +1270,34 @@ contains
          call error('errorr',strng,' ')
       endif
       ! (DLA, IAEA, 1 Dec 2026) explanation of ireg
+      ! modified (DLA, IAEA, 8 Dec 2026): ireg=1 joint shift, ireg=2
+      ! nearest correlation matrix
       write(nsyso,'(/&
-        &'' ireg (8th entry of card 7, default 0): for each reaction the'',&
-        &'' eigenvalues of the''/&
-        &'' correlation matrix in the user groups (groups with'',&
-        &'' variance>0; not the evaluated''/&
-        &'' matrix) are printed; invalid if the lowest is below'',&
-        &'' -epsreg*largest (epsreg='',1p,e8.1,'').''/&
-        &'' 0: warning only (lanl values). 1: warning, negative'',&
-        &'' variances taken in absolute''/&
-        &'' value and R''''=(R+delta*I)/(1+delta),'',&
-        &'' delta=-lowest+epsreg*largest: the other''/&
-        &'' variances unchanged, correlations divided by 1+delta'',&
-        &'' (diagonal blocks only;''/&
-        &'' not for mfcov=35). the result is a valid matrix, not a'',&
-        &'' corrected evaluation.''/&
-        &'' 2 (mfcov=31, 33, 40; DLA, IAEA, 7 Dec 2026): the same on'',&
-        &'' the joint matrix of all''/&
-        &'' the reactions of the run (rows with variance>0, at most'',&
-        &'' 15000), after clipping the''/&
-        &'' correlations |r|>1 to +-1; the diagonal blocks are not'',&
-        &'' regularized separately.''/&
-        &'' only the independent reactions form the joint matrix;'',&
-        &'' the derived ones (mt1, mt4,''/&
-        &'' ...) are rebuilt from them (mfcov=31, 33; DLA, IAEA,'',&
-        &'' 8 Dec 2026).''/&
-        &'' for every pair of reactions the correlations |r|>1 are'',&
-        &'' listed whatever ireg.''/&
-        &'' with mfcov=34, ireg=2 is ireg=1.'')') epsreg
+        &'' ireg (8th entry of card 7, default 0): the eigenvalues of'',&
+        &'' the correlation matrices''/&
+        &'' in the user groups (rows with variance>0; not the'',&
+        &'' evaluated matrix) are printed;''/&
+        &'' invalid if the lowest is below -epsreg*largest (epsreg='',&
+        &1p,e8.1,'').  the correlations''/&
+        &'' |r|>1 of every pair of reactions are listed whatever'',&
+        &'' ireg.''/&
+        &'' 0: warning only (lanl values).''/&
+        &'' 1: joint matrix R shifted, R''''=(R+delta*I)/(1+delta),'',&
+        &'' delta=-lowest+epsreg*largest:''/&
+        &'' every correlation divided by 1+delta.''/&
+        &'' 2: nearest correlation matrix to R (Higham) with'',&
+        &'' eigenvalues >= epsreg*largest and''/&
+        &'' the zeros of R kept: the correlations change mostly'',&
+        &'' where R is invalid (at most'',i6/&
+        &'' rows, else ireg=1).''/&
+        &'' 1 and 2: negative variances in absolute value, |r|>1'',&
+        &'' clipped to +-1, variances''/&
+        &'' unchanged.  joint matrix: mfcov=31, 33, 40 the'',&
+        &'' independent reactions, the derived''/&
+        &'' ones (mt1, mt4, ...) rebuilt from them; mfcov=34 the'',&
+        &'' legendre orders l>=1.  not for''/&
+        &'' mfcov=35.  the result is a valid matrix, not a corrected'',&
+        &'' evaluation.'')') epsreg,njncm
       ! (DLA, IAEA, 2 Dec 2026) explanation of ndop, npg
       write(nsyso,'(/&
         &'' ndop, npg (3rd and 4th entries of card 3, default 0): mf32'',&
@@ -1728,7 +1750,7 @@ contains
 
    !--errorr is finished.
    call atend(nout,0)
-   ! joint check (and ireg=2) of all the reactions (DLA, IAEA, 7 Dec 2026)
+   ! joint check (and ireg=1, 2) of all the reactions (DLA, IAEA, 7 Dec 2026)
    if (mfcov.eq.31.or.mfcov.eq.40.or.(mfcov.eq.33.and.il0.ne.2))&
      call jntcov
   330 continue
@@ -12300,6 +12322,11 @@ contains
    integer::nabsv,igab1,igab2,nposv1,ierg1
    logical::diagb
    real(kr),dimension(:,:),allocatable::rcor
+   ! ireg=2 (DLA, IAEA, 8 Dec 2026): nearest correlation matrix
+   real(kr),dimension(:,:),allocatable::rncm
+   logical::usencm
+   integer::nitc,ierc
+   real(kr)::distc,dcmxc,dshc
    real(kr),dimension(:),allocatable::weig
    integer,dimension(:),allocatable::ipv
    real(kr)::epsd
@@ -12759,6 +12786,9 @@ contains
    ! the eigenvalues of all the groups with a variance > 0 are used for
    ! delta.  Groups with zero variance are left as they are.  Not done
    ! for mfcov=35 (the zero-sum rule of mf35 would be broken).
+   ! modified (DLA, IAEA, 8 Dec 2026): the regularization is done here
+   ! only for mfcov=34 (ireg=1 shift, ireg=2 nearest correlation
+   ! matrix); for mfcov=31, 33, 40 on the joint matrix in jntcov.
    ncorr1=0
    nnege=0
    nposv=0
@@ -12767,6 +12797,12 @@ contains
    eigmx0=0
    eigmx1=0
    dreg=0
+   usencm=.false.
+   nitc=0
+   ierc=0
+   distc=0
+   dcmxc=0
+   dshc=0
    nabsv=0
    igab1=0
    igab2=0
@@ -12808,7 +12844,10 @@ contains
       ! eigenvalues of the correlation matrix of all the groups with a
       ! variance > 0 are computed again and the matrix is regularized
       ! if needed, so that a valid matrix is given (DLA, IAEA, 1 Dec 2026)
-      if (ireg.eq.1) then
+      ! modified (DLA, IAEA, 8 Dec 2026): here only for mfcov=34 (one
+      ! reaction; mfcov=31, 33, 40: joint matrix in jntcov); ireg=1
+      ! shift, ireg=2 nearest correlation matrix
+      if (ireg.ge.1.and.mfcov.eq.34) then
          do i1c=1,ngn
             if (cova(i1c,i1c).lt.zero) then
                cova(i1c,i1c)=-cova(i1c,i1c)
@@ -12828,7 +12867,19 @@ contains
          else
             nposv1=nposv
          endif
-         if (mfcov.eq.34.and.nlab34.gt.0) then
+         if (mfcov.eq.34.and.nlab34.gt.0.and.ncm34) then
+            ! ireg=2, legord>1: the correlations of the (1,1) block of
+            ! the nearest correlation matrix of the joint matrix
+            ! (cov34j, DLA, IAEA, 8 Dec 2026)
+            usencm=.true.
+            do i1c=1,nposv1
+               do i2c=1,nposv1
+                  if (i1c.ne.i2c) cova(ipv(i2c),ipv(i1c))=&
+                    rg34(ipv(i2c),ipv(i1c))*&
+                    sqrt(cova(ipv(i1c),ipv(i1c))*cova(ipv(i2c),ipv(i2c)))
+               enddo
+            enddo
+         else if (mfcov.eq.34.and.nlab34.gt.0) then
             ! legord>1: the delta of the joint matrix (cov34j), so that
             ! mt251 is its (1,1) block (DLA, IAEA, 1 Dec 2026)
             if (dreg34.gt.zero) then
@@ -12849,8 +12900,34 @@ contains
                     sqrt(cova(ipv(i1c),ipv(i1c))*cova(ipv(i2c),ipv(i2c)))
                enddo
             enddo
+            ! ireg=2: copy, |r|>1 clipped (DLA, IAEA, 8 Dec 2026)
+            if (ireg.eq.2.and.nposv1.gt.njncm) then
+               write(strng,'(''mt'',i4,'':'',i6,'' groups with variance>0'')')&
+                 mth,nposv1
+               call mess('covout',strng,'ireg=2 too large: ireg=1 (shift) used')
+            else if (ireg.eq.2) then
+               allocate(rncm(nposv1,nposv1))
+               do i1c=1,nposv1
+                  do i2c=1,nposv1
+                     rncm(i1c,i2c)=max(-one,min(one,rcor(i1c,i2c)))
+                  enddo
+               enddo
+            endif
             call eigsym(nposv1,rcor,weig,ierg1)
-            if (weig(1).lt.-epsreg*weig(nposv1)) then
+            if (weig(1).lt.-epsreg*weig(nposv1).and.allocated(rncm)) then
+               ! nearest correlation matrix (DLA, IAEA, 8 Dec 2026)
+               usencm=.true.
+               eigmx1=weig(nposv1)
+               call ncmcor(nposv1,rncm,epsreg*weig(nposv1),ncmtol,&
+                 ncmit,nitc,distc,dcmxc,dshc,ierc)
+               do i1c=1,nposv1
+                  do i2c=1,nposv1
+                     if (i1c.ne.i2c) cova(ipv(i2c),ipv(i1c))=&
+                       rncm(i2c,i1c)*sqrt(cova(ipv(i1c),ipv(i1c))*&
+                       cova(ipv(i2c),ipv(i2c)))
+                  enddo
+               enddo
+            else if (weig(1).lt.-epsreg*weig(nposv1)) then
                dreg=-weig(1)+epsreg*weig(nposv1)
                eigmx1=weig(nposv1)
                do i1c=1,nposv1
@@ -12860,6 +12937,7 @@ contains
                   enddo
                enddo
             endif
+            if (allocated(rncm)) deallocate(rncm)
             deallocate(rcor,weig)
          endif
       endif
@@ -13082,7 +13160,7 @@ contains
    ! (DLA, IAEA, 1 Dec 2026) invalid covariance matrix of a reaction:
    ! negative variances, correlations |r|>1 and negative eigenvalues
    ! (evaluation issue, checks done before writing, see above),
-   ! reported on nsyso and nsyse; values not changed unless ireg=1
+   ! reported on nsyso and nsyse; values not changed unless ireg=1, 2
    if (diagb.and.(nposv.gt.0.or.nabsv.gt.0)) then
       write(nsyso,'(/'' eigenvalues of the correlation matrix (user'',&
         &'' groups) of mt'',&
@@ -13091,10 +13169,20 @@ contains
         eigmx0,nnege
       if (ierg.ne.0) write(nsyso,'('' (eigenvalue iterations not'',&
         &'' converged)'')')
-      if (nabsv.gt.0) write(nsyso,'('' ireg=1:'',i4,&
+      if (nabsv.gt.0) write(nsyso,'('' ireg='',i1,'':'',i4,&
         &'' negative variances (groups'',i4,''-'',i4,'') taken in'',&
-        &'' absolute value'')') nabsv,igab1,igab2
-      if (dreg.gt.zero.and.mfcov.eq.34.and.nlab34.gt.0) then
+        &'' absolute value'')') ireg,nabsv,igab1,igab2
+      if (usencm.and.nlab34.gt.0) then
+         ! (DLA, IAEA, 8 Dec 2026)
+         write(nsyso,'('' regularized (ireg=2): correlations of the'',&
+           &'' nearest correlation matrix of the joint matrix of mt'',&
+           &i3)') mtl34
+      else if (usencm) then
+         write(nsyso,'('' regularized (ireg=2, nearest correlation'',&
+           &'' matrix):'',i6,'' iterations, distance'',1p,e10.3,&
+           &'', largest change of a correlation'',e10.3,&
+           &'', final shift'',e10.3)') nitc,distc,dcmxc,dshc
+      else if (dreg.gt.zero.and.mfcov.eq.34.and.nlab34.gt.0) then
          write(nsyso,'('' regularized (ireg=1) with the delta of the'',&
            &'' joint matrix of mt'',i3,'': delta='',1p,e10.3,&
            &'', correlations divided by'',0p,f8.4)') mtl34,dreg,one+dreg
@@ -13109,8 +13197,8 @@ contains
       if (nabsv.gt.0) then
          write(strng,'(''mt'',i4,'':'',i4,'' negative variances (groups'',&
            &i4,''-'',i4,'')'')') mth,nabsv,igab1,igab2
-         write(strng2,'(''abs value (ireg=1);'',i6,'' |r|>1;'',i5,&
-           &'' neg. eigenvalues'')') ncorr1,nnege
+         write(strng2,'(''abs value (ireg='',i1,'');'',i6,'' |r|>1;'',&
+           &i5,'' neg. eigenvalues'')') ireg,ncorr1,nnege
       else if (nnegv.gt.0) then
          write(strng,'(''mt'',i4,'':'',i4,'' negative variances (groups'',&
            &i4,''-'',i4,'')'')') mth,nnegv,ignv1,ignv2
@@ -13128,9 +13216,17 @@ contains
            one+dreg
          call mess('covout','invalid covariance matrix (evaluation issue),',&
            strng2)
-      else if (ireg.eq.2) then
+      else if (usencm) then
+         ! (DLA, IAEA, 8 Dec 2026)
          call mess('covout','invalid covariance matrix (evaluation issue),',&
-           'joint regularization below (ireg=2)')
+           'nearest correlation matrix (ireg=2)')
+         if (ierc.eq.1) call mess('covout','ireg=2: not converged,',&
+           'last iterate used (a valid matrix, not the nearest)')
+      else if (ireg.ge.1.and.mfcov.ne.34) then
+         write(strng2,'(''joint regularization below (ireg='',i1,'')'')')&
+           ireg
+         call mess('covout','invalid covariance matrix (evaluation issue),',&
+           strng2)
       else
          call mess('covout','invalid covariance matrix (evaluation issue),',&
            'values not changed')
@@ -13363,12 +13459,17 @@ contains
    !  - always: for every pair of different reactions the correlations
    !    |r|>1 of their block are counted and listed (evaluation issue:
    !    covout checks only the block of each reaction with itself);
-   !  - ireg=2: the joint matrix of the reactions (rows with a
+   !  - ireg=1, 2: the joint matrix of the reactions (rows with a
    !    variance>0, at most njmax) is regularized: negative variances
    !    in absolute value, correlations clipped to +-1 and, when the
    !    lowest eigenvalue of the joint correlation matrix R is below
-   !    -epsreg*largest, R'=(R+delta*I)/(1+delta), delta=-lowest+
-   !    epsreg*largest (variances unchanged); nout is rewritten.
+   !    -epsreg*largest, ireg=1: R'=(R+delta*I)/(1+delta), delta=
+   !    -lowest+epsreg*largest; ireg=2 (DLA, IAEA, 8 Dec 2026): R' the
+   !    nearest correlation matrix with eigenvalues >= epsreg*largest
+   !    and the zeros of R kept (ncmcor, at most njncm rows, else
+   !    ireg=1): the rows of nout cover the non-zero values, so the
+   !    regularized values can be written there; variances unchanged;
+   !    nout is rewritten.  (ireg=1 was ireg=2 until 8 Dec 2026.)
    ! modified (DLA, IAEA, 8 Dec 2026): derived reactions (mfcov=31, 33).
    ! A reaction is derived in a group when it is a sum of other
    ! reactions there (akxy(i,i,k)=0 in the range k of the group: nc
@@ -13397,7 +13498,7 @@ contains
    use mainio ! provides nsyso,nsyse
    use util   ! provides repoz,openz,closz,mess,error,skiprz
    use endf   ! provides endf routines and variables
-   use mathm  ! provides eigsym
+   use mathm  ! provides eigsym, ncmcor
    ! internals
    integer,parameter::njmax=15000
    integer::mfo,nr,nocc,iocc,nb,nw,nwb,i,ir,jr,ig,igp,k,n,ier,nneg
@@ -13408,6 +13509,11 @@ contains
    real(kr),dimension(:),allocatable::krc2,b,w
    real(kr),dimension(:,:),allocatable::var,rmx,a,sg,ctot
    real(kr),dimension(:),allocatable::dmx
+   ! ireg=2: regularized joint correlation matrix (DLA, IAEA, 8 Dec 2026)
+   real(kr),dimension(:,:),allocatable::rreg
+   logical::usencm
+   integer::nit,ierc
+   real(kr)::dist,dcmx,wnew,dsh
    real(kr),dimension(:,:,:),allocatable::tco
    logical,dimension(:),allocatable::isder,isexc
    logical,dimension(:,:),allocatable::der
@@ -13585,10 +13691,12 @@ contains
    !--all the blocks on nout (absolute covariances), rows (ig,ir)
    allocate(itot(ngn,nr))
    ntot=ngn*nr
-   doreg=(ireg.eq.2)
+   doreg=(ireg.ge.1)
+   usencm=.false.
    if (doreg.and.nder.gt.0.and.ntot.gt.njmax) then
       write(strng,'(''matrix of'',i7,'' rows > '',i6)') ntot,njmax
-      call mess('jntcov',strng,'ireg=2 not done (size)')
+      write(strng2,'(''ireg='',i1,'' not done (size)'')') ireg
+      call mess('jntcov',strng,strng2)
       doreg=.false.
    endif
    do ir=1,nr
@@ -13604,7 +13712,7 @@ contains
 
    !--derived reactions: the covariance on nout must be the one rebuilt
    !--from the independent reactions (else: given explicitly, left out;
-   !--checked when ireg=2, the default run is not changed)
+   !--checked when ireg=1, 2, the default run is not changed)
    nexc=0
    if (allocated(ctot)) then
       allocate(dmx(nr))
@@ -13667,7 +13775,7 @@ contains
       enddo
    endif
 
-   !--correlations of the blocks (and joint matrix for ireg=2)
+   !--correlations of the blocks (and joint matrix for ireg=1, 2)
    allocate(ncnt(nr,nr),igmx(nr,nr),jgmx(nr,nr),rmx(nr,nr))
    ncnt=0
    igmx=0
@@ -13767,22 +13875,38 @@ contains
    if (npairi.gt.0) then
       write(strng,'(i5,'' pairs of reactions with |r|>1'',&
         &'' (cross blocks)'')') npairi
-      if (ireg.eq.2) then
-         call mess('jntcov',strng,&
-           'invalid joint matrix (evaluation issue), ireg=2 below')
+      if (ireg.ge.1) then
+         write(strng2,'(''invalid joint matrix (evaluation issue),'',&
+           &'' ireg='',i1,'' below'')') ireg
+         call mess('jntcov',strng,strng2)
       else
          call mess('jntcov',strng,&
            'invalid joint matrix (evaluation issue), values not changed')
       endif
    endif
 
-   !--ireg=2: eigenvalues of the joint correlation matrix and delta
+   !--ireg=1, 2: eigenvalues of the joint correlation matrix; delta
+   !--(ireg=1) or nearest correlation matrix (ireg=2)
    if (.not.doreg) then
-      if (ireg.eq.2) then
+      if (ireg.ge.1) then
          write(strng,'(''joint matrix of'',i7,'' rows'')') n
-         call mess('jntcov',strng,'ireg=2: not regularized (size)')
+         write(strng2,'(''ireg='',i1,'': not regularized (size)'')') ireg
+         call mess('jntcov',strng,strng2)
       endif
       go to 900
+   endif
+   ! ireg=2: copy of the clipped matrix (full, symmetric)
+   if (ireg.eq.2.and.n.le.njncm) then
+      allocate(rreg(n,n))
+      do i=1,n
+         do k=1,i
+            rreg(i,k)=a(i,k)
+            rreg(k,i)=a(i,k)
+         enddo
+      enddo
+   else if (ireg.eq.2) then
+      write(strng,'(''joint matrix of'',i7,'' rows >'',i6)') n,njncm
+      call mess('jntcov',strng,'ireg=2 too large: ireg=1 (shift) used')
    endif
    allocate(w(n))
    call eigsym(n,a,w,ier)
@@ -13795,23 +13919,52 @@ contains
    enddo
    deallocate(w)
    dreg=0
-   if (nneg.gt.0) dreg=-wmin+epsreg*wmax
-   write(nsyso,'('' ireg=2: joint matrix of the independent reactions,'',&
-     &i7,'' rows with variance>0:'',i5,'' negative variances'',&
-     &'' (absolute value),'',i7,'' correlations |r|>1 clipped''/&
+   write(nsyso,'('' ireg='',i1,'': joint matrix of the independent'',&
+     &'' reactions,'',i7,'' rows with variance>0:'',i5,'' negative'',&
+     &'' variances (absolute value),'',i7,'' correlations |r|>1'',&
+     &'' clipped''/&
      &''   eigenvalues of the clipped correlation matrix: min'',1p,&
-     &e11.3,'', max'',e11.3,'', below -epsreg*max'',i6)') n,nabs,&
+     &e11.3,'', max'',e11.3,'', below -epsreg*max'',i6)') ireg,n,nabs,&
      nclip,wmin,wmax,nneg
    if (nder.gt.0) write(nsyso,'(''   derived reactions rebuilt from'',&
      &'' the regularized independent ones'')')
    if (ier.ne.0) write(nsyso,'(''   (eigenvalue iterations not'',&
      &'' converged)'')')
-   if (dreg.gt.zero) then
+   if (nneg.gt.0.and.allocated(rreg)) then
+      !--ireg=2: nearest correlation matrix (DLA, IAEA, 8 Dec 2026)
+      usencm=.true.
+      call ncmcor(n,rreg,epsreg*wmax,ncmtol,ncmit,nit,dist,dcmx,dsh,ierc)
+      ! lowest eigenvalue of the result
+      allocate(a(n,n),w(n))
+      a=rreg
+      call eigsym(n,a,w,ier)
+      wnew=w(1)
+      deallocate(a,w)
+      write(nsyso,'(''   regularized (nearest correlation matrix):'',&
+        &i6,'' iterations, distance'',1p,e10.3,'' (frobenius),''/&
+        &''   largest change of a correlation'',e10.3,&
+        &'', lowest eigenvalue now'',e10.3,'', final shift'',e10.3)')&
+        nit,dist,dcmx,wnew,dsh
+      write(strng,'(''ireg=2: nearest correlation matrix,'',i6,&
+        &'' it.'')') nit
+      write(strng2,'(''largest change of a correlation'',1p,e10.3)') dcmx
+      call mess('jntcov',strng,strng2)
+      if (ierc.eq.1) then
+         write(strng,'(''ireg=2: not converged in'',i6,'' iterations'')')&
+           ncmit
+         call mess('jntcov',strng,&
+           'last iterate used (a valid matrix, not the nearest)')
+      else if (ierc.eq.2) then
+         call mess('jntcov','ireg=2: eigenvector iterations',&
+           'not converged (eigsyv), check the result')
+      endif
+   else if (nneg.gt.0) then
+      dreg=-wmin+epsreg*wmax
       write(nsyso,'(''   regularized: delta='',1p,e10.3,&
         &'', correlations divided by'',0p,f9.4,&
         &'', lowest eigenvalue now'',1p,e10.3)') dreg,one+dreg,&
         epsreg*wmax/(one+dreg)
-      write(strng,'(''ireg=2: correlations divided by'',f9.4)') one+dreg
+      write(strng,'(''ireg=1: correlations divided by'',f9.4)') one+dreg
       if (dreg.gt.one) then
          ! more than half of every correlation removed
          call mess('jntcov',strng,&
@@ -13820,7 +13973,7 @@ contains
          call mess('jntcov',strng,'joint matrix of all the reactions')
       endif
    endif
-   rewrite=(dreg.gt.zero.or.nclip.gt.0.or.nabs.gt.0)
+   rewrite=(dreg.gt.zero.or.usencm.or.nclip.gt.0.or.nabs.gt.0)
    if (.not.rewrite) go to 900
 
    !--regularized independent covariances (absolute) in ctot
@@ -13840,7 +13993,8 @@ contains
                      r=ctot(itot(ig,ir),itot(igp,jr))/&
                        (absc(ig,ir)*absc(igp,jr))
                      r=max(-one,min(one,r))
-                     ctot(itot(ig,ir),itot(igp,jr))=r/(one+dreg)*&
+                     ctot(itot(ig,ir),itot(igp,jr))=&
+                       rnew(ipos(ig,ir),ipos(igp,jr),r)*&
                        absc(ig,ir)*absc(igp,jr)
                   endif
                enddo
@@ -13927,9 +14081,23 @@ contains
    if (allocated(a)) deallocate(a)
    if (allocated(ctot)) deallocate(ctot)
    if (allocated(tco)) deallocate(tco)
+   if (allocated(rreg)) deallocate(rreg)
    return
 
    contains
+
+   real(kr) function rnew(ip1,iq1,r1)
+   ! regularized correlation of the joint rows ip1, iq1 (clipped value
+   ! r1): ireg=1 r1/(1+delta), ireg=2 the nearest correlation matrix
+   ! (DLA, IAEA, 8 Dec 2026)
+   integer::ip1,iq1
+   real(kr)::r1
+   if (usencm) then
+      rnew=rreg(ip1,iq1)
+   else
+      rnew=r1/(one+dreg)
+   endif
+   end function rnew
 
    logical function same(x,y)
    ! equal c2 values (izam zzzaaa.sss) within the 7-digit precision
@@ -13992,7 +14160,7 @@ contains
       else
          rr=b(6+kk)/(s1*s2)
          rr=max(-one,min(one,rr))
-         b(6+kk)=rr/(one+dreg)*s1*s2
+         b(6+kk)=rnew(ipos(ig1,ir1),ipos(ig2,jr1),rr)*s1*s2
       endif
    enddo
    end subroutine newrow
@@ -14143,7 +14311,7 @@ contains
    !--------------------------------------------------------------------
    use mainio ! provides nsyso,nsyse
    use util ! provides mess
-   use mathm ! provides eigsym
+   use mathm ! provides eigsym, ncmcor
    ! internals
    integer::nl,nb,ib,l,l1,ig,igp,ju,jup,n,i,j,np,ierg,nneg,ncor,nnege
    integer::nsm,ig1,ig2
@@ -14151,6 +14319,10 @@ contains
    real(kr)::d,rc,emn,emx
    real(kr),dimension(:),allocatable::wg,w
    real(kr),dimension(:,:),allocatable::cj,rr
+   ! ireg=2 (DLA, IAEA, 8 Dec 2026)
+   real(kr),dimension(:,:),allocatable::rn
+   integer::nitc,ierc
+   real(kr)::distc,dcmxc,dshc
    character(60)::strng,strng2
    real(kr),parameter::tiny34=1.e-30_kr
    real(kr),parameter::zero=0
@@ -14337,10 +14509,13 @@ contains
      &'' (user groups) of mt'',i3,'' (l=1 to'',i3,'';'',i5,&
      &'' entries with variance>0): min'',1p,e11.3,'', max'',e11.3,&
      &'', negative'',i4)') mtl34,nl,np,emn,emx,nnege
-   !--optional regularization
+   !--optional regularization (ireg=1 shift; ireg=2 nearest correlation
+   !--matrix, DLA, IAEA, 8 Dec 2026)
    dreg34=0
    nabs34=0
-   if (ireg.eq.1) then
+   ncm34=.false.
+   if (allocated(rg34)) deallocate(rg34)
+   if (ireg.ge.1) then
       do i=1,n
          if (cj(i,i).lt.zero) then
             cj(i,i)=-cj(i,i)
@@ -14362,8 +14537,52 @@ contains
                  sqrt(cj(ipv(i),ipv(i))*cj(ipv(j),ipv(j)))
             enddo
          enddo
+         ! ireg=2: copy, |r|>1 clipped (DLA, IAEA, 8 Dec 2026)
+         if (ireg.eq.2.and.np.le.njncm) then
+            allocate(rn(np,np))
+            do i=1,np
+               do j=1,np
+                  rn(i,j)=max(-one,min(one,rr(i,j)))
+               enddo
+            enddo
+         else if (ireg.eq.2) then
+            write(strng,'(''mt'',i4,'': joint matrix of'',i6,'' rows'')')&
+              mtl34,np
+            call mess('cov34j',strng,'ireg=2 too large: ireg=1 (shift) used')
+         endif
          call eigsym(np,rr,w,ierg)
-         if (w(1).lt.-epsreg*w(np)) then
+         if (w(1).lt.-epsreg*w(np).and.allocated(rn)) then
+            ! nearest correlation matrix of the joint matrix of the
+            ! orders (DLA, IAEA, 8 Dec 2026)
+            call ncmcor(np,rn,epsreg*w(np),ncmtol,ncmit,nitc,distc,&
+              dcmxc,dshc,ierc)
+            ncm34=.true.
+            do i=1,np
+               do j=1,np
+                  if (i.ne.j) cj(ipv(i),ipv(j))=rn(i,j)*&
+                    sqrt(cj(ipv(i),ipv(i))*cj(ipv(j),ipv(j)))
+               enddo
+            enddo
+            ! correlations of the (1,1) block for mt251 in covout
+            allocate(rg34(ngn,ngn))
+            rg34=0
+            do i=1,np
+               do j=1,np
+                  if (ipv(i).le.ngn.and.ipv(j).le.ngn) rg34(ipv(i),ipv(j))=&
+                    rn(i,j)
+               enddo
+            enddo
+            write(nsyso,'('' regularized (ireg=2, nearest correlation'',&
+              &'' matrix):'',i6,'' iterations, distance'',1p,e10.3,&
+              &'', largest change of a correlation'',e10.3,&
+              &'', final shift'',e10.3)') nitc,distc,dcmxc,dshc
+            if (ierc.eq.1) then
+               write(strng,'(''mt'',i4,'': ireg=2 not converged in'',i6,&
+                 &'' it.'')') mtl34,ncmit
+               call mess('cov34j',strng,&
+                 'last iterate used (a valid matrix, not the nearest)')
+            endif
+         else if (w(1).lt.-epsreg*w(np)) then
             dreg34=-w(1)+epsreg*w(np)
             do i=1,np
                do j=1,np
@@ -14376,9 +14595,10 @@ contains
               epsreg*w(np)/(one+dreg34)
          endif
          deallocate(rr)
+         if (allocated(rn)) deallocate(rn)
       endif
-      if (nabs34.gt.0) write(nsyso,'('' ireg=1:'',i5,'' negative'',&
-        &'' variances taken in absolute value'')') nabs34
+      if (nabs34.gt.0) write(nsyso,'('' ireg='',i1,'':'',i5,'' negative'',&
+        &'' variances taken in absolute value'')') ireg,nabs34
       ib=0
       do l=1,nl
          do l1=l,nl
@@ -14397,7 +14617,11 @@ contains
         &'' negative variances'')') mtl34,nl,nneg
       write(strng2,'(i6,'' |r|>1;'',i5,'' neg. eigenvalues'')') ncor,nnege
       call mess('cov34j',strng,strng2)
-      if (ireg.eq.1) then
+      if (ncm34) then
+         ! (DLA, IAEA, 8 Dec 2026)
+         call mess('cov34j','invalid covariance matrix (evaluation issue),',&
+           'nearest correlation matrix (ireg=2)')
+      else if (ireg.ge.1) then
          write(strng2,'(''abs value, correlations /'',f8.4,'' (ireg=1)'')')&
            one+dreg34
          call mess('cov34j','invalid covariance matrix (evaluation issue),',&
