@@ -2257,7 +2257,7 @@ contains
    ! for fine-group covariance calculations.
    !--------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso,nsyse
-   use util ! provides repoz,error,sigfig
+   use util ! provides repoz,error,sigfig,mess
    use endf ! provides endf routines and variables
    ! externals
    integer::neki
@@ -2271,6 +2271,9 @@ contains
    integer::ilfs,nfs,ient
    real(kr)::elh,ehh
    character(60)::strng1,strng2
+   ! (DLA, IAEA, 8 Dec 2026) nc formula ranges of a derived reaction
+   integer::nder0
+   real(kr)::dlo(10),dhi(10)
    integer,parameter::irmax=80
    real(kr)::el(irmax),eh(irmax)
    integer::nmtr(irmax),imtr(irmax),jak(irmax)
@@ -2494,6 +2497,7 @@ contains
       nc=n1h
       ni=n2h
    endif
+   nder0=0
    if (nc.eq.0) go to 290
 
    !--loop over nc sub-subsections
@@ -2529,7 +2533,18 @@ contains
       call merge(scr(1),nt,nxmax,eni,neni,nenimx,ndig,zero,zero)
       elh=sigfig(c1h,ndig,0)
       ehh=sigfig(c2h,ndig,0)
-      if (lty.eq.0) go to 260
+      if (lty.eq.0) then
+         ! (DLA, IAEA, 8 Dec 2026) range of the formula of a derived
+         ! reaction, checked against its ni data below
+         if (mat1.eq.0.and.mt1.eq.mth) then
+            nder0=nder0+1
+            if (nder0.le.10) then
+               dlo(nder0)=elh
+               dhi(nder0)=ehh
+            endif
+         endif
+         go to 260
+      endif
       matstd=l1h
       mtstd=l2h
       if (nstan.eq.0) then
@@ -2590,6 +2605,11 @@ contains
            'see nwscr')
          call moreio(nendf,0,0,scr(l),nb,nw)
       enddo
+      ! (DLA, IAEA, 8 Dec 2026) non-zero ni data of a derived reaction
+      ! in the range of its nc formula (lty=0): not used by covcal
+      ! there (the covariance is the one of the sum of its parts);
+      ! reported as an evaluation issue (zero data are not reported)
+      if (nder0.gt.0.and.mfcov.ne.35) call nidrv
       if (iok.eq.0) go to 350
       if (mfcov.eq.34) then
          ! modified (DLA, IAEA, 30 Nov 2026): all orders up to lmxp
@@ -2705,6 +2725,56 @@ contains
   610 continue
    if (allocated(scr)) deallocate(scr)
    return
+
+   contains
+
+   subroutine nidrv
+   ! (DLA, IAEA, 8 Dec 2026) message when the ni sub-subsection in scr
+   ! (list record as read above) has non-zero data in the range of an
+   ! nc formula (lty=0) of the same reaction
+   integer::lbx,np,k,id,ne1,ne2,nf
+   real(kr)::e1,e2
+   logical::hit
+   real(kr),parameter::zero=0
+   lbx=nint(scr(4))
+   np=nint(scr(6))
+   hit=.false.
+   if (lbx.lt.5.or.lbx.eq.8) then
+      ! (E_k,F_k) pairs: F_k applies on [E_k,E_k+1]
+      do k=1,np-1
+         if (scr(8+2*(k-1)).eq.zero) cycle
+         e1=scr(7+2*(k-1))
+         e2=scr(7+2*k)
+         do id=1,min(nder0,10)
+            if (e1.lt.dhi(id).and.e2.gt.dlo(id)) hit=.true.
+         enddo
+      enddo
+   else if (lbx.eq.5.or.lbx.eq.6) then
+      ! energies, then the matrix: any non-zero value, grid overlapping
+      ne1=np
+      ne2=0
+      if (lbx.eq.6) ne2=(nint(scr(5))-1)/np
+      nf=nint(scr(5))-ne1-ne2
+      if (lbx.eq.5) nf=nint(scr(5))-ne1
+      e1=scr(7)
+      e2=scr(6+ne1)
+      do id=1,min(nder0,10)
+         if (e1.lt.dhi(id).and.e2.gt.dlo(id)) then
+            do k=1,nf
+               if (scr(6+ne1+ne2+k).ne.zero) hit=.true.
+            enddo
+         endif
+      enddo
+   endif
+   if (hit) then
+      write(strng1,'(''mf'',i2,'' mt'',i4,'': ni data (lb='',i2,'') in the'',&
+        &'' range of'')') mfh,mth,lbx
+      write(strng2,'(''its nc formula (lty=0), not used there (eval.'',&
+        &'' issue)'')')
+      call mess('gridd',strng1,strng2)
+   endif
+   end subroutine nidrv
+
    end subroutine gridd
 
    subroutine eni34(imode34)
