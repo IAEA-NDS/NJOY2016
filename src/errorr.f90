@@ -5632,7 +5632,11 @@ contains
          call listio(nendf,0,0,a(l1),nb,nw)
          nch=n2h
          call listio(nendf,0,0,a(l1),nb,nw)
-         nx=n2h
+         ! modified (W. Haeck, NJOY2016 branch fix/sammy-derivatives,
+         ! 27 Nov 2026): the loop over the standard deviations runs over
+         ! the resonances (NRSA, l2h); with NX (n2h, two lines per
+         ! resonance) twice the entries were read.
+         nx=l2h
          do while (nb.ne.0)
             l1=l1+nw
             if (l1.gt.nwscr) call error('rpxsam','storage exceeded','in a')
@@ -5653,6 +5657,11 @@ contains
       l3=lptr
       call contio(nendf,0,0,a(l3),nb,nw)
       nx=l1h
+      !  (W. Haeck, NJOY2016 branch fix/sammy-derivatives, 27 Nov 2026)
+      if (npar.ne.l2h) then
+         call error('rpxsam','number of resonance parameters not equal to correlation matrix order',&
+                    &'check the evaluation')
+      endif
       if (nx.eq.0) nx=2
       nnn=l2h
       nm=n1h

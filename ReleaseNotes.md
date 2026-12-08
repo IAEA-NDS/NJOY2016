@@ -1,6 +1,20 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 8 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 08Dec26. Two fixes
+of W. Haeck (LANL NJOY2016 branch fix/sammy-derivatives) taken into the IAEA version; the third fix of that branch
+(transposition of the resolved-range covariance in covcal) was already in the IAEA version.
+
+This update fixes the following issues (also in LANL NJOY2016.80):
+  - ERRORR (rpxsamm, MF32 LRF=7 LCOMP=2): the standard deviations of each spin group were read over NX (N2H)
+    instead of the number of resonances NRSA (L2H); the two agree in files where NX = NRSA (FENDL-3.2d W-182,
+    W-184: results unchanged).  An error stop is added when the number of resonance parameters is not the order of
+    the correlation matrix.
+  - SAMM (setr, setqri): psmall was initialised to 0 and the small-penetrability regime was detected by
+    psmall /= 0, so it was missed when the penetrability factor is zero.  psmall is now initialised to -1.  It is
+    used only for the partial derivatives (ERRORR); RECONR cross sections do not change.
+
 ## NJOY2016.80+ (IAEA-NDS, 7 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 07Dec26. ERRORR
 review: MF35 with a GENDF tape, MF40 flux, joint check of the covariance matrices, PENDF and GENDF together.  New
