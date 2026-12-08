@@ -7,6 +7,7 @@ module mathm
    !--Public routines
    public legndr,e1,gami,erfc
    public eigsym  ! (DLA, IAEA, dlopezaldama@gmail.com, 1 Dec 2026)
+   public eigsyv,ncmcor  ! (DLA, IAEA, 8 Dec 2026)
 
 contains
 
@@ -1407,6 +1408,298 @@ contains
    enddo
    return
    end subroutine eigsym
+
+   subroutine eigsyv(n,a,w,ier)
+   !--------------------------------------------------------------------
+   ! Eigenvalues w(1..n), ascending, and eigenvectors of the real
+   ! symmetric matrix a(n,n): on output the column j of a is the
+   ! normalized eigenvector of w(j).  Householder reduction to
+   ! tridiagonal form with the transformation accumulated, and
+   ! implicit QL iterations with the rotations applied to the vectors
+   ! (as eigsym, with the vectors).  ier=1 if the QL iterations did not
+   ! converge (30 per eigenvalue).
+   ! Added (DLA, IAEA, 8 Dec 2026) for the nearest correlation matrix
+   ! (ncmcor) of the errorr regularization ireg=2.
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,ier
+   real(kr)::a(n,n),w(n)
+   ! internals
+   integer::i,j,k,l,m,iter,kmin
+   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b
+   real(kr),dimension(:),allocatable::e,d
+   real(kr),parameter::zero=0,one=1,two=2
+
+   ier=0
+   allocate(e(n),d(n))
+   e=0
+   d=0
+   !--householder reduction (lower triangle), transformation kept
+   do i=n,2,-1
+      l=i-1
+      h=0
+      scale=0
+      if (l.gt.1) then
+         do k=1,l
+            scale=scale+abs(a(i,k))
+         enddo
+         if (scale.eq.zero) then
+            e(i)=a(i,l)
+         else
+            do k=1,l
+               a(i,k)=a(i,k)/scale
+               h=h+a(i,k)**2
+            enddo
+            f=a(i,l)
+            g=-sign(sqrt(h),f)
+            e(i)=scale*g
+            h=h-f*g
+            a(i,l)=f-g
+            f=0
+            do j=1,l
+               ! stored for the eigenvectors
+               a(j,i)=a(i,j)/h
+               g=0
+               do k=1,j
+                  g=g+a(j,k)*a(i,k)
+               enddo
+               do k=j+1,l
+                  g=g+a(k,j)*a(i,k)
+               enddo
+               e(j)=g/h
+               f=f+e(j)*a(i,j)
+            enddo
+            hh=f/(h+h)
+            do j=1,l
+               f=a(i,j)
+               g=e(j)-hh*f
+               e(j)=g
+               do k=1,j
+                  a(j,k)=a(j,k)-(f*e(k)+g*a(i,k))
+               enddo
+            enddo
+         endif
+      else
+         e(i)=a(i,l)
+      endif
+      d(i)=h
+   enddo
+   d(1)=0
+   e(1)=0
+   !--accumulate the transformation in a
+   do i=1,n
+      l=i-1
+      if (d(i).ne.zero) then
+         do j=1,l
+            g=0
+            do k=1,l
+               g=g+a(i,k)*a(k,j)
+            enddo
+            do k=1,l
+               a(k,j)=a(k,j)-g*a(k,i)
+            enddo
+         enddo
+      endif
+      d(i)=a(i,i)
+      a(i,i)=1
+      do j=1,l
+         a(i,j)=0
+         a(j,i)=0
+      enddo
+   enddo
+   do i=1,n
+      w(i)=d(i)
+   enddo
+   !--implicit ql iterations on the tridiagonal (w, e), vectors in a
+   do i=2,n
+      e(i-1)=e(i)
+   enddo
+   e(n)=0
+   do l=1,n
+      iter=0
+      do
+         m=n
+         do k=l,n-1
+            dd=abs(w(k))+abs(w(k+1))
+            if (abs(e(k)).le.epsilon(one)*dd) then
+               m=k
+               exit
+            endif
+         enddo
+         if (m.eq.l) exit
+         iter=iter+1
+         if (iter.gt.30) then
+            ier=1
+            exit
+         endif
+         g=(w(l+1)-w(l))/(two*e(l))
+         r=hypot(g,one)
+         g=w(m)-w(l)+e(l)/(g+sign(r,g))
+         s=1
+         c=1
+         p=0
+         do i=m-1,l,-1
+            f=s*e(i)
+            b=c*e(i)
+            r=hypot(f,g)
+            e(i+1)=r
+            if (r.eq.zero) then
+               w(i+1)=w(i+1)-p
+               e(m)=0
+               exit
+            endif
+            s=f/r
+            c=g/r
+            g=w(i+1)-p
+            r=(w(i)-g)*s+two*c*b
+            p=s*r
+            w(i+1)=g+p
+            g=c*r-b
+            ! the same rotation on the eigenvectors
+            do k=1,n
+               f=a(k,i+1)
+               a(k,i+1)=s*a(k,i)+c*f
+               a(k,i)=c*a(k,i)-s*f
+            enddo
+         enddo
+         if (r.eq.zero.and.i.ge.l) cycle
+         w(l)=w(l)-p
+         e(l)=g
+         e(m)=0
+      enddo
+   enddo
+   deallocate(e,d)
+   !--ascending order (selection sort, columns of a swapped)
+   do i=1,n-1
+      kmin=i
+      do j=i+1,n
+         if (w(j).lt.w(kmin)) kmin=j
+      enddo
+      if (kmin.ne.i) then
+         p=w(i)
+         w(i)=w(kmin)
+         w(kmin)=p
+         do k=1,n
+            p=a(k,i)
+            a(k,i)=a(k,kmin)
+            a(k,kmin)=p
+         enddo
+      endif
+   enddo
+   return
+   end subroutine eigsyv
+
+   subroutine ncmcor(n,a,eta,tol,maxit,nit,dist,dmx,dsh,ier)
+   !--------------------------------------------------------------------
+   ! Nearest correlation matrix (N. J. Higham, IMA J. Numer. Anal. 22
+   ! (2002) 329) with the zero entries kept: a(n,n), a symmetric
+   ! matrix with unit diagonal (a correlation matrix that is not
+   ! positive semi-definite), is replaced by the correlation matrix
+   ! nearest to it in the Frobenius norm whose eigenvalues are not
+   ! below eta (0 < eta < 1) and whose off-diagonal entries are zero
+   ! where those of a are zero (no correlation is created where the
+   ! data give none; the identity matrix satisfies both conditions).
+   ! Alternating projections with Dykstra's correction: on the matrices
+   ! with eigenvalues >= eta (eigenvalues below eta set to eta) and on
+   ! the matrices with unit diagonal and the zeros of a, until the
+   ! relative change of the second one (Y) between two iterations is
+   ! below tol (at most maxit iterations; the distance between the two
+   ! projections decreases much more slowly, and the final shift below
+   ! makes the result valid).
+   ! The result is the last projection Y (unit diagonal, zeros of a);
+   ! if its lowest eigenvalue is below eta (not fully converged) it is
+   ! shifted, Y'=(Y+dsh*I)/(1+dsh) with the lowest eigenvalue of Y'
+   ! equal to eta, so it is always a valid correlation matrix.
+   ! nit: iterations done; dist: Frobenius norm of the change of a;
+   ! dmx: largest change of an element of a; dsh: final shift (0 when
+   ! not needed); ier=1: not converged in maxit iterations; ier=2:
+   ! eigenvalue iterations not converged (eigsyv, eigsym).
+   ! Added (DLA, IAEA, 8 Dec 2026) for errorr, ireg=2.
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,maxit,nit,ier
+   real(kr)::a(n,n),eta,tol,dist,dmx,dsh
+   ! internals
+   integer::i,j,k,it,iev
+   real(kr)::dy,ny,t
+   real(kr),dimension(:),allocatable::w
+   real(kr),dimension(:,:),allocatable::y,ds,x,z,pr
+   logical,dimension(:,:),allocatable::zer
+   real(kr),parameter::zero=0,one=1
+
+   ier=0
+   nit=0
+   dsh=0
+   allocate(w(n),y(n,n),ds(n,n),x(n,n),z(n,n),pr(n,n),zer(n,n))
+   ! zero entries of a (kept)
+   do j=1,n
+      do i=1,n
+         zer(i,j)=(i.ne.j.and.a(i,j).eq.zero)
+      enddo
+   enddo
+   y=a
+   ds=0
+   do it=1,maxit
+      nit=it
+      !--projection on the matrices with eigenvalues >= eta
+      x=y-ds
+      z=x
+      call eigsyv(n,z,w,iev)
+      if (iev.ne.0) ier=2
+      do k=1,n
+         w(k)=max(w(k),eta)
+      enddo
+      ! x holds y-ds; projection P(y-ds) = z w z^T and Dykstra's
+      ! correction ds = P(y-ds) - (y-ds)
+      do j=1,n
+         do i=j,n
+            t=0
+            do k=1,n
+               t=t+z(i,k)*w(k)*z(j,k)
+            enddo
+            ds(i,j)=t-x(i,j)
+            ds(j,i)=ds(i,j)
+            pr(i,j)=t
+            pr(j,i)=t
+         enddo
+      enddo
+      !--projection on the matrices with unit diagonal and the zeros
+      dy=0
+      ny=0
+      do j=1,n
+         do i=1,n
+            t=pr(i,j)
+            if (i.eq.j) t=1
+            if (zer(i,j)) t=0
+            dy=dy+(t-y(i,j))**2
+            ny=ny+t**2
+            y(i,j)=t
+         enddo
+      enddo
+      if (sqrt(dy/ny).lt.tol) exit
+      if (it.eq.maxit) ier=max(ier,1)
+   enddo
+   !--lowest eigenvalue of y; shift if below eta
+   z=y
+   call eigsym(n,z,w,iev)
+   if (iev.ne.0) ier=2
+   if (w(1).lt.eta) dsh=(eta-w(1))/(one-eta)
+   !--result and change of a
+   dist=0
+   dmx=0
+   do j=1,n
+      do i=1,n
+         t=y(i,j)/(one+dsh)
+         if (i.eq.j) t=1
+         dist=dist+(t-a(i,j))**2
+         dmx=max(dmx,abs(t-a(i,j)))
+         a(i,j)=t
+      enddo
+   enddo
+   dist=sqrt(dist)
+   deallocate(w,y,ds,x,z,pr,zer)
+   return
+   end subroutine ncmcor
 
 end module mathm
 
