@@ -474,9 +474,13 @@ contains
    !                variances are taken in absolute value and the
    !                correlations |r|>1 are clipped to +-1; the output
    !                tape is rewritten.  The diagonal blocks are not
-   !                regularized separately.  Derived reactions (e.g.
-   !                mt4) are then no longer exactly the sum of their
-   !                parts.  With mfcov=34 it is ireg=1.
+   !                regularized separately.  With mfcov=34 it is ireg=1.
+   !                modified (DLA, IAEA, 8 Dec 2026): mfcov=31, 33: only
+   !                the independent reactions form the joint matrix; the
+   !                derived ones (sums of other reactions, e.g. mt1 and
+   !                mt4) are rebuilt from the regularized independent
+   !                ones and stay the sums of their parts (with them in
+   !                the joint matrix delta was over-estimated).
    !            Whatever ireg, the correlations |r|>1 of every pair
    !            of reactions (user groups) are listed (before, only
    !            the diagonal blocks were checked) (DLA, IAEA, 7 Dec
@@ -1265,8 +1269,10 @@ contains
         &'' 15000), after clipping the''/&
         &'' correlations |r|>1 to +-1; the diagonal blocks are not'',&
         &'' regularized separately.''/&
-        &'' derived reactions (e.g. mt4) are then no longer exactly'',&
-        &'' the sum of their parts.''/&
+        &'' only the independent reactions form the joint matrix;'',&
+        &'' the derived ones (mt1, mt4,''/&
+        &'' ...) are rebuilt from them (mfcov=31, 33; DLA, IAEA,'',&
+        &'' 8 Dec 2026).''/&
         &'' for every pair of reactions the correlations |r|>1 are'',&
         &'' listed whatever ireg.''/&
         &'' with mfcov=34, ireg=2 is ireg=1.'')') epsreg
@@ -13287,33 +13293,60 @@ contains
    !  - always: for every pair of different reactions the correlations
    !    |r|>1 of their block are counted and listed (evaluation issue:
    !    covout checks only the block of each reaction with itself);
-   !  - ireg=2: the joint matrix of all the reactions (rows with a
+   !  - ireg=2: the joint matrix of the reactions (rows with a
    !    variance>0, at most njmax) is regularized: negative variances
    !    in absolute value, correlations clipped to +-1 and, when the
    !    lowest eigenvalue of the joint correlation matrix R is below
    !    -epsreg*largest, R'=(R+delta*I)/(1+delta), delta=-lowest+
    !    epsreg*largest (variances unchanged); nout is rewritten.
+   ! modified (DLA, IAEA, 8 Dec 2026): derived reactions (mfcov=31, 33).
+   ! A reaction is derived in a group when it is a sum of other
+   ! reactions there (akxy(i,i,k)=0 in the range k of the group: nc
+   ! sub-subsections with lty=0, e.g. mt1 and mt4, or mt1 added by
+   ! addmt1).  Its covariance is a linear combination of those of the
+   ! independent reactions, so it adds no information: the check and
+   ! the regularization use the independent reactions only, and the
+   ! blocks of the derived reactions are rebuilt from the regularized
+   ! independent ones (C_D = T C_I T^T, C_DI = T C_I), so that they stay
+   ! the sums of their parts.  With the derived reactions in the joint
+   ! matrix the same defect was counted several times and delta was
+   ! over-estimated (ENDF/B-VIII.0 U-235 on the evaluator grid: 442
+   ! instead of 297).  The |r|>1 of the blocks of derived reactions are
+   ! listed as inherited.  A derived reaction whose covariance on nout
+   ! is not the one rebuilt from its parts (given explicitly besides
+   ! its nc formula; not found in real files) is reported and left
+   ! out of the joint matrix and unchanged.  A user group across a
+   ! boundary of the nc energy ranges takes the formula of the range
+   ! of its mid-point (message).  A derived reaction with a part that
+   ! is not on nout is treated as independent (message).  mfcov=40:
+   ! all the reactions are independent.
    ! Blocks with other materials (mat1>0) are not included.  The last
    ! material matd on nout is the one written by this run (nin may
    ! hold an earlier one).
    !--------------------------------------------------------------------
    use mainio ! provides nsyso,nsyse
-   use util   ! provides repoz,openz,closz,mess,error
+   use util   ! provides repoz,openz,closz,mess,error,skiprz
    use endf   ! provides endf routines and variables
    use mathm  ! provides eigsym
    ! internals
    integer,parameter::njmax=15000
    integer::mfo,nr,nocc,iocc,nb,nw,nwb,i,ir,jr,ig,igp,k,n,ier,nneg
-   integer::nsub,isub,ng2,ig2lo,nwr,loc,npair,nscr7,nabs,nclip,ip,iq
-   integer,dimension(:),allocatable::krmt
-   integer,dimension(:,:),allocatable::ncnt,igmx,jgmx,ipos
+   integer::nsub,isub,ng2,ig2lo,nwr,loc,npair,npairi,nscr7,nabs,nclip
+   integer::ip,iq,ia,ja,kr2,ntot,nder,nexc,nstr,nmis,it
+   integer,dimension(:),allocatable::krmt,kakx
+   integer,dimension(:,:),allocatable::ncnt,igmx,jgmx,ipos,itot
    real(kr),dimension(:),allocatable::krc2,b,w
-   real(kr),dimension(:,:),allocatable::var,rmx,a
-   real(kr)::c2s,si,sj,r,dreg,wmin,wmax
-   logical::doreg,rewrite
+   real(kr),dimension(:,:),allocatable::var,rmx,a,sg,ctot
+   real(kr),dimension(:),allocatable::dmx
+   real(kr),dimension(:,:,:),allocatable::tco
+   logical,dimension(:),allocatable::isder,isexc
+   logical,dimension(:,:),allocatable::der
+   real(kr)::c2s,si,sj,r,dreg,wmin,wmax,gm,v,cmx
+   logical::doreg,rewrite,chg
    character(60)::strng,strng2
    real(kr),parameter::zero=0,one=1
    real(kr),parameter::rtol=1.000001_kr
+   real(kr),parameter::ctol=1.e-3_kr
 
    if (nout.eq.0) return
    mfo=mfcov
@@ -13352,9 +13385,11 @@ contains
       return
    endif
 
-   !--keys and self variances of the reactions
-   allocate(krmt(nr),krc2(nr),var(ngn,nr))
+   !--keys, self variances and group cross sections (mf3) of the
+   !--reactions
+   allocate(krmt(nr),krc2(nr),var(ngn,nr),sg(ngn,nr))
    var=0
+   sg=0
    ir=0
    call skipm(nocc)
    do
@@ -13386,14 +13421,166 @@ contains
       enddo
       call tosend(nout,0,0,b)
    enddo
+   if (mfcov.ne.40) call rdsig
 
-   !--positions in the joint matrix (rows with variance not 0)
+   !--derived reactions and their coefficients in terms of the
+   !--independent ones (group by group, akxy of the range of the group)
+   allocate(der(ngn,nr),isder(nr),isexc(nr),kakx(nr))
+   der=.false.
+   isder=.false.
+   isexc=.false.
+   kakx=0
+   nstr=0
+   nmis=0
+   if (mfcov.ne.40.and.allocated(akxy)) then
+      do ir=1,nr
+         do ia=1,size(akxy,1)
+            if (mts(ia).eq.krmt(ir).and.mats(ia).eq.0) kakx(ir)=ia
+         enddo
+      enddo
+      allocate(tco(nr,nr,ngn))
+      tco=0
+      do ig=1,ngn
+         gm=(egn(ig)+egn(ig+1))/2
+         k=1
+         do while (k.lt.nek.and.gm.ge.ek(k+1))
+            k=k+1
+         enddo
+         do ir=1,nr
+            tco(ir,ir,ig)=1
+            ia=kakx(ir)
+            if (ia.eq.0) cycle
+            if (akxy(ia,ia,k).ne.zero) cycle
+            ! derived in this group: its formula
+            der(ig,ir)=.true.
+            tco(ir,ir,ig)=0
+            do ja=1,size(akxy,1)
+               if (akxy(ja,ia,k).eq.zero) cycle
+               jr=0
+               do kr2=1,nr
+                  if (kakx(kr2).eq.ja) jr=kr2
+               enddo
+               if (jr.eq.0) then
+                  ! a part not on nout: not rebuilt
+                  der(ig,ir)=.false.
+                  exit
+               endif
+               tco(jr,ir,ig)=tco(jr,ir,ig)+akxy(ja,ia,k)
+            enddo
+            if (.not.der(ig,ir)) then
+               tco(:,ir,ig)=0
+               tco(ir,ir,ig)=1
+               nmis=nmis+1
+            endif
+         enddo
+         ! parts that are themselves derived: substitute their formulas
+         do it=1,nr
+            chg=.false.
+            do ir=1,nr
+               if (.not.der(ig,ir)) cycle
+               do jr=1,nr
+                  if (jr.eq.ir.or.tco(jr,ir,ig).eq.zero) cycle
+                  if (.not.der(ig,jr)) cycle
+                  v=tco(jr,ir,ig)
+                  tco(jr,ir,ig)=0
+                  do kr2=1,nr
+                     tco(kr2,ir,ig)=tco(kr2,ir,ig)+v*tco(kr2,jr,ig)
+                  enddo
+                  chg=.true.
+               enddo
+            enddo
+            if (.not.chg) exit
+         enddo
+         ! group across a boundary of the nc energy ranges
+         do k=1,nek-1
+            if (ek(k+1).gt.egn(ig)*(1+1.e-6_kr).and.&
+              ek(k+1).lt.egn(ig+1)*(1-1.e-6_kr)) nstr=nstr+1
+         enddo
+      enddo
+      do ir=1,nr
+         isder(ir)=any(der(:,ir))
+      enddo
+   endif
+   nder=count(isder)
+   if (nstr.gt.0) then
+      write(strng,'(i6,'' group/range boundary crossings'')') nstr
+      call mess('jntcov',strng,&
+        'derived formula of the range of the group mid-point')
+   endif
+   if (nmis.gt.0) then
+      write(strng,'(i6,'' derived rows with a part not on nout'')') nmis
+      call mess('jntcov',strng,'taken as independent')
+   endif
+
+   !--all the blocks on nout (absolute covariances), rows (ig,ir)
+   allocate(itot(ngn,nr))
+   ntot=ngn*nr
+   doreg=(ireg.eq.2)
+   if (doreg.and.nder.gt.0.and.ntot.gt.njmax) then
+      write(strng,'(''matrix of'',i7,'' rows > '',i6)') ntot,njmax
+      call mess('jntcov',strng,'ireg=2 not done (size)')
+      doreg=.false.
+   endif
+   do ir=1,nr
+      do ig=1,ngn
+         itot(ig,ir)=ig+(ir-1)*ngn
+      enddo
+   enddo
+   if (doreg.and.nder.gt.0) then
+      allocate(ctot(ntot,ntot))
+      ctot=0
+      call rdall
+   endif
+
+   !--derived reactions: the covariance on nout must be the one rebuilt
+   !--from the independent reactions (else: given explicitly, left out;
+   !--checked when ireg=2, the default run is not changed)
+   nexc=0
+   if (allocated(ctot)) then
+      allocate(dmx(nr))
+      do ir=1,nr
+         if (.not.isder(ir)) cycle
+         cmx=0
+         v=0
+         do ig=1,ngn
+            if (.not.der(ig,ir)) cycle
+            do jr=1,nr
+               do igp=1,ngn
+                  r=rebuilt(ig,ir,igp,jr,.false.)
+                  cmx=max(cmx,abs(ctot(itot(ig,ir),itot(igp,jr))))
+                  v=max(v,abs(r-ctot(itot(ig,ir),itot(igp,jr))))
+               enddo
+            enddo
+         enddo
+         dmx(ir)=0
+         if (cmx.gt.zero) dmx(ir)=v/cmx
+         if (dmx(ir).gt.ctol) then
+            isexc(ir)=.true.
+            nexc=nexc+1
+            write(strng,'(''mt'',i4,'': covariance not the sum of its'',&
+              &'' parts'')') krmt(ir)
+            write(strng2,'(''largest difference'',1p,e10.3,&
+              &'' of the block max; left out'')') dmx(ir)
+            call mess('jntcov',strng,strng2)
+         endif
+      enddo
+      deallocate(dmx)
+      if (nexc.gt.0) write(nsyso,'(/'' joint check: given explicitly'',&
+        &'' besides the nc formula (not rebuilt, not regularized):'',&
+        &20i5)') pack(krmt,isexc)
+   endif
+   if (nder.gt.0) write(nsyso,'(/'' joint check: derived reactions'',&
+     &'' (sums of other reactions in some groups, not in the joint'',&
+     &'' matrix):'',20i5)') pack(krmt,isder)
+
+   !--positions in the joint matrix (independent rows, variance not 0)
    allocate(ipos(ngn,nr))
    n=0
    nabs=0
    do ir=1,nr
       do ig=1,ngn
          ipos(ig,ir)=0
+         if (der(ig,ir).or.isexc(ir)) cycle
          if (var(ig,ir).ne.zero) then
             n=n+1
             ipos(ig,ir)=n
@@ -13401,7 +13588,7 @@ contains
          endif
       enddo
    enddo
-   doreg=(ireg.eq.2.and.n.gt.0.and.n.le.njmax)
+   if (doreg.and.(n.eq.0.or.n.gt.njmax)) doreg=.false.
    if (doreg) then
       allocate(a(n,n))
       a=0
@@ -13457,11 +13644,12 @@ contains
                         jgmx(ir,jr)=igp
                      endif
                   endif
+                  ip=ipos(ig,ir)
+                  iq=ipos(igp,jr)
+                  if (ip.eq.0.or.iq.eq.0) cycle
                   if (abs(r).gt.rtol) nclip=nclip+1
                   if (doreg) then
                      r=max(-one,min(one,r))
-                     ip=ipos(ig,ir)
-                     iq=ipos(igp,jr)
                      a(max(ip,iq),min(ip,iq))=r
                   endif
                enddo
@@ -13473,19 +13661,25 @@ contains
       call tosend(nout,0,0,b)
    enddo
 
-   !--list the pairs of reactions with |r|>1
+   !--list the pairs of reactions with |r|>1 (derived ones: inherited)
    npair=0
+   npairi=0
    do ir=1,nr
       do jr=1,nr
-         if (ncnt(ir,jr).gt.0) npair=npair+1
+         if (ncnt(ir,jr).eq.0) cycle
+         npair=npair+1
+         if (.not.isder(ir).and..not.isder(jr)) npairi=npairi+1
       enddo
    enddo
    write(nsyso,'(/'' joint check of the covariance matrices (user'',&
      &'' groups, '',i4,'' reactions): pairs of reactions with'',&
-     &'' |r|>1:'',i5)') nr,npair
+     &'' |r|>1:'',i5,'' (independent reactions:'',i5,'')'')')&
+     nr,npair,npairi
    do ir=1,nr
       do jr=1,nr
          if (ncnt(ir,jr).eq.0) cycle
+         strng2=' '
+         if (isder(ir).or.isder(jr)) strng2=' (derived reaction, inherited)'
          if (mfcov.eq.40) then
             write(nsyso,'(''   mt'',i4,'' izam'',f12.3,'' / mt'',i4,&
               &'' izam'',f12.3,'':'',i7,'' |r|>1, max'',1p,e10.3,&
@@ -13495,14 +13689,14 @@ contains
          else
             write(nsyso,'(''   mt'',i4,'' / mt'',i4,'':'',i7,&
               &'' |r|>1, max'',1p,e10.3,'' (groups'',i5,'','',i5,&
-              &'')'')') krmt(ir),krmt(jr),ncnt(ir,jr),rmx(ir,jr),&
-              igmx(ir,jr),jgmx(ir,jr)
+              &'')'',a)') krmt(ir),krmt(jr),ncnt(ir,jr),rmx(ir,jr),&
+              igmx(ir,jr),jgmx(ir,jr),trim(strng2)
          endif
       enddo
    enddo
-   if (npair.gt.0) then
+   if (npairi.gt.0) then
       write(strng,'(i5,'' pairs of reactions with |r|>1'',&
-        &'' (cross blocks)'')') npair
+        &'' (cross blocks)'')') npairi
       if (ireg.eq.2) then
          call mess('jntcov',strng,&
            'invalid joint matrix (evaluation issue), ireg=2 below')
@@ -13513,13 +13707,13 @@ contains
    endif
 
    !--ireg=2: eigenvalues of the joint correlation matrix and delta
-   if (ireg.ne.2) go to 900
-   if (n.gt.njmax) then
-      write(strng,'(''joint matrix of'',i7,'' rows > '',i6)') n,njmax
-      call mess('jntcov',strng,'ireg=2: not regularized (size)')
+   if (.not.doreg) then
+      if (ireg.eq.2) then
+         write(strng,'(''joint matrix of'',i7,'' rows'')') n
+         call mess('jntcov',strng,'ireg=2: not regularized (size)')
+      endif
       go to 900
    endif
-   if (n.eq.0) go to 900
    allocate(w(n))
    call eigsym(n,a,w,ier)
    deallocate(a)
@@ -13532,12 +13726,14 @@ contains
    deallocate(w)
    dreg=0
    if (nneg.gt.0) dreg=-wmin+epsreg*wmax
-   write(nsyso,'('' ireg=2: joint matrix of'',i7,'' rows with'',&
-     &'' variance>0:'',i5,'' negative variances (absolute value),'',&
-     &i7,'' correlations |r|>1 clipped''/&
+   write(nsyso,'('' ireg=2: joint matrix of the independent reactions,'',&
+     &i7,'' rows with variance>0:'',i5,'' negative variances'',&
+     &'' (absolute value),'',i7,'' correlations |r|>1 clipped''/&
      &''   eigenvalues of the clipped correlation matrix: min'',1p,&
      &e11.3,'', max'',e11.3,'', below -epsreg*max'',i6)') n,nabs,&
      nclip,wmin,wmax,nneg
+   if (nder.gt.0) write(nsyso,'(''   derived reactions rebuilt from'',&
+     &'' the regularized independent ones'')')
    if (ier.ne.0) write(nsyso,'(''   (eigenvalue iterations not'',&
      &'' converged)'')')
    if (dreg.gt.zero) then
@@ -13549,13 +13745,39 @@ contains
       if (dreg.gt.one) then
          ! more than half of every correlation removed
          call mess('jntcov',strng,&
-           'valid matrix, far from the evaluated correlations')
+           'most of the evaluated correlation is removed')
       else
          call mess('jntcov',strng,'joint matrix of all the reactions')
       endif
    endif
    rewrite=(dreg.gt.zero.or.nclip.gt.0.or.nabs.gt.0)
    if (.not.rewrite) go to 900
+
+   !--regularized independent covariances (absolute) in ctot
+   if (nder.gt.0) then
+      do ir=1,nr
+         do ig=1,ngn
+            if (ipos(ig,ir).eq.0) cycle
+            si=sqrt(abs(var(ig,ir)))
+            do jr=1,nr
+               do igp=1,ngn
+                  if (ipos(igp,jr).eq.0) cycle
+                  sj=sqrt(abs(var(igp,jr)))
+                  if (jr.eq.ir.and.igp.eq.ig) then
+                     ctot(itot(ig,ir),itot(igp,jr))=&
+                       abs(ctot(itot(ig,ir),itot(igp,jr)))
+                  else
+                     r=ctot(itot(ig,ir),itot(igp,jr))/&
+                       (absc(ig,ir)*absc(igp,jr))
+                     r=max(-one,min(one,r))
+                     ctot(itot(ig,ir),itot(igp,jr))=r/(one+dreg)*&
+                       absc(ig,ir)*absc(igp,jr)
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+   endif
 
    !--rewrite nout with the regularized values (copy on nscr7, back)
    nscr7=17
@@ -13603,21 +13825,7 @@ contains
                endif
                call rdrow(ig,ig2lo,ng2)
                do
-                  if (jr.gt.0.and.var(ig,ir).ne.zero) then
-                     si=sqrt(abs(var(ig,ir)))
-                     do k=1,ng2
-                        igp=ig2lo+k-1
-                        if (var(igp,jr).eq.zero) cycle
-                        sj=sqrt(abs(var(igp,jr)))
-                        if (jr.eq.ir.and.igp.eq.ig) then
-                           b(6+k)=abs(b(6+k))
-                        else
-                           r=b(6+k)/(si*sj)
-                           r=max(-one,min(one,r))
-                           b(6+k)=r/(one+dreg)*si*sj
-                        endif
-                     enddo
-                  endif
+                  if (jr.gt.0) call newrow(ig,ir,ig2lo,ng2,jr)
                   call wrrow
                   if (ig.ge.ngn) exit
                   call rdrow(ig,ig2lo,ng2)
@@ -13644,8 +13852,11 @@ contains
    call closz(nscr7)
 
   900 continue
-   deallocate(b,krmt,krc2,var,ipos,ncnt,igmx,jgmx,rmx)
+   deallocate(b,krmt,krc2,var,sg,ipos,ncnt,igmx,jgmx,rmx,itot)
+   deallocate(der,isder,isexc,kakx)
    if (allocated(a)) deallocate(a)
+   if (allocated(ctot)) deallocate(ctot)
+   if (allocated(tco)) deallocate(tco)
    return
 
    contains
@@ -13655,6 +13866,148 @@ contains
    real(kr)::x,y
    same=(abs(x-y).le.1.e-6_kr*max(abs(x),abs(y),one))
    end function same
+
+   real(kr) function absc(ig1,ir1)
+   ! standard deviation (absolute) of row (ig1,ir1), from its variance
+   integer::ig1,ir1
+   absc=sqrt(abs(var(ig1,ir1)))
+   if (irelco.ne.0) absc=absc*abs(sg(ig1,ir1))
+   end function absc
+
+   real(kr) function rebuilt(ig1,ir1,ig2,ir2,rel)
+   ! covariance of rows (ig1,ir1),(ig2,ir2) rebuilt from the independent
+   ! reactions in ctot (absolute; relative when rel and irelco=1)
+   integer::ig1,ir1,ig2,ir2
+   logical::rel
+   integer::j1,j2
+   real(kr)::t1,t2,s
+   s=0
+   do j1=1,nr
+      t1=tco(j1,ir1,ig1)
+      if (t1.eq.zero) cycle
+      do j2=1,nr
+         t2=tco(j2,ir2,ig2)
+         if (t2.eq.zero) cycle
+         s=s+t1*t2*ctot(itot(ig1,j1),itot(ig2,j2))
+      enddo
+   enddo
+   if (rel.and.irelco.ne.0) then
+      if (sg(ig1,ir1).ne.zero.and.sg(ig2,ir2).ne.zero) then
+         s=s/(sg(ig1,ir1)*sg(ig2,ir2))
+      else
+         s=0
+      endif
+   endif
+   rebuilt=s
+   end function rebuilt
+
+   subroutine newrow(ig1,ir1,ilo,nval,jr1)
+   ! regularized values of one row of block (ir1,jr1) in b
+   integer::ig1,ir1,ilo,nval,jr1
+   integer::kk,ig2
+   real(kr)::s1,s2,rr
+   do kk=1,nval
+      ig2=ilo+kk-1
+      if (isexc(ir1).or.isexc(jr1)) cycle
+      if (nder.gt.0.and.(der(ig1,ir1).or.der(ig2,jr1))) then
+         ! a derived row: rebuilt from the regularized independent ones
+         b(6+kk)=rebuilt(ig1,ir1,ig2,jr1,.true.)
+         cycle
+      endif
+      if (var(ig1,ir1).eq.zero.or.var(ig2,jr1).eq.zero) cycle
+      s1=sqrt(abs(var(ig1,ir1)))
+      s2=sqrt(abs(var(ig2,jr1)))
+      if (jr1.eq.ir1.and.ig2.eq.ig1) then
+         b(6+kk)=abs(b(6+kk))
+      else
+         rr=b(6+kk)/(s1*s2)
+         rr=max(-one,min(one,rr))
+         b(6+kk)=rr/(one+dreg)*s1*s2
+      endif
+   enddo
+   end subroutine newrow
+
+   subroutine rdsig
+   ! group cross sections of the reactions (mf3 on nout, one list each)
+   integer::irr,loc1
+   call skipm(nocc)
+   do
+      call contio(nout,0,0,b,nb,nw)
+      if (math.le.0) exit
+      if (mth.eq.0) cycle
+      if (mfh.ne.3) then
+         call tosend(nout,0,0,b)
+         cycle
+      endif
+      irr=0
+      do k=1,nr
+         if (krmt(k).eq.mth) irr=k
+      enddo
+      ! the record just read is the list record of the section (no
+      ! head record): coded tape, read it again as a list; binary
+      ! tape, its values were read with it
+      loc1=1
+      if (nout.gt.0) then
+         call skiprz(nout,-1)
+         call listio(nout,0,0,b(loc1),nb,nwr)
+      else
+         nwr=nw
+      endif
+      do while (nb.ne.0)
+         loc1=loc1+nwr
+         call moreio(nout,0,0,b(loc1),nb,nwr)
+      enddo
+      if (irr.gt.0) then
+         do k=1,min(ngn,nint(b(5)))
+            sg(k,irr)=b(6+k)
+         enddo
+      endif
+      call tosend(nout,0,0,b)
+   enddo
+   end subroutine rdsig
+
+   subroutine rdall
+   ! all the blocks of the material on nout into ctot (absolute)
+   integer::irr,jrr,kk,ig1,ig2
+   real(kr)::c
+   irr=0
+   call skipm(nocc)
+   do
+      call contio(nout,0,0,b,nb,nw)
+      if (math.le.0) exit
+      if (mth.eq.0) cycle
+      if (mfh.ne.mfo.or.n2h.eq.0) then
+         call tosend(nout,0,0,b)
+         cycle
+      endif
+      irr=irr+1
+      nsub=n2h
+      do isub=1,nsub
+         call contio(nout,0,0,b,nb,nw)
+         jrr=0
+         if (l1h.eq.0) then
+            do k=1,nr
+               if (krmt(k).eq.l2h) jrr=k
+            enddo
+         endif
+         call rdrow(ig1,ig2lo,ng2)
+         do
+            if (jrr.gt.0) then
+               do kk=1,ng2
+                  ig2=ig2lo+kk-1
+                  c=b(6+kk)
+                  if (irelco.ne.0) c=c*sg(ig1,irr)*sg(ig2,jrr)
+                  ctot(itot(ig1,irr),itot(ig2,jrr))=c
+                  ctot(itot(ig2,jrr),itot(ig1,irr))=c
+               enddo
+            endif
+            if (ig1.ge.ngn) exit
+            call rdrow(ig1,ig2lo,ng2)
+         enddo
+      enddo
+      call tosend(nout,0,0,b)
+   enddo
+   end subroutine rdall
 
    subroutine skipm(nskip)
    ! position nout after the head record of the occurrence nskip of
