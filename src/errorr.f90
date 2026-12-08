@@ -5396,7 +5396,7 @@ contains
    integer::nwscr,ier
    real(kr)::a(nwscr)
    ! internals
-   integer::jnow,nodes,nnn,nm,nx
+   integer::jnow,nodes,nnn,nm,nx,nblk
    integer::i1,i2,n1,n2,nn1,nn2,nn2p,n3,j,ig,ig2
    integer::l1,l2,l3,k2,k,nind,lbg,nn
    integer::nch,ip,ncoef,nresp
@@ -5644,10 +5644,18 @@ contains
          enddo
 
          !--extract the standard deviations (uncertainties)
+         ! modified (DLA, IAEA, 8 Dec 2026): each resonance has the values
+         ! ER, GAM(1..NCH) and then DER, DGAM(1..NCH), each set padded
+         ! with zeros to full lines of 6, i.e. nblk=6*((NCH+6)/6) words
+         ! (ENDF-6 manual and endf-parserpy recipe mf32, LRF=7 LCOMP=2).
+         ! The stride was 12 words (nblk=6), right only for NCH <= 5.  No
+         ! real files with NCH > 5 are known (ENDF/B-VIII.0, VIII.1,
+         ! JEFF-4.0, JENDL-5, FENDL-3.2d: NCH <= 3).
+         nblk=6*((nch+6)/6)
          do i1=1,nx
             do i2=1,1+nch
                ip=ip+1
-               sdev(ip)=a(lptr+6+(i1-1)*12+6+i2-1)
+               sdev(ip)=a(lptr+6+(i1-1)*2*nblk+nblk+i2-1)
             enddo
          enddo
       enddo
