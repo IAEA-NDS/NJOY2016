@@ -1426,85 +1426,106 @@ contains
    real(kr)::a(n,n),w(n)
    ! internals
    integer::i,j,k,l,m,iter,kmin
-   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b
-   real(kr),dimension(:),allocatable::e,d
+   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b,t
+   real(kr),dimension(:),allocatable::e,d,gv
    real(kr),parameter::zero=0,one=1,two=2
 
    ier=0
    allocate(e(n),d(n))
    e=0
    d=0
-   !--householder reduction (lower triangle), transformation kept
+   !--householder reduction, transformation kept.  The algorithm of
+   !--eigsym with the indices of a exchanged (a is symmetric): it works
+   !--on the upper triangle, by columns (contiguous in memory), and
+   !--gives the transposed transformation, transposed at the end.
    do i=n,2,-1
       l=i-1
       h=0
       scale=0
       if (l.gt.1) then
          do k=1,l
-            scale=scale+abs(a(i,k))
+            scale=scale+abs(a(k,i))
          enddo
          if (scale.eq.zero) then
-            e(i)=a(i,l)
+            e(i)=a(l,i)
          else
             do k=1,l
-               a(i,k)=a(i,k)/scale
-               h=h+a(i,k)**2
+               a(k,i)=a(k,i)/scale
+               h=h+a(k,i)**2
             enddo
-            f=a(i,l)
+            f=a(l,i)
             g=-sign(sqrt(h),f)
             e(i)=scale*g
             h=h-f*g
-            a(i,l)=f-g
+            a(l,i)=f-g
             f=0
             do j=1,l
                ! stored for the eigenvectors
-               a(j,i)=a(i,j)/h
+               a(i,j)=a(j,i)/h
                g=0
                do k=1,j
-                  g=g+a(j,k)*a(i,k)
+                  g=g+a(k,j)*a(k,i)
                enddo
                do k=j+1,l
-                  g=g+a(k,j)*a(i,k)
+                  g=g+a(j,k)*a(k,i)
                enddo
                e(j)=g/h
-               f=f+e(j)*a(i,j)
+               f=f+e(j)*a(j,i)
             enddo
             hh=f/(h+h)
             do j=1,l
-               f=a(i,j)
+               f=a(j,i)
                g=e(j)-hh*f
                e(j)=g
                do k=1,j
-                  a(j,k)=a(j,k)-(f*e(k)+g*a(i,k))
+                  a(k,j)=a(k,j)-(f*e(k)+g*a(k,i))
                enddo
             enddo
          endif
       else
-         e(i)=a(i,l)
+         e(i)=a(l,i)
       endif
       d(i)=h
    enddo
    d(1)=0
    e(1)=0
-   !--accumulate the transformation in a
+   !--accumulate the (transposed) transformation in a
+   allocate(gv(n))
    do i=1,n
       l=i-1
       if (d(i).ne.zero) then
+         ! gv(j) = sum_k a(k,i)*a(j,k), by columns k
          do j=1,l
-            g=0
-            do k=1,l
-               g=g+a(i,k)*a(k,j)
+            gv(j)=0
+         enddo
+         do k=1,l
+            t=a(k,i)
+            do j=1,l
+               gv(j)=gv(j)+t*a(j,k)
             enddo
-            do k=1,l
-               a(k,j)=a(k,j)-g*a(k,i)
+         enddo
+         ! a(j,k) = a(j,k) - gv(j)*a(i,k), by columns k
+         do k=1,l
+            t=a(i,k)
+            do j=1,l
+               a(j,k)=a(j,k)-gv(j)*t
             enddo
          enddo
       endif
       d(i)=a(i,i)
       a(i,i)=1
       do j=1,l
-         a(i,j)=0
          a(j,i)=0
+         a(i,j)=0
+      enddo
+   enddo
+   deallocate(gv)
+   ! transpose: the columns of a are the transformation vectors
+   do j=1,n
+      do i=j+1,n
+         t=a(i,j)
+         a(i,j)=a(j,i)
+         a(j,i)=t
       enddo
    enddo
    do i=1,n
@@ -1589,7 +1610,7 @@ contains
    return
    end subroutine eigsyv
 
-   subroutine ncmcor(n,a,eta,tol,maxit,nit,dist,dmx,dsh,ier)
+   subroutine ncmcor(n,a,eta,tol,maxit,nit,dist,dmx,dsh,ier,iun)
    !--------------------------------------------------------------------
    ! Nearest correlation matrix (N. J. Higham, IMA J. Numer. Anal. 22
    ! (2002) 329) with the zero entries kept: a(n,n), a symmetric
@@ -1615,16 +1636,18 @@ contains
    ! dmx: largest change of an element of a; dsh: final shift (0 when
    ! not needed); ier=1: not converged in maxit iterations; ier=2:
    ! eigenvalue iterations not converged (eigsyv, eigsym).
-   ! Memory: (5+2*(mand+1)) matrices n*n.
+   ! Memory: (5+2*(mand+1)) matrices n*n.  Time: an eigen-decomposition
+   ! per iteration (order n**3); iun>0, n>=500: the time of the first iteration
+   ! and an estimate of the total are written on unit iun.
    ! Added (DLA, IAEA, 8 Dec 2026) for errorr, ireg=2.
    !--------------------------------------------------------------------
    ! externals
-   integer::n,maxit,nit,ier
+   integer::n,maxit,nit,ier,iun
    real(kr)::a(n,n),eta,tol,dist,dmx,dsh
    ! internals
    integer,parameter::mand=3
    integer::i,j,k,it,iev,nh,ih,jh,i1,i2,j1,j2,kk
-   real(kr)::dy,ny,t,sm
+   real(kr)::dy,ny,t,sm,tc0,tc1
    real(kr),dimension(:),allocatable::w
    real(kr),dimension(:,:),allocatable::r,x,y,z,yo
    real(kr),dimension(:,:,:),allocatable::rh,fh
@@ -1648,8 +1671,16 @@ contains
    yo=a
    nh=0
    ih=0
+   call cpu_time(tc0)
    do it=1,maxit
       nit=it
+      if (it.eq.2.and.iun.gt.0.and.n.ge.500) then
+         ! time of the first iteration and estimate (about 100-200)
+         call cpu_time(tc1)
+         write(iun,'(/'' ncmcor:'',i6,'' rows, first iteration'',f9.1,&
+           &'' s; about 100-200 iterations ('',f7.1,''-'',f7.1,&
+           &'' min)'')') n,tc1-tc0,(tc1-tc0)*100/60,(tc1-tc0)*200/60
+      endif
       !--x = Ps(r): eigenvalues below eta set to eta
       z=r
       call eigsyv(n,z,w,iev)

@@ -14,8 +14,11 @@ regularization options redefined; the default results (ireg=0) do not change.
     joint matrix, with eigenvalues not below epsreg*largest and the zero correlations kept; mfcov=31, 33, 40 and 34.
     The shift divides every correlation by 1+delta; here the correlations change mostly where the matrix is invalid
     (ENDF/B-VIII.0 U-235, LANL 30 groups, correlations |r|>0.1 of the evaluation: median ratio of the regularized
-    to the evaluated value 0.04 with ireg=1, correlations divided by 23.06; 0.78 with ireg=2).  Alternating projections (at most 2000 iterations, at most 1000 rows,
-    else ireg=1 with a message); when not converged, the last iterate shifted to a valid matrix, with a warning.
+    to the evaluated value 0.04 with ireg=1, correlations divided by 23.06; 0.78 with ireg=2).  Alternating
+    projections with Anderson acceleration (at most 2000 iterations; at most 5000 rows, else ireg=1 with a message;
+    the time of the first iteration and an estimate of the total are printed); when not converged, the last iterate
+    shifted to a valid matrix, with a warning.  ENDF/B-VIII.0 on the evaluator grid (ign=-1): U-238 644 rows,
+    U-235 3117 rows.
   - ERRORR: ireg is ignored for the intermediate tape of mfcov=33 with il0=2 (regularized in the mfcov=34 run).
   - MATHM: new eigsyv (eigenvalues and eigenvectors of a symmetric matrix) and ncmcor (nearest correlation matrix).
   - All tests unchanged.

@@ -245,7 +245,7 @@ module errorm
    ! ireg=2 (DLA, IAEA, 8 Dec 2026): nearest correlation matrix (ncmcor)
    ! for at most njncm rows (larger: ireg=1), at most ncmit iterations,
    ! relative change tolerance ncmtol
-   integer,parameter::njncm=1000,ncmit=2000
+   integer,parameter::njncm=5000,ncmit=2000
    real(kr),parameter::ncmtol=1.e-6_kr
    integer::ipb34=0              ! 1: mean from the gendf mt251 (path B)
    real(kr)::q34=0
@@ -481,7 +481,7 @@ contains
    !                zero correlations of R kept (none is created);
    !                variances unchanged, the correlations change
    !                mostly where R is invalid (rows with variance>0,
-   !                at most 1000; larger: ireg=1, message; not
+   !                at most 5000; larger: ireg=1, message; not
    !                converged in 2000 iterations: the last iterate,
    !                a valid matrix, with a warning).
    !            Both: negative variances first taken in absolute
@@ -12919,7 +12919,7 @@ contains
                usencm=.true.
                eigmx1=weig(nposv1)
                call ncmcor(nposv1,rncm,epsreg*weig(nposv1),ncmtol,&
-                 ncmit,nitc,distc,dcmxc,dshc,ierc)
+                 ncmit,nitc,distc,dcmxc,dshc,ierc,nsyse)
                do i1c=1,nposv1
                   do i2c=1,nposv1
                      if (i1c.ne.i2c) cova(ipv(i2c),ipv(i1c))=&
@@ -13933,7 +13933,8 @@ contains
    if (nneg.gt.0.and.allocated(rreg)) then
       !--ireg=2: nearest correlation matrix (DLA, IAEA, 8 Dec 2026)
       usencm=.true.
-      call ncmcor(n,rreg,epsreg*wmax,ncmtol,ncmit,nit,dist,dcmx,dsh,ierc)
+      call ncmcor(n,rreg,epsreg*wmax,ncmtol,ncmit,nit,dist,dcmx,dsh,ierc,&
+        nsyse)
       ! lowest eigenvalue of the result
       allocate(a(n,n),w(n))
       a=rreg
@@ -14555,7 +14556,7 @@ contains
             ! nearest correlation matrix of the joint matrix of the
             ! orders (DLA, IAEA, 8 Dec 2026)
             call ncmcor(np,rn,epsreg*w(np),ncmtol,ncmit,nitc,distc,&
-              dcmxc,dshc,ierc)
+              dcmxc,dshc,ierc,nsyse)
             ncm34=.true.
             do i=1,np
                do j=1,np
