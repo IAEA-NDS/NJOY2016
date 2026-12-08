@@ -1688,6 +1688,7 @@ contains
          write(iun,'(/'' ncmcor:'',i6,'' rows, first iteration'',f9.1,&
            &'' s; about 100-200 iterations ('',f7.1,''-'',f7.1,&
            &'' min)'')') n,tc1-tc0,(tc1-tc0)*100/60,(tc1-tc0)*200/60
+         flush(iun)
       endif
       !--x = Ps(r): eigenvalues below eta set to eta
       z=r
