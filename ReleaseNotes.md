@@ -1,6 +1,25 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 10 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 10Dec26. ERRORR
+regularization options redefined; the default results (ireg=0) do not change.
+
+  - ERRORR (ireg=1): the former ireg=1 regularized each reaction alone (its block with itself); the joint matrix of
+    several reactions stayed invalid, a shrunk diagonal block could make the cross blocks worse, and the derived
+    reactions (MT1, MT4, MT452) were no longer the sums of their parts.  ireg=1 is now the eigenvalue shift of the
+    joint matrix of the independent reactions, with the derived ones rebuilt (the former ireg=2, same results).
+    mfcov=34: the joint matrix of the Legendre orders l>=1 of the reaction, as before.
+  - ERRORR (ireg=2, new): nearest correlation matrix (N. J. Higham, IMA J. Numer. Anal. 22 (2002) 329) of the same
+    joint matrix, with eigenvalues not below epsreg*largest and the zero correlations kept; mfcov=31, 33, 40 and 34.
+    The shift divides every correlation by 1+delta; here the correlations change mostly where the matrix is invalid
+    (ENDF/B-VIII.0 U-235, LANL 30 groups, correlations |r|>0.1 of the evaluation: median ratio of the regularized
+    to the evaluated value 0.04 with ireg=1, correlations divided by 23.06; 0.78 with ireg=2).  Alternating projections (at most 2000 iterations, at most 1000 rows,
+    else ireg=1 with a message); when not converged, the last iterate shifted to a valid matrix, with a warning.
+  - ERRORR: ireg is ignored for the intermediate tape of mfcov=33 with il0=2 (regularized in the mfcov=34 run).
+  - MATHM: new eigsyv (eigenvalues and eigenvectors of a symmetric matrix) and ncmcor (nearest correlation matrix).
+  - All tests unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 9 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 09Dec26. ERRORR
 joint regularization (ireg=2) of the independent reactions only; the default results (ireg=0) do not change.
