@@ -5354,6 +5354,21 @@ contains
             endif
          else if (lrf.eq.7.and.(isr.ne.0.or.isru.ne.0)) then
             call mess('resprx','scat. radius unc not ready for lrf=7',' ')
+            ! modified (DLA, IAEA, 8 Dec 2026): for ISR > 0 the LIST of
+            ! the scattering-radius uncertainties DAP follows the
+            ! [0 0 IFG LCOMP NJS ISR] record (LCOMP=1 and 2; ENDF-6 manual
+            ! and endf-parserpy recipe mf32).  It was not read, so the
+            ! next records were misread.  It is now skipped (DAP not
+            ! used for LRF=7).  No real files with LRF=7 and ISR > 0 are
+            ! known (ENDF/B-VIII.0, VIII.1, JEFF-4.0, JENDL-5, FENDL-3.2d).
+            if (isr.gt.0) then
+               jscr=iscr+6
+               call listio(nendf,0,0,a(jscr),nb,nw)
+               do while (nb.ne.0)
+                  call moreio(nendf,0,0,a(jscr),nb,nw)
+               enddo
+               call mess('resprx','lrf=7 dap list skipped',' ')
+            endif
          endif
 
          lptr=iscr+6
