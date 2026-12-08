@@ -5354,6 +5354,21 @@ contains
             endif
          else if (lrf.eq.7.and.(isr.ne.0.or.isru.ne.0)) then
             call mess('resprx','scat. radius unc not ready for lrf=7',' ')
+            ! modified (DLA, IAEA, 8 Dec 2026): for ISR > 0 the LIST of
+            ! the scattering-radius uncertainties DAP follows the
+            ! [0 0 IFG LCOMP NJS ISR] record (LCOMP=1 and 2; ENDF-6 manual
+            ! and endf-parserpy recipe mf32).  It was not read, so the
+            ! next records were misread.  It is now skipped (DAP not
+            ! used for LRF=7).  No real files with LRF=7 and ISR > 0 are
+            ! known (ENDF/B-VIII.0, VIII.1, JEFF-4.0, JENDL-5, FENDL-3.2d).
+            if (isr.gt.0) then
+               jscr=iscr+6
+               call listio(nendf,0,0,a(jscr),nb,nw)
+               do while (nb.ne.0)
+                  call moreio(nendf,0,0,a(jscr),nb,nw)
+               enddo
+               call mess('resprx','lrf=7 dap list skipped',' ')
+            endif
          endif
 
          lptr=iscr+6
@@ -5396,7 +5411,7 @@ contains
    integer::nwscr,ier
    real(kr)::a(nwscr)
    ! internals
-   integer::jnow,nodes,nnn,nm,nx
+   integer::jnow,nodes,nnn,nm,nx,nblk,noff,isrs
    integer::i1,i2,n1,n2,nn1,nn2,nn2p,n3,j,ig,ig2
    integer::l1,l2,l3,k2,k,nind,lbg,nn
    integer::nch,ip,ncoef,nresp
@@ -5586,41 +5601,55 @@ contains
       call contio(nendf,0,0,a(lptr),nb,nw)
       nsrs=n1h
       nlrs=n2h
-      call contio(nendf,0,0,a(lptr),nb,nw)
-      njsx=l1h
-      ! modified (DLA, IAEA, 30 Nov 2026): the njsx spin groups of the
-      ! [0 0 NJSX 0 0 0] record; the loop ran over nls (NJS of the
-      ! [0 0 IFG LCOMP NJS ISR] record): with NJS=0 (ENDF/B-VIII.1
-      ! Ca-40) the first spin-group LIST was read as the covariance
-      ! matrix (resonance parameters taken as covariances, MT800 SD
-      ! ~1.8e7 %), and with NJS/=NJSX the lists were misread.
-      do i=1,njsx
+      ! modified (DLA, IAEA, 8 Dec 2026): loop over the NSRS short-range
+      ! subsections (ENDF-6 manual and endf-parserpy recipe mf32,
+      ! LRF=7 LCOMP=1); only the first was read.  The parameters are
+      ! numbered in the order of the listing, so the covariance block
+      ! of each subsection follows those of the previous ones.  No real
+      ! files with NSRS > 1 are known (ENDF/B-VIII.1 Ca-40: NSRS=1).
+      noff=0
+      do isrs=1,nsrs
+         call contio(nendf,0,0,a(lptr),nb,nw)
+         njsx=l1h
+         ! modified (DLA, IAEA, 30 Nov 2026): the njsx spin groups of the
+         ! [0 0 NJSX 0 0 0] record; the loop ran over nls (NJS of the
+         ! [0 0 IFG LCOMP NJS ISR] record): with NJS=0 (ENDF/B-VIII.1
+         ! Ca-40) the first spin-group LIST was read as the covariance
+         ! matrix (resonance parameters taken as covariances, MT800 SD
+         ! ~1.8e7 %), and with NJS/=NJSX the lists were misread.
+         do i=1,njsx
+            l1=lptr
+            call listio(nendf,0,0,a(l1),nb,nw)
+            nch=l1h
+            nrb=l2h
+            nx=n2h
+            do while (nb.ne.0)
+               l1=l1+nw
+               if (l1.gt.nwscr) call error('rpxsam','storage exceeded','in a')
+               call moreio(nendf,0,0,a(l1),nb,nw)
+            enddo
+         enddo
          l1=lptr
          call listio(nendf,0,0,a(l1),nb,nw)
-         nch=l1h
-         nrb=l2h
-         nx=n2h
+         nparb=n2h
          do while (nb.ne.0)
             l1=l1+nw
             if (l1.gt.nwscr) call error('rpxsam','storage exceeded','in a')
             call moreio(nendf,0,0,a(l1),nb,nw)
          enddo
-      enddo
-      l1=lptr
-      call listio(nendf,0,0,a(l1),nb,nw)
-      nparb=n2h
-      do while (nb.ne.0)
-         l1=l1+nw
-         if (l1.gt.nwscr) call error('rpxsam','storage exceeded','in a')
-         call moreio(nendf,0,0,a(l1),nb,nw)
-      enddo
-      l2=lptr+5
-      do i1=1,nparb
-         do i2=i1,nparb
-            l2=l2+1
-            cov(i1,i2)=a(l2)
-            if (i1.ne.i2) cov(i2,i1)=cov(i1,i2)
+         if (noff+nparb.gt.size(cov,1)) then
+            write(strng2,'(''parameters='',i6,'' > '',i6)') noff+nparb,size(cov,1)
+            call error('rpxsamm','lrf=7 lcomp=1 covariance order',strng2)
+         endif
+         l2=lptr+5
+         do i1=1,nparb
+            do i2=i1,nparb
+               l2=l2+1
+               cov(noff+i1,noff+i2)=a(l2)
+               if (i1.ne.i2) cov(noff+i2,noff+i1)=cov(noff+i1,noff+i2)
+            enddo
          enddo
+         noff=noff+nparb
       enddo
 
    !--lrf=7 and lcomp=2
@@ -5644,10 +5673,18 @@ contains
          enddo
 
          !--extract the standard deviations (uncertainties)
+         ! modified (DLA, IAEA, 8 Dec 2026): each resonance has the values
+         ! ER, GAM(1..NCH) and then DER, DGAM(1..NCH), each set padded
+         ! with zeros to full lines of 6, i.e. nblk=6*((NCH+6)/6) words
+         ! (ENDF-6 manual and endf-parserpy recipe mf32, LRF=7 LCOMP=2).
+         ! The stride was 12 words (nblk=6), right only for NCH <= 5.  No
+         ! real files with NCH > 5 are known (ENDF/B-VIII.0, VIII.1,
+         ! JEFF-4.0, JENDL-5, FENDL-3.2d: NCH <= 3).
+         nblk=6*((nch+6)/6)
          do i1=1,nx
             do i2=1,1+nch
                ip=ip+1
-               sdev(ip)=a(lptr+6+(i1-1)*12+6+i2-1)
+               sdev(ip)=a(lptr+6+(i1-1)*2*nblk+nblk+i2-1)
             enddo
          enddo
       enddo
