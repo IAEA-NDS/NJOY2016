@@ -2303,6 +2303,7 @@ contains
    integer::jakj,mat2,ijk,ld1,ld,mt2,nl1
    integer::lres
    integer::ilfs,nfs,ient
+   integer::nown
    real(kr)::elh,ehh
    character(60)::strng1,strng2
    ! (DLA, IAEA, 8 Dec 2026) nc formula ranges of a derived reaction
@@ -2331,6 +2332,8 @@ contains
    neni=0
    ir=0
    nmtt=nmt1
+   ! number of subsections with mat1 = matd (DLA, IAEA, 9 Dec 2026)
+   nown=0
    ! (DLA, IAEA, 30 Nov 2026)
    ient=0
    do i=1,nmtmax
@@ -2440,6 +2443,11 @@ contains
       call contio(nendf,0,0,scr,nb,nw)
       mat2=l1h  !MAT1 in the manual
       mt2=l2h   !MT1  in the manual
+      ! mat1 = own material taken as mat1=0 (DLA, IAEA, 9 Dec 2026)
+      if (mat2.eq.matd) then
+         mat2=0
+         nown=nown+1
+      endif
       nl=n1h
       nl1=n2h
       nl34=nl  ! (DLA, IAEA, 30 Nov 2026)
@@ -2494,6 +2502,15 @@ contains
    else
       mat1=l1h
       mt1=l2h
+      ! ENDF-6 (33.3.1, 40.3): mat1=0 shall be used for mat1=mat.  Some
+      ! evaluations give their own mat number; it was taken as another
+      ! material and the subsection was dropped without a message.  Now
+      ! mat1=matd is taken as mat1=0, with a message (DLA, IAEA,
+      ! 9 Dec 2026)
+      if (mat1.eq.matd) then
+         mat1=0
+         nown=nown+1
+      endif
       ! sub-subsection [XMF1 XLFS1 MAT1 MT1 NC NI]: xmf1=0 (or 10) is
       ! an mf10 cross section; mf3 partners are not coded
       ! (DLA, IAEA, 30 Nov 2026)
@@ -2758,6 +2775,12 @@ contains
    deallocate(ak)
   610 continue
    if (allocated(scr)) deallocate(scr)
+   if (nown.gt.0) then
+      write(strng1,'(i6,'' subsections with mat1 = own mat'',i5)')&
+        nown,matd
+      strng2='taken as mat1=0 (ENDF-6: mat1=0 shall be used)'
+      call mess('gridd',strng1,strng2)
+   endif
    return
 
    contains
@@ -3640,6 +3663,8 @@ contains
       call contio(nendf,0,0,scr,nb,nw)
       mat2=l1h
       mt2=l2h
+      ! mat1 = own material taken as mat1=0 (DLA, IAEA, 9 Dec 2026)
+      if (mat2.eq.matd) mat2=0
       ! the scratch section holds one matrix, the (1,1) one (mt251),
       ! whatever legord (DLA, IAEA, 1 Dec 2026)
       nlg1=min(n1h,1)
@@ -3701,6 +3726,9 @@ contains
       else
          mat1=l1h
          mt1=l2h
+         ! mat1 = own material taken as mat1=0, as in gridd (DLA, IAEA,
+         ! 9 Dec 2026)
+         if (mat1.eq.matd) mat1=0
          nc=n1h
          ni=n2h
          ! mf40: final state of the second reaction (xlfs1)
