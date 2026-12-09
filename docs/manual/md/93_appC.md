@@ -2576,9 +2576,16 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
  14 Oct 2026): capture/fission samples made negative by a negative
  file-3 background (lssf=0) are raised to 1e-6 b (as the LANL
  elastic); a total background below the sum of the partials is
- raised to it; negative file-3 values (lssf=1) are set to 1e-6 b;
+ raised to it; negative file-3 values (lssf=1) are reported;
  the heating column is never negative (1e-6 where mt301<=0,
  unshielded where a bin would be negative).
+ lssf=1 (DLA, IAEA, 10 Dec 2026): file 3 is the entire dilute
+ cross section and file 2 is used solely for the self-shielding
+ factors (ENDF-6 manual), as LANL: samples, tables and
+ bondarenko values from file 2 only (sigma_t,inf of smin is the
+ file-2 value); the samples are no longer rescaled to file 3.
+ Message where the file-2 average and file 3 differ by more
+ than 5% (total, capture, fission).
  card 3
    temp    temperatures in kelvin (including zero)
  card 4
