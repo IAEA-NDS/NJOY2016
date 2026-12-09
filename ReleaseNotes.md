@@ -1,6 +1,21 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 11 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 11Dec26. ERRORR
+ireg=2 (nearest correlation matrix): eigenvalue floor, tolerance and iterations; ireg=0 and 1 do not change.
+
+  - ERRORR (ireg=2): the eigenvalue floor was epsreg*largest; for large matrices it forced most eigenvalues up to
+    a large value (ENDF/B-VIII.0 U-235 on the evaluator grid, 3117 rows, largest 831: floor 0.83), so the iterations
+    converged slowly (more than 550 iterations, about 8 hours, without convergence) and most correlation was
+    removed.  The floor is now 1e-3, 1e-3 times the mean eigenvalue of a correlation matrix.  Tolerance 1e-4 on the
+    relative change per iteration (was 1e-6), at most 100 iterations (was 2000).  If eigenvalues below the floor
+    remain, the last iterate is shifted as in ireg=1 (zeros kept); when not converged a message says that the matrix
+    is to be used with caution.  Progress on the terminal every 25 iterations for 500 rows or more.
+    ENDF/B-VIII.0 U-235, LANL 30 groups: 28 iterations (183 before), median ratio of the regularized to the evaluated
+    correlations 0.785 (0.78 before).
+  - All tests unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 10 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 10Dec26. ERRORR
 regularization options redefined; the default results (ireg=0) do not change.
