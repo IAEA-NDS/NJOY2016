@@ -1276,7 +1276,9 @@ contains
    ! Eigenvalues w(1..n), ascending, of the real symmetric matrix a(n,n)
    ! (lower triangle used; a is destroyed): Householder reduction to
    ! tridiagonal form and implicit QL iterations (eigenvalues only).
-   ! ier=1 if the QL iterations did not converge (30 per eigenvalue).
+   ! ier=1 if the QL iterations did not converge (100 per eigenvalue;
+   ! 30 until 9 Dec 2026, too few for large matrices with clustered
+   ! eigenvalues, DLA, IAEA).
    ! Added (DLA, IAEA, 1 Dec 2026) for the
    ! covariance checks of errorr and covr (positive semi-definiteness).
    !--------------------------------------------------------------------
@@ -1360,7 +1362,7 @@ contains
          enddo
          if (m.eq.l) exit
          iter=iter+1
-         if (iter.gt.30) then
+         if (iter.gt.100) then
             ier=1
             exit
          endif
@@ -1417,7 +1419,7 @@ contains
    ! tridiagonal form with the transformation accumulated, and
    ! implicit QL iterations with the rotations applied to the vectors
    ! (as eigsym, with the vectors).  ier=1 if the QL iterations did not
-   ! converge (30 per eigenvalue).
+   ! converge (100 per eigenvalue; 30 until 9 Dec 2026, DLA, IAEA).
    ! Added (DLA, IAEA, 8 Dec 2026) for the nearest correlation matrix
    ! (ncmcor) of the errorr regularization ireg=2.
    !--------------------------------------------------------------------
@@ -1549,7 +1551,7 @@ contains
          enddo
          if (m.eq.l) exit
          iter=iter+1
-         if (iter.gt.30) then
+         if (iter.gt.100) then
             ier=1
             exit
          endif
