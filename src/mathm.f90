@@ -1683,11 +1683,11 @@ contains
    do it=1,maxit
       nit=it
       if (it.eq.2.and.iun.gt.0.and.n.ge.500) then
-         ! time of the first iteration and estimate (about 100-200)
+         ! time of the first iteration and of maxit iterations
          call cpu_time(tc1)
          write(iun,'(/'' ncmcor:'',i6,'' rows, first iteration'',f9.1,&
-           &'' s; about 100-200 iterations ('',f7.1,''-'',f7.1,&
-           &'' min)'')') n,tc1-tc0,(tc1-tc0)*100/60,(tc1-tc0)*200/60
+           &'' s; at most'',i5,'' iterations ('',f7.1,'' min)'')')&
+           n,tc1-tc0,maxit,(tc1-tc0)*maxit/60
          flush(iun)
       endif
       !--x = Ps(r): eigenvalues below eta set to eta
@@ -1725,6 +1725,14 @@ contains
          enddo
       enddo
       yo=y
+      ! progress every 25 iterations (modified DLA, IAEA, 9 Dec 2026)
+      if (mod(it,25).eq.0.and.iun.gt.0.and.n.ge.500) then
+         call cpu_time(tc1)
+         write(iun,'('' ncmcor: iteration'',i5,'', relative change'',&
+           &1p,e9.2,'' (tolerance'',e9.2,''),'',0p,f8.1,'' min'')')&
+           it,sqrt(dy/ny),tol,(tc1-tc0)/60
+         flush(iun)
+      endif
       if (sqrt(dy/ny).lt.tol) exit
       if (it.eq.maxit) then
          ier=max(ier,1)

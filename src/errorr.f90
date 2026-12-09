@@ -244,9 +244,15 @@ module errorm
    real(kr),dimension(:,:),allocatable::rg34
    ! ireg=2 (DLA, IAEA, 8 Dec 2026): nearest correlation matrix (ncmcor)
    ! for at most njncm rows (larger: ireg=1), at most ncmit iterations,
-   ! relative change tolerance ncmtol
-   integer,parameter::njncm=5000,ncmit=2000
-   real(kr),parameter::ncmtol=1.e-6_kr
+   ! relative change tolerance ncmtol, eigenvalue floor etancm
+   ! modified (DLA, IAEA, 9 Dec 2026): floor etancm=1e-3 (1e-3 times the
+   ! mean eigenvalue of a correlation matrix; was epsreg*largest, which
+   ! for large matrices, e.g. 3117 rows with largest 831, forced the
+   ! eigenvalues up to 0.83: slow convergence and most correlation
+   ! removed), tolerance 1e-4 (was 1e-6), at most 100 iterations (was
+   ! 2000); not converged: the last iterate is shifted as in ireg=1
+   integer,parameter::njncm=5000,ncmit=100
+   real(kr),parameter::ncmtol=1.e-4_kr,etancm=1.e-3_kr
    integer::ipb34=0              ! 1: mean from the gendf mt251 (path B)
    real(kr)::q34=0
    real(kr),dimension(:,:),allocatable::cbm  ! mt51, cm: <U_1l(E) a_l>
@@ -477,13 +483,17 @@ contains
    !                correlation divided by 1+delta.
    !            2 = nearest correlation matrix (Higham): the
    !                correlation matrix nearest to R (Frobenius norm)
-   !                with eigenvalues not below epsreg*largest and the
+   !                with eigenvalues not below 1e-3 (the mean
+   !                eigenvalue of a correlation matrix is 1) and the
    !                zero correlations of R kept (none is created);
    !                variances unchanged, the correlations change
    !                mostly where R is invalid (rows with variance>0,
-   !                at most 5000; larger: ireg=1, message; not
-   !                converged in 2000 iterations: the last iterate,
-   !                a valid matrix, with a warning).
+   !                at most 5000; larger: ireg=1, message).  At most
+   !                100 iterations (relative change below 1e-4);
+   !                then, if eigenvalues below 1e-3 remain, the last
+   !                iterate is shifted as in ireg=1 (zeros kept); not
+   !                converged: warning, matrix to use with caution.
+   !                Progress on the terminal every 25 iterations.
    !            Both: negative variances first taken in absolute
    !            value (listed) and correlations |r|>1 clipped to +-1;
    !            the output tape is rewritten.  Joint matrix: for
@@ -1286,10 +1296,12 @@ contains
         &'' delta=-lowest+epsreg*largest:''/&
         &'' every correlation divided by 1+delta.''/&
         &'' 2: nearest correlation matrix to R (Higham) with'',&
-        &'' eigenvalues >= epsreg*largest and''/&
+        &'' eigenvalues >= 1e-3 and''/&
         &'' the zeros of R kept: the correlations change mostly'',&
         &'' where R is invalid (at most'',i6/&
-        &'' rows, else ireg=1).''/&
+        &'' rows, else ireg=1; at most 100 iterations, then the'',&
+        &'' shift of ireg=1 on the last''/&
+        &'' iterate if needed).''/&
         &'' 1 and 2: negative variances in absolute value, |r|>1'',&
         &'' clipped to +-1, variances''/&
         &'' unchanged.  joint matrix: mfcov=31, 33, 40 the'',&
@@ -12918,7 +12930,7 @@ contains
                ! nearest correlation matrix (DLA, IAEA, 8 Dec 2026)
                usencm=.true.
                eigmx1=weig(nposv1)
-               call ncmcor(nposv1,rncm,epsreg*weig(nposv1),ncmtol,&
+               call ncmcor(nposv1,rncm,etancm,ncmtol,&
                  ncmit,nitc,distc,dcmxc,dshc,ierc,nsyse)
                do i1c=1,nposv1
                   do i2c=1,nposv1
@@ -13220,8 +13232,14 @@ contains
          ! (DLA, IAEA, 8 Dec 2026)
          call mess('covout','invalid covariance matrix (evaluation issue),',&
            'nearest correlation matrix (ireg=2)')
-         if (ierc.eq.1) call mess('covout','ireg=2: not converged,',&
-           'last iterate used (a valid matrix, not the nearest)')
+         ! not converged: shift as ireg=1 on the last iterate (DLA, IAEA,
+         ! 9 Dec 2026)
+         if (ierc.eq.1) then
+            write(strng,'(''ireg=2 not converged in'',i4,'' it., shift'',&
+              &1p,e10.3)') ncmit,dshc
+            call mess('covout',strng,&
+              'ireg=1 on the last iterate: use with caution')
+         endif
       else if (ireg.ge.1.and.mfcov.ne.34) then
          write(strng2,'(''joint regularization below (ireg='',i1,'')'')')&
            ireg
@@ -13465,8 +13483,8 @@ contains
    !    lowest eigenvalue of the joint correlation matrix R is below
    !    -epsreg*largest, ireg=1: R'=(R+delta*I)/(1+delta), delta=
    !    -lowest+epsreg*largest; ireg=2 (DLA, IAEA, 8 Dec 2026): R' the
-   !    nearest correlation matrix with eigenvalues >= epsreg*largest
-   !    and the zeros of R kept (ncmcor, at most njncm rows, else
+   !    nearest correlation matrix with eigenvalues >= etancm (9 Dec
+   !    2026; was epsreg*largest) and the zeros of R kept (ncmcor, at most njncm rows, else
    !    ireg=1): the rows of nout cover the non-zero values, so the
    !    regularized values can be written there; variances unchanged;
    !    nout is rewritten.  (ireg=1 was ireg=2 until 8 Dec 2026.)
@@ -13933,7 +13951,7 @@ contains
    if (nneg.gt.0.and.allocated(rreg)) then
       !--ireg=2: nearest correlation matrix (DLA, IAEA, 8 Dec 2026)
       usencm=.true.
-      call ncmcor(n,rreg,epsreg*wmax,ncmtol,ncmit,nit,dist,dcmx,dsh,ierc,&
+      call ncmcor(n,rreg,etancm,ncmtol,ncmit,nit,dist,dcmx,dsh,ierc,&
         nsyse)
       ! lowest eigenvalue of the result
       allocate(a(n,n),w(n))
@@ -13951,10 +13969,12 @@ contains
       write(strng2,'(''largest change of a correlation'',1p,e10.3)') dcmx
       call mess('jntcov',strng,strng2)
       if (ierc.eq.1) then
-         write(strng,'(''ireg=2: not converged in'',i6,'' iterations'')')&
-           ncmit
+         ! not converged: shift as ireg=1 on the last iterate (DLA,
+         ! IAEA, 9 Dec 2026)
+         write(strng,'(''ireg=2 not converged in'',i4,'' it., shift'',&
+           &1p,e10.3)') ncmit,dsh
          call mess('jntcov',strng,&
-           'last iterate used (a valid matrix, not the nearest)')
+           'ireg=1 on the last iterate: use with caution')
       else if (ierc.eq.2) then
          call mess('jntcov','ireg=2: eigenvector iterations',&
            'not converged (eigsyv), check the result')
@@ -14555,7 +14575,7 @@ contains
          if (w(1).lt.-epsreg*w(np).and.allocated(rn)) then
             ! nearest correlation matrix of the joint matrix of the
             ! orders (DLA, IAEA, 8 Dec 2026)
-            call ncmcor(np,rn,epsreg*w(np),ncmtol,ncmit,nitc,distc,&
+            call ncmcor(np,rn,etancm,ncmtol,ncmit,nitc,distc,&
               dcmxc,dshc,ierc,nsyse)
             ncm34=.true.
             do i=1,np
@@ -14578,10 +14598,12 @@ contains
               &'', largest change of a correlation'',e10.3,&
               &'', final shift'',e10.3)') nitc,distc,dcmxc,dshc
             if (ierc.eq.1) then
-               write(strng,'(''mt'',i4,'': ireg=2 not converged in'',i6,&
-                 &'' it.'')') mtl34,ncmit
+               ! not converged: shift as ireg=1 on the last iterate
+               ! (DLA, IAEA, 9 Dec 2026)
+               write(strng,'(''mt'',i4,'': ireg=2 not converged, shift'',&
+                 &1p,e10.3)') mtl34,dshc
                call mess('cov34j',strng,&
-                 'last iterate used (a valid matrix, not the nearest)')
+                 'ireg=1 on the last iterate: use with caution')
             endif
          else if (w(1).lt.-epsreg*w(np)) then
             dreg34=-w(1)+epsreg*w(np)
