@@ -1,7 +1,7 @@
 # NJOY2016-IAEA/NDS manual
 
 Supplement to the NJOY2016 manual (LA-UR-17-20093) describing the changes and new
-input options of NJOY2016-IAEA/NDS, version vers(10Dec26).
+input options of NJOY2016-IAEA/NDS, version vers(11Dec26).
 
 - `NJOY2016-IAEA-NDS_manual.pdf`: the manual.
 - `md/`: Markdown sources, one file per chapter, and the figures (`md/fig/`).

@@ -1276,7 +1276,9 @@ contains
    ! Eigenvalues w(1..n), ascending, of the real symmetric matrix a(n,n)
    ! (lower triangle used; a is destroyed): Householder reduction to
    ! tridiagonal form and implicit QL iterations (eigenvalues only).
-   ! ier=1 if the QL iterations did not converge (30 per eigenvalue).
+   ! ier=1 if the QL iterations did not converge (100 per eigenvalue;
+   ! 30 until 9 Dec 2026, too few for large matrices with clustered
+   ! eigenvalues, DLA, IAEA).
    ! Added (DLA, IAEA, 1 Dec 2026) for the
    ! covariance checks of errorr and covr (positive semi-definiteness).
    !--------------------------------------------------------------------
@@ -1360,7 +1362,7 @@ contains
          enddo
          if (m.eq.l) exit
          iter=iter+1
-         if (iter.gt.30) then
+         if (iter.gt.100) then
             ier=1
             exit
          endif
@@ -1417,7 +1419,7 @@ contains
    ! tridiagonal form with the transformation accumulated, and
    ! implicit QL iterations with the rotations applied to the vectors
    ! (as eigsym, with the vectors).  ier=1 if the QL iterations did not
-   ! converge (30 per eigenvalue).
+   ! converge (100 per eigenvalue; 30 until 9 Dec 2026, DLA, IAEA).
    ! Added (DLA, IAEA, 8 Dec 2026) for the nearest correlation matrix
    ! (ncmcor) of the errorr regularization ireg=2.
    !--------------------------------------------------------------------
@@ -1426,7 +1428,7 @@ contains
    real(kr)::a(n,n),w(n)
    ! internals
    integer::i,j,k,l,m,iter,kmin
-   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b,t
+   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b,t,tnorm
    real(kr),dimension(:),allocatable::e,d,gv
    real(kr),parameter::zero=0,one=1,two=2
 
@@ -1536,20 +1538,28 @@ contains
       e(i-1)=e(i)
    enddo
    e(n)=0
+   ! norm of the tridiagonal matrix: an off-diagonal element below
+   ! epsilon*tnorm is negligible also between small eigenvalues (the
+   ! relative test alone may not be met there, e.g. many eigenvalues
+   ! near the floor of ncmcor; DLA, IAEA, 9 Dec 2026)
+   tnorm=0
+   do i=1,n
+      tnorm=max(tnorm,abs(w(i))+abs(e(i)))
+   enddo
    do l=1,n
       iter=0
       do
          m=n
          do k=l,n-1
             dd=abs(w(k))+abs(w(k+1))
-            if (abs(e(k)).le.epsilon(one)*dd) then
+            if (abs(e(k)).le.epsilon(one)*max(dd,tnorm)) then
                m=k
                exit
             endif
          enddo
          if (m.eq.l) exit
          iter=iter+1
-         if (iter.gt.30) then
+         if (iter.gt.100) then
             ier=1
             exit
          endif
@@ -1683,17 +1693,21 @@ contains
    do it=1,maxit
       nit=it
       if (it.eq.2.and.iun.gt.0.and.n.ge.500) then
-         ! time of the first iteration and estimate (about 100-200)
+         ! time of the first iteration and of maxit iterations
          call cpu_time(tc1)
          write(iun,'(/'' ncmcor:'',i6,'' rows, first iteration'',f9.1,&
-           &'' s; about 100-200 iterations ('',f7.1,''-'',f7.1,&
-           &'' min)'')') n,tc1-tc0,(tc1-tc0)*100/60,(tc1-tc0)*200/60
+           &'' s; at most'',i5,'' iterations ('',f7.1,'' min)'')')&
+           n,tc1-tc0,maxit,(tc1-tc0)*maxit/60
          flush(iun)
       endif
       !--x = Ps(r): eigenvalues below eta set to eta
       z=r
       call eigsyv(n,z,w,iev)
-      if (iev.ne.0) ier=2
+      if (iev.ne.0) then
+         ier=2
+         if (iun.gt.0) write(iun,'('' ncmcor: eigenvalue iterations not'',&
+           &'' converged in iteration'',i5)') it
+      endif
       do k=1,n
          w(k)=max(w(k),eta)
       enddo
@@ -1725,6 +1739,14 @@ contains
          enddo
       enddo
       yo=y
+      ! progress every 25 iterations (modified DLA, IAEA, 9 Dec 2026)
+      if (mod(it,25).eq.0.and.iun.gt.0.and.n.ge.500) then
+         call cpu_time(tc1)
+         write(iun,'('' ncmcor: iteration'',i5,'', relative change'',&
+           &1p,e9.2,'' (tolerance'',e9.2,''),'',0p,f8.1,'' min'')')&
+           it,sqrt(dy/ny),tol,(tc1-tc0)/60
+         flush(iun)
+      endif
       if (sqrt(dy/ny).lt.tol) exit
       if (it.eq.maxit) then
          ier=max(ier,1)
@@ -1775,10 +1797,15 @@ contains
          enddo
       endif
    enddo
-   !--lowest eigenvalue of y; shift if below eta
+   !--lowest eigenvalue of y; shift if below eta (eigsyv: faster than
+   !--eigsym by columns, same convergence test; DLA, IAEA, 9 Dec 2026)
    z=y
-   call eigsym(n,z,w,iev)
-   if (iev.ne.0) ier=2
+   call eigsyv(n,z,w,iev)
+   if (iev.ne.0) then
+      ier=2
+      if (iun.gt.0) write(iun,'('' ncmcor: eigenvalue iterations not'',&
+        &'' converged in the final check'')')
+   endif
    if (w(1).lt.eta) dsh=(eta-w(1))/(one-eta)
    !--result and change of a
    dist=0
