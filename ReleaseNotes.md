@@ -1,6 +1,23 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 13 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 13Dec26. PURR
+self-shielding factors for LSSF=1 evaluations.
+
+  - PURR: with LSSF=1, file 3 is the entire dilute cross section and file 2 is used solely to compute the
+    self-shielding factors (ENDF-6 manual, Sections 2.3.1 and 2.4.17).  The IAEA version rescaled every sample to the
+    file-3 value of its reaction before the Bondarenko averaging and the binning; this also scaled the fluctuations
+    and changed the factors wherever the file-2 average and file 3 differ (ENDF/B-VIII.1 Tc-98 at 8.5 keV: capture
+    factor at sigma0=1 b 0.42 instead of 0.73).  The rescaling is removed: samples, tables and Bondarenko values come
+    from file 2 only, as in NJOY2016 (identical PENDF output to the NJOY2016 PURR for ENDF/B-VIII.1 Tc-98, U-238 and
+    Pu-239 with smin=0).  LSSF=0 results do not change.  A message gives the number of energies where the
+    infinitely-dilute file-2 average and file 3 differ by more than 5% (total, capture, fission), an evaluation
+    issue.  LSSF=1 materials with a median file-2/file-3 difference above 5%: FENDL-3.2d 34, ENDF/B-VIII.1 121,
+    JEFF-4.0 437, JENDL-5 90.
+  - Tests 21, 31, 39, 40, 41, 42 and 87 (LSSF=1 materials): only MF2/MT152 and MT153 of the PENDF tapes and the
+    probability tables of the ACE files change; reference tapes updated.  The other tests are unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 12 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 12Dec26. ERRORR
 subsections with MAT1 equal to the material's own MAT number.

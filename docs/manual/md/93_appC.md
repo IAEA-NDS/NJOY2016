@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(12Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(13Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
