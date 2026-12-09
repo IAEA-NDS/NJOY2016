@@ -13,6 +13,8 @@ ERRORR is the module with the largest changes. Every covariance file is processe
 | MF35 | χ at the incident energy `efmean`; zero-sum test; spectra from MF6 (LAW=1 and LAW=7); absolute values down to 10^−38^; χ of a GENDF tape on any user groups (Section 8.7) | – |
 | MF40 | Several subsections (final states) per MT; product identification as in the GROUPR GENDF tape; flux of the groups without an MT1 record | – |
 
+**MAT1 of the material itself.** ENDF-6 (Sections 33.3.1 and 40.3) says that MAT1=0 shall be used for the material itself. Some evaluations give their own MAT number in MAT1. NJOY2016.80 took these subsections as covariances with another material and, with `iread`=0, dropped them without a message, so their cross-reaction covariances were lost (for instance ENDF/B-VIII.1 Np-237, FENDL-3.2 O-17, JEFF-4.0 Be-9). MAT1 equal to the MAT being processed is now taken as MAT1=0 (MF31, MF33, MF34 and MF40), with a message giving the number of such subsections. The new cross-reaction blocks may show issues of the evaluation that were hidden before (JEFF-4.0 Be-9: negative variances of the derived elastic cross section above 3.7 MeV).
+
 ## 8.2 Input
 
 New entries are marked with ►. All of them are optional and their default gives the NJOY2016.80 result with the issues fixed.

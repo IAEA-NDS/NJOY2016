@@ -1,6 +1,22 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 12 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 12Dec26. ERRORR
+subsections with MAT1 equal to the material's own MAT number.
+
+  - ERRORR: ENDF-6 (Sections 33.3.1 and 40.3) says that MAT1=0 shall be used for MAT1=MAT.  Some evaluations give
+    their own MAT number instead.  ERRORR took them as covariances with another material and dropped them without a
+    message (with iread=0), so the cross-reaction covariances of these materials were lost.  MAT1 equal to the
+    material's own MAT is now taken as MAT1=0, with a message giving the number of such subsections.  Found in
+    ENDF/B-VIII.0 (H-1, Li-6, B-10, Np-237), ENDF/B-VIII.1 (H-1, B-10, Np-237), JEFF-4.0 (H-1, Li-6, Be-9, Np-237,
+    U-235 MF40), JENDL-5 (H-1) and FENDL-3.2 (O-17, S-32, S-33, Lu-175, Lu-176, Re-185, Re-187, Pt-190, Pt-192,
+    Pt-194, Pt-195, Pt-196, Pt-198).  LANL 30 groups: ENDF/B-VIII.1 Np-237 21 non-zero cross-reaction blocks (none
+    before), FENDL-3.2 O-17 45 (3 before), JEFF-4.0 Be-9 127 (21 before); for JEFF-4.0 Be-9 the elastic (MT2,
+    derived from MT1 and the partial reactions) now has negative variances above 3.7 MeV and the joint matrix is
+    invalid (evaluation issue).
+  - All tests unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 11 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 11Dec26. ERRORR
 ireg=2 (nearest correlation matrix): eigenvalue floor, tolerance and iterations; ireg=0 and 1 do not change.
