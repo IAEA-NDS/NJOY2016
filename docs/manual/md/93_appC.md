@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(10Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(11Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -841,13 +841,17 @@ This appendix reproduces the input instructions written as comments at the begin
                 correlation divided by 1+delta.
             2 = nearest correlation matrix (Higham): the
                 correlation matrix nearest to R (Frobenius norm)
-                with eigenvalues not below epsreg*largest and the
+                with eigenvalues not below 1e-3 (the mean
+                eigenvalue of a correlation matrix is 1) and the
                 zero correlations of R kept (none is created);
                 variances unchanged, the correlations change
                 mostly where R is invalid (rows with variance>0,
-                at most 5000; larger: ireg=1, message; not
-                converged in 2000 iterations: the last iterate,
-                a valid matrix, with a warning).
+                at most 5000; larger: ireg=1, message).  At most
+                100 iterations (relative change below 1e-4);
+                then, if eigenvalues below 1e-3 remain, the last
+                iterate is shifted as in ireg=1 (zeros kept); not
+                converged: warning, matrix to use with caution.
+                Progress on the terminal every 25 iterations.
             Both: negative variances first taken in absolute
             value (listed) and correlations |r|>1 clipped to +-1;
             the output tape is rewritten.  Joint matrix: for
