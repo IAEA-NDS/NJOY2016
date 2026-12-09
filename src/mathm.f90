@@ -1428,7 +1428,7 @@ contains
    real(kr)::a(n,n),w(n)
    ! internals
    integer::i,j,k,l,m,iter,kmin
-   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b,t
+   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b,t,tnorm
    real(kr),dimension(:),allocatable::e,d,gv
    real(kr),parameter::zero=0,one=1,two=2
 
@@ -1538,13 +1538,21 @@ contains
       e(i-1)=e(i)
    enddo
    e(n)=0
+   ! norm of the tridiagonal matrix: an off-diagonal element below
+   ! epsilon*tnorm is negligible also between small eigenvalues (the
+   ! relative test alone may not be met there, e.g. many eigenvalues
+   ! near the floor of ncmcor; DLA, IAEA, 9 Dec 2026)
+   tnorm=0
+   do i=1,n
+      tnorm=max(tnorm,abs(w(i))+abs(e(i)))
+   enddo
    do l=1,n
       iter=0
       do
          m=n
          do k=l,n-1
             dd=abs(w(k))+abs(w(k+1))
-            if (abs(e(k)).le.epsilon(one)*dd) then
+            if (abs(e(k)).le.epsilon(one)*max(dd,tnorm)) then
                m=k
                exit
             endif
@@ -1695,7 +1703,11 @@ contains
       !--x = Ps(r): eigenvalues below eta set to eta
       z=r
       call eigsyv(n,z,w,iev)
-      if (iev.ne.0) ier=2
+      if (iev.ne.0) then
+         ier=2
+         if (iun.gt.0) write(iun,'('' ncmcor: eigenvalue iterations not'',&
+           &'' converged in iteration'',i5)') it
+      endif
       do k=1,n
          w(k)=max(w(k),eta)
       enddo
@@ -1785,10 +1797,15 @@ contains
          enddo
       endif
    enddo
-   !--lowest eigenvalue of y; shift if below eta
+   !--lowest eigenvalue of y; shift if below eta (eigsyv: faster than
+   !--eigsym by columns, same convergence test; DLA, IAEA, 9 Dec 2026)
    z=y
-   call eigsym(n,z,w,iev)
-   if (iev.ne.0) ier=2
+   call eigsyv(n,z,w,iev)
+   if (iev.ne.0) then
+      ier=2
+      if (iun.gt.0) write(iun,'('' ncmcor: eigenvalue iterations not'',&
+        &'' converged in the final check'')')
+   endif
    if (w(1).lt.eta) dsh=(eta-w(1))/(one-eta)
    !--result and change of a
    dist=0
