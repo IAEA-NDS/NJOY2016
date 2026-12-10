@@ -43,6 +43,11 @@ module unresm
    ! zero), first and last energy
    integer::ncut
    real(kr)::ecut(2)
+   ! Laplace method: energies where single-level totals below zero are
+   ! present in the model (T(t) grows again at large t), first and
+   ! last energy
+   integer::nnsl
+   real(kr)::ensl(2)
    ! Laplace method, numerical parameters (convergence study of the
    ! prototype: factors within 0.2% of a tight reference where no cut
    ! is needed; Porter-Thomas nodes: averages within 0.03%):
@@ -235,7 +240,10 @@ contains
         &''   Where the single-level total is below zero (interference''/&
         &''   minima) the t integral is cut at the minimum of its''/&
         &''   integrand (equivalent to a floor); a message gives the''/&
-        &''   points concerned.'')')
+        &''   points concerned. Where those totals are present but do''/&
+        &''   not dominate (T(t) grows only beyond the range needed for''/&
+        &''   a sigma0), they are kept in the averages (no floor, unlike''/&
+        &''   purr with smin); a message gives the energies concerned.'')')
    endif
 
    !--loop over requested temperatures
@@ -309,6 +317,7 @@ contains
    nrov=0
    rovg=0
    ncut=0
+   nnsl=0
    do ie=1,nunr
       ez=eunr(ie)
       l=l+1
@@ -1473,6 +1482,17 @@ contains
       ptot(i)=pel(i)+pfi(i)+pca(i)+pcx(i)
    enddo
 
+   !--single-level totals below zero present in the model at this
+   !--energy: -ln T(t) has a maximum on the t grid (T grows again).
+   !--Message only: they are left out (cut) only where they dominate
+   !--the t integral of a sigma0 (DLA, IAEA, 10 Dec 2026)
+   do i=2,lnt
+      if (lt(i).lt.lt(i-1)-1.e-10_kr*abs(lt(i-1))) then
+         call uflag(nnsl,ensl,e)
+         exit
+      endif
+   enddo
+
    !--t integrals for each sigma0
    do is=1,nsig0
       s=sig0(is)
@@ -2171,7 +2191,15 @@ contains
         egrd(1),egrd(2)
       call mess('unresr',strng1,strng2)
    endif
-   ! Laplace method: t integral cut (DLA, IAEA, 10 Dec 2026)
+   ! Laplace method: single-level totals below zero present, and
+   ! t integral cut (DLA, IAEA, 10 Dec 2026)
+   if (nnsl.gt.0) then
+      write(strng1,'(i6,'' e with slbw totals < 0 present, T='',&
+        &1p,e9.2)') nnsl,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (not floored)'')')&
+        ensl(1),ensl(2)
+      call mess('unresr',strng1,strng2)
+   endif
    if (ncut.gt.0) then
       write(strng1,'(i6,'' points with slbw totals < 0, T='',&
         &1p,e9.2)') ncut,temz
