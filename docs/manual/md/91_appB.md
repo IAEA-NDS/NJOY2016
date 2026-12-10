@@ -1,6 +1,6 @@
 # Appendix B. ERRORR examples with MF34 and MF40
 
-The examples were run with NJOY2016-IAEA/NDS vers(05Dec26) on single evaluations from ENDF/B-VIII.1, except the `il0`=2 examples, which use ENDF/B-VIII.0 U-235 and U-238: in ENDF/B-VIII.1 the MF34 blocks with L=0 of these nuclides are numerically zero (below 10^−18^), so `il0`=2 would only add the MF33 term. All examples use the LANL 30-group structure (`ign`=3), the weight function `iwt`=6 and RECONR data at 0 K. The plots are made with COVR and VIEWR; in each plot the upper panel gives the group values, the left panel the relative standard deviation and the central panel the correlation matrix. The warnings printed in the plots come from the checks of Section 8.8 and report issues of the evaluated matrices.
+The examples were run with NJOY2016-IAEA/NDS vers(05Dec26) on single evaluations from ENDF/B-VIII.1, except the `il0`=2 examples, which use ENDF/B-VIII.0 U-235 and U-238: in ENDF/B-VIII.1 the MF34 blocks with L=0 of these nuclides are numerically zero (below 10^−18^), so `il0`=2 would only add the MF33 term. All examples use the LANL 30-group structure (`ign`=3), the weight function `iwt`=6 and RECONR data at 0 K. The plots are made with COVR and VIEWR; in each plot the upper panel gives the group values, the left panel the relative standard deviation and the central panel the correlation matrix. The warnings printed in the plots come from the checks of Section 9.8 and report issues of the evaluated matrices.
 
 ## B.1 Laboratory Legendre moments with L=0 blocks (`il0`=1) and first inelastic level (`mt34`=51)
 
@@ -131,7 +131,7 @@ viewr
 stop
 ```
 
-The first run gives a union grid of 574 groups. Listing of the second run (extract): relative standard deviation of S~0~ and S~1~ and fractions of the variance of S~1~ from the cross-section term (x), the cross terms (c) and the shape term (s) of Eq. (8.11).
+The first run gives a union grid of 574 groups. Listing of the second run (extract): relative standard deviation of S~0~ and S~1~ and fractions of the variance of S~1~ from the cross-section term (x), the cross terms (c) and the shape term (s) of Eq. (9.11).
 
 ```
  mt295: relative sd (%) of sigma*a_l and fractions of the variance

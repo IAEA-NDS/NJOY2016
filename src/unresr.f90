@@ -51,7 +51,7 @@ module unresm
    ! Laplace method, numerical parameters (convergence study of the
    ! prototype: factors within 0.2% of a tight reference where no cut
    ! is needed; Porter-Thomas nodes: averages within 0.03%):
-   !   lnt   points of the t grid (logarithmic)
+   !   lnt   largest number of points of the t grid
    !   lnwn  Porter-Thomas nodes of the neutron width (Gauss-Legendre
    !         in ln x, two panels)
    !   lnwf  Porter-Thomas nodes of the fission width
@@ -59,17 +59,21 @@ module unresm
    !   lnfd  bins per level spacing of the GOE kernel
    !   wfd   half width of the GOE window (level spacings)
    !   rmxl  minimum half range of the profile grid (level spacings)
-   integer,parameter::lnt=160
-   integer,parameter::lnwn=32
+   integer,parameter::lnt=320
+   ! lpo   points of the t grid per octave (geometric grid); ntl
+   !       points used at this energy (at most lnt)
+   integer,parameter::lpo=6
+   integer::ntl
+   integer,parameter::lnwn=24
    integer,parameter::lnwf=24
-   integer,parameter::lnde=1200
+   integer,parameter::lnde=800
    integer,parameter::lnfd=10
    ! lfst  stride of the t points where the GOE determinant is computed
    !       (linear in ln t in between)
    integer,parameter::lfst=4
    ! tfre  largest change of ln det or of a Palm factor between two
    !       stride points for the linear interpolation
-   real(kr),parameter::tfre=1.e-3_kr
+   real(kr),parameter::tfre=1.e-2_kr
    real(kr),parameter::wfd=6.e0_kr
    real(kr),parameter::rmxl=8.e0_kr
 
@@ -107,6 +111,13 @@ contains
    !               sequence (Fredholm determinant), no sampling
    !           2, 3, 4 = Laplace plus 2, 3, 4 probability bands
    !               (not yet implemented)
+   !           iurm=1 messages: energies where single-level totals
+   !           below zero are present in the model (kept in the
+   !           averages, no floor) and points (energy, sigma0) where
+   !           the t integral is cut at the minimum of its integrand
+   !           (equivalent floor)
+   !       card 2 is read as one line: the values after matd are
+   !       optional also without a closing slash
    ! card 3
    !   temp    temperatures in Kelvin (including zero)
    ! card 4
@@ -116,8 +127,9 @@ contains
    ! checks (no input; DLA, IAEA, 10 Dec 2026): the energy-dependent
    ! parameters are interpolated with the INT law of the evaluation
    ! (it was forced to 2; purr uses it) and with the end interval
-   ! outside their grid (the previous values were kept); degrees of
-   ! freedom above 4 and more than 150 energies stop with an error.
+   ! outside their grid (the previous values were kept); l up to 4
+   ! (ENDF-6 manual, Appendix D); degrees of freedom above 4 and more
+   ! than 150 energies stop with an error.
    ! Messages (values unchanged): sigma0 plus the effective background
    ! <= 0; 1-yj or 1-yk <= 0.001; (<Gamma>+Delta)/D > 0.3 for a
    ! sequence with at least 5% of the largest strength gj*<Gn>/D
@@ -1425,6 +1437,8 @@ contains
    logical::cut
    real(kr)::bel,bfi,bca,btot,sbar,smn,t1,tmax,s,h,h2,gmx
    real(kr)::f,fel,ffi,fca,fcx,f2,ft2,srmin,sm
+   real(kr)::tend,ya,yb,yc,den,u,w
+   integer::j0
    real(kr)::tg(lnt),lt(lnt),pel(lnt),pfi(lnt),pca(lnt),pcx(lnt)
    real(kr)::g0(lnt),ptot(lnt)
    real(kr)::ls(lnt),ael(lnt),afi(lnt),aca(lnt),acx(lnt)
@@ -1453,13 +1467,17 @@ contains
    enddo
    if (smn.eq.huge(smn)) smn=0
    tmax=200/(smn+0.2e0_kr*max(spot,0.1e0_kr))
+   ! geometric grid with lpo points per octave, from tmax down to
+   ! tsml/sbar (at most lnt points): t(i+lpo) = 2 t(i), so that
+   ! exp(-t(i+lpo) sigma) = exp(-t(i) sigma)**2 (useqt)
    t1=tsml/sbar
-   do i=1,lnt
-      tg(i)=exp(log(t1)+(i-1)*(log(tmax)-log(t1))/(lnt-1))
+   ntl=min(lnt,ceiling(lpo*log(tmax/t1)/log(2.e0_kr))+1)
+   do i=1,ntl
+      tg(i)=tmax*2.e0_kr**(-real(ntl-i,kr)/lpo)
    enddo
 
    !--ln T and partial moments: backgrounds plus the sequences
-   do i=1,lnt
+   do i=1,ntl
       lt(i)=btot*tg(i)
       pel(i)=bel
       pfi(i)=bfi
@@ -1469,7 +1487,7 @@ contains
    srmin=0
    do is=1,ns
       call useqt(sqp(1,is),tg,ls,ael,afi,aca,acx,sm)
-      do i=1,lnt
+      do i=1,ntl
          lt(i)=lt(i)+ls(i)
          pel(i)=pel(i)+ael(i)
          pfi(i)=pfi(i)+afi(i)
@@ -1478,7 +1496,7 @@ contains
       enddo
       srmin=min(srmin,sm)
    enddo
-   do i=1,lnt
+   do i=1,ntl
       ptot(i)=pel(i)+pfi(i)+pca(i)+pcx(i)
    enddo
 
@@ -1486,7 +1504,7 @@ contains
    !--energy: -ln T(t) has a maximum on the t grid (T grows again).
    !--Message only: they are left out (cut) only where they dominate
    !--the t integral of a sigma0 (DLA, IAEA, 10 Dec 2026)
-   do i=2,lnt
+   do i=2,ntl
       if (lt(i).lt.lt(i-1)-1.e-10_kr*abs(lt(i-1))) then
          call uflag(nnsl,ensl,e)
          exit
@@ -1496,15 +1514,15 @@ contains
    !--t integrals for each sigma0
    do is=1,nsig0
       s=sig0(is)
-      do i=1,lnt
+      do i=1,ntl
          g0(i)=exp(min(-lt(i)-s*tg(i),700.e0_kr))
       enddo
       ! range: up to a negligible integrand, or up to its minimum if
       ! it grows again before
       gmx=g0(1)
-      kc=lnt
+      kc=ntl
       cut=.false.
-      do i=2,lnt
+      do i=2,ntl
          gmx=max(gmx,g0(i))
          if (g0(i).lt.1.e-12_kr*gmx) then
             kc=i
@@ -1531,8 +1549,24 @@ contains
       fcx=h*pcx(1)
       f2=h2
       ft2=h2*ptot(1)
-      ! trapezoidal rule on the t grid
-      do i=2,kc
+      ! end of the integration: tg(kc), or at a cut the minimum of
+      ! ln(integrand) located by a parabola through the three points
+      ! around it (uniform in ln t), so that the result does not depend
+      ! on where the grid points fall
+      j0=kc
+      tend=tg(kc)
+      if (cut.and.kc.ge.2.and.kc.lt.ntl) then
+         ya=log(max(g0(kc-1),tiny(ya)))
+         yb=log(max(g0(kc),tiny(yb)))
+         yc=log(max(g0(kc+1),tiny(yc)))
+         den=ya-2*yb+yc
+         u=0
+         if (den.gt.zero) u=min(max((ya-yc)/(2*den),-0.5e0_kr),0.5e0_kr)
+         tend=tg(kc)*(tg(kc+1)/tg(kc))**u
+         if (u.lt.zero) j0=kc-1
+      endif
+      ! trapezoidal rule on the t grid up to tg(j0)
+      do i=2,j0
          h=(tg(i)-tg(i-1))/2
          f=f+h*(g0(i)+g0(i-1))
          fel=fel+h*(pel(i)*g0(i)+pel(i-1)*g0(i-1))
@@ -1542,6 +1576,20 @@ contains
          f2=f2+h*(tg(i)*g0(i)+tg(i-1)*g0(i-1))
          ft2=ft2+h*(tg(i)*ptot(i)*g0(i)+tg(i-1)*ptot(i-1)*g0(i-1))
       enddo
+      ! and from tg(j0) to tend, the integrands linear in t
+      if (tend.gt.tg(j0).and.j0.lt.ntl) then
+         i=j0+1
+         w=(tend-tg(j0))/(tg(i)-tg(j0))
+         h=(tend-tg(j0))/2
+         f=f+h*(2*g0(j0)+w*(g0(i)-g0(j0)))
+         fel=fel+h*(2*pel(j0)*g0(j0)+w*(pel(i)*g0(i)-pel(j0)*g0(j0)))
+         ffi=ffi+h*(2*pfi(j0)*g0(j0)+w*(pfi(i)*g0(i)-pfi(j0)*g0(j0)))
+         fca=fca+h*(2*pca(j0)*g0(j0)+w*(pca(i)*g0(i)-pca(j0)*g0(j0)))
+         fcx=fcx+h*(2*pcx(j0)*g0(j0)+w*(pcx(i)*g0(i)-pcx(j0)*g0(j0)))
+         f2=f2+h*(2*tg(j0)*g0(j0)+w*(tg(i)*g0(i)-tg(j0)*g0(j0)))
+         ft2=ft2+h*(2*tg(j0)*ptot(j0)*g0(j0)&
+           +w*(tg(i)*ptot(i)*g0(i)-tg(j0)*ptot(j0)*g0(j0)))
+      endif
       ! counted when the integrand at the minimum is not negligible
       if (cut.and.g0(kc).gt.tcut*gmx) call uflag(ncut,ecut,e)
       ! total as the sum of the partials
@@ -1581,6 +1629,7 @@ contains
    ! internals
    integer::nun,nuf,nn,nf,i,j,k,it,nb,nc,ib,nm,info,jb,i0,i1,ipass
    logical,dimension(:),allocatable::need,done
+   logical::lfi,lcx
    real(kr)::d,gj,gn,gg,gf,gx,ps,ab,delta,rho,cos2,sin2
    real(kr)::gmin,gmean,gmax,width,emax,gni,gfj,gt,wt,s0,rew,aimw
    real(kr)::fac,psi,chi,x,sr,cel,cfi,cca,ccx,y,ex,om,tail
@@ -1591,6 +1640,8 @@ contains
    real(kr),dimension(:,:),allocatable::a,fel,ffi,fca,fcx,phi,kk,am
    integer,dimension(:),allocatable::ipiv
    real(kr),parameter::excap=200.e0_kr
+   real(kr)::omv(lnt),excx
+   real(kr)::ca(lnt),ce(lnt),cf(lnt),cc(lnt),cx(lnt)
    real(kr),parameter::zero=0
 
    d=p(1)
@@ -1656,13 +1707,19 @@ contains
    we(1)=we(1)/2
    we(lnde)=we(lnde)/2
 
+   ! limit of exp(-t sigr) where sigr < 0
+   excx=exp(excap)
+   ! fission and competition terms present
+   lfi=gf.gt.zero
+   lcx=gx.gt.zero
+
    !--Porter-Thomas averages on the grid:
    !--a = <1-exp(-t sigr)>, fx = <sigxr exp(-t sigr)>
-   allocate(a(lnt,lnde))
-   allocate(fel(lnt,lnde))
-   allocate(ffi(lnt,lnde))
-   allocate(fca(lnt,lnde))
-   allocate(fcx(lnt,lnde))
+   allocate(a(ntl,lnde))
+   allocate(fel(ntl,lnde))
+   allocate(ffi(ntl,lnde))
+   allocate(fca(ntl,lnde))
+   allocate(fcx(ntl,lnde))
    a=0
    fel=0
    ffi=0
@@ -1674,14 +1731,23 @@ contains
    tfi=0
    tca=0
    tcx=0
-   do i=1,nn
-      do j=1,nf
-         gni=gn*xn(i)
-         gfj=gf*xf(j)
-         gt=gni+gg+gfj+gx
-         wt=wn(i)*wf(j)
-         s0=ab*gj*gni/gt
-         do k=1,lnde
+   ! loop over the energies outside, so that the columns of the t
+   ! grid stay in the cache while the nodes are summed
+   do k=1,lnde
+      do it=1,ntl
+         ca(it)=0
+         ce(it)=0
+         cf(it)=0
+         cc(it)=0
+         cx(it)=0
+      enddo
+      do i=1,nn
+         do j=1,nf
+            gni=gn*xn(i)
+            gfj=gf*xf(j)
+            gt=gni+gg+gfj+gx
+            wt=wn(i)*wf(j)
+            s0=ab*gj*gni/gt
             ! line shapes
             if (delta.gt.zero) then
                call uw(de(k)/delta,gt/(2*delta),rew,aimw)
@@ -1696,28 +1762,68 @@ contains
             ! single-level cross sections
             sr=s0*(cos2*psi+sin2*chi)
             srmin=min(srmin,sr)
-            cel=s0*((cos2-1+gni/gt)*psi+sin2*chi)
-            cfi=s0*gfj/gt*psi
-            cca=s0*gg/gt*psi
-            ccx=s0*gx/gt*psi
-            do it=1,lnt
-               ! exponent limited: where sigr<0 exp(-t sigr) grows
-               ! with t and must not overflow
-               y=min(-tg(it)*sr,excap)
-               ex=exp(y)
-               ! 1-exp(y) without loss of digits at small y
-               if (abs(y).lt.1.e-4_kr) then
-                  om=-y*(1+y/2*(1+y/3))
+            cel=wt*s0*((cos2-1+gni/gt)*psi+sin2*chi)
+            cfi=wt*s0*gfj/gt*psi
+            cca=wt*s0*gg/gt*psi
+            ccx=wt*s0*gx/gt*psi
+            ! t points: om = 1-exp(-t sigr) by its series where
+            ! |t sigr| < 1e-4, by exp in the first octave, then by the
+            ! octave recurrence 1-ex**2 = om*(2-om) (no exp; om is used
+            ! while |om| < 0.5, ex**2 otherwise, so no digits are
+            ! lost); exp(-t sigr) limited to exp(excap) where sigr < 0
+            ! (it grows with t and must not overflow); below 1e-26 it is
+            ! zero for all the rest of the grid
+            do it=1,ntl
+               if (it.le.lpo) then
+                  y=-tg(it)*sr
+                  if (abs(y).lt.1.e-4_kr) then
+                     om=-y*(1+y/2*(1+y/3))
+                     ex=1-om
+                  else
+                     ex=exp(min(y,excap))
+                     om=1-ex
+                  endif
                else
-                  om=1-ex
+                  om=omv(it-lpo)
+                  if (abs(om).lt.0.5e0_kr) then
+                     om=om*(2-om)
+                     ex=1-om
+                  else
+                     ex=(1-om)**2
+                     if (ex.gt.excx) ex=excx
+                     om=1-ex
+                  endif
                endif
-               a(it,k)=a(it,k)+wt*om
-               fel(it,k)=fel(it,k)+wt*cel*ex
-               ffi(it,k)=ffi(it,k)+wt*cfi*ex
-               fca(it,k)=fca(it,k)+wt*cca*ex
-               fcx(it,k)=fcx(it,k)+wt*ccx*ex
+               if (ex.lt.1.e-26_kr) then
+                  do i0=it,ntl
+                     ca(i0)=ca(i0)+wt
+                  enddo
+                  exit
+               endif
+               omv(it)=om
+               ca(it)=ca(it)+wt*om
+               ce(it)=ce(it)+cel*ex
+               if (lfi) cf(it)=cf(it)+cfi*ex
+               cc(it)=cc(it)+cca*ex
+               if (lcx) cx(it)=cx(it)+ccx*ex
             enddo
          enddo
+      enddo
+      do it=1,ntl
+         a(it,k)=ca(it)
+         fel(it,k)=ce(it)
+         ffi(it,k)=cf(it)
+         fca(it,k)=cc(it)
+         fcx(it,k)=cx(it)
+      enddo
+   enddo
+   do i=1,nn
+      do j=1,nf
+         gni=gn*xn(i)
+         gfj=gf*xf(j)
+         gt=gni+gg+gfj+gx
+         wt=wn(i)*wf(j)
+         s0=ab*gj*gni/gt
          tail=s0*(gt/2)**2*2/emax
          tl=tl+wt*cos2*tail
          tel=tel+wt*(cos2-1+gni/gt)*tail
@@ -1728,7 +1834,7 @@ contains
    enddo
 
    !--Poisson terms
-   do it=1,lnt
+   do it=1,ntl
       c=0
       do k=1,lnde
          c=c+a(it,k)*we(k)
@@ -1741,12 +1847,12 @@ contains
    nb=2*nint(wfd*lnfd)+1
    nc=(nb-1)/2
    nm=2*nb
-   allocate(phi(lnt,nb))
+   allocate(phi(ntl,nb))
    phi=0
    do k=1,lnde
       ib=nint(de(k)/h)+nc+1
       if (ib.ge.1.and.ib.le.nb) then
-         do it=1,lnt
+         do it=1,ntl
             phi(it,ib)=phi(it,ib)+a(it,k)*we(k)
          enddo
       endif
@@ -1784,18 +1890,18 @@ contains
    ! (and at the last one), then at all the points of the intervals
    ! where ln det or a Palm factor changes by more than tfre; ln det
    ! and the Palm factors are linear in ln t at the other points
-   allocate(dlc(lnt))
-   allocate(palt(nb,lnt))
-   allocate(need(lnt))
-   allocate(done(lnt))
+   allocate(dlc(ntl))
+   allocate(palt(nb,ntl))
+   allocate(need(ntl))
+   allocate(done(ntl))
    need=.false.
    done=.false.
-   do it=1,lnt,lfst
+   do it=1,ntl,lfst
       need(it)=.true.
    enddo
-   need(lnt)=.true.
+   need(ntl)=.true.
    do ipass=1,2
-      do it=1,lnt
+      do it=1,ntl
          if (.not.need(it).or.done(it)) cycle
          done(it)=.true.
          do j=1,nb
@@ -1824,10 +1930,7 @@ contains
             ! Palm factor: diagonal of (I-K phi)^-1 K
             do j=1,nm
                call ulurow(nm,am,ipiv,j,z)
-               c=0
-               do k=1,nm
-                  c=c+z(k)*kk(k,j)
-               enddo
+               c=udot4(nm,z,kk(1,j))
                if (j.le.nb) then
                   pal(j)=c
                else
@@ -1839,8 +1942,8 @@ contains
       if (ipass.eq.2) exit
       ! intervals to be computed point by point
       i0=1
-      do while (i0.lt.lnt)
-         i1=min(i0+lfst,lnt)
+      do while (i0.lt.ntl)
+         i1=min(i0+lfst,ntl)
          c=abs(dlc(i1)-dlc(i0))
          do j=1,nb
             c=max(c,abs(palt(j,i1)-palt(j,i0)))
@@ -1851,7 +1954,7 @@ contains
    enddo
    ! points in between
    i0=1
-   do it=2,lnt
+   do it=2,ntl
       if (done(it)) then
          i0=it
       else
@@ -1866,7 +1969,7 @@ contains
          enddo
       endif
    enddo
-   do it=1,lnt
+   do it=1,ntl
       ls(it)=ls(it)+dlc(it)
       ! Palm factor at the profile energies (linear interpolation, 1
       ! outside the window)
@@ -2096,6 +2199,7 @@ contains
    !-------------------------------------------------------------------
    ! Row j of the inverse of the matrix factorized by ulufac:
    ! z = M^-T e_j, from M^T = U^T L^T P (DLA, IAEA, 10 Dec 2026).
+   ! The sums use four partial sums (udot4) for speed.
    !-------------------------------------------------------------------
    ! externals
    integer::n,ipiv(n),j
@@ -2110,19 +2214,13 @@ contains
    enddo
    z(j)=1/a(j,j)
    do i=j+1,n
-      s=0
-      do k=j,i-1
-         s=s+a(k,i)*z(k)
-      enddo
+      s=udot4(i-j,a(j,i),z(j))
       z(i)=-s/a(i,i)
    enddo
    ! L^T v = w
    do i=n-1,1,-1
-      s=z(i)
-      do k=i+1,n
-         s=s-a(k,i)*z(k)
-      enddo
-      z(i)=s
+      s=udot4(n-i,a(i+1,i),z(i+1))
+      z(i)=z(i)-s
    enddo
    ! z = P^T v
    do k=n,1,-1
@@ -2135,6 +2233,36 @@ contains
    enddo
    return
    end subroutine ulurow
+
+   real(kr) function udot4(n,x,y)
+   !-------------------------------------------------------------------
+   ! Dot product of x(1:n) and y(1:n) with four partial sums (the
+   ! compiler does not reorder a single sum) (DLA, IAEA, 10 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::n
+   real(kr)::x(n),y(n)
+   ! internals
+   integer::i,m
+   real(kr)::s1,s2,s3,s4
+
+   s1=0
+   s2=0
+   s3=0
+   s4=0
+   m=n-mod(n,4)
+   do i=1,m,4
+      s1=s1+x(i)*y(i)
+      s2=s2+x(i+1)*y(i+1)
+      s3=s3+x(i+2)*y(i+2)
+      s4=s4+x(i+3)*y(i+3)
+   enddo
+   do i=m+1,n
+      s1=s1+x(i)*y(i)
+   enddo
+   udot4=(s1+s2)+(s3+s4)
+   return
+   end function udot4
 
    subroutine uflag(n,ee,e)
    !-------------------------------------------------------------------

@@ -1,4 +1,4 @@
-# 7. GAMINR
+# 8. GAMINR
 
 GAMINR has no new input.
 

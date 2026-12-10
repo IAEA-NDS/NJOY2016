@@ -142,6 +142,9 @@ contains
    !                     if larger
    !           when more than 0.1% of the samples are floored, the
    !           first probability bin is reserved for them.
+   !       card 2 is read as one line: the values after matd are
+   !       optional also without a closing slash (DLA, IAEA,
+   !       10 Dec 2026)
    ! protection against inconsistent evaluations (no input; DLA, IAEA,
    ! 14 Oct 2026): capture/fission samples made negative by a negative
    ! file-3 background (lssf=0) are raised to 1e-6 b (as the LANL

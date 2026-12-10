@@ -1,6 +1,6 @@
-# 10. MATXSR and WIMSR
+# 11. MATXSR and WIMSR
 
-## 10.1 MATXSR
+## 11.1 MATXSR
 
 MATXSR has no new input. The MATXS files keep the format of the TRANSX 2 manual; they are read by BBC 2.7 and TRANSX 2.17 as distributed with NJOY2016-IAEA/NDS.
 
@@ -11,7 +11,7 @@ MATXSR has no new input. The MATXS files keep the format of the TRANSX 2 manual;
 
 The 192 FENDL-3.2d MATXS files were checked against the GENDF and GAMINR tapes (46 552 items within 5×10^−6^).
 
-## 10.2 WIMSR
+## 11.2 WIMSR
 
 - MT51–91 are treated as scattering; elastic correction σ~b~σ~s~/(σ~b~+σ~a~).
 - WIMS-D Library Update Project conventions for WIMSD-5 libraries (`iverw`=5): fission and initialization fixes.
