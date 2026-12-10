@@ -11,6 +11,11 @@ PURR unresolved l=3 sequences.
     (ENDF/B-VIII.0, ENDF/B-VIII.1, FENDL-3.2d, JEFF-4.0): ENDF/B-VIII.1 Fe-58 infinitely-dilute capture at 350 keV
     0.0066 b instead of 0.0113 b (file 3: 0.0078 b), total 4.50 b instead of 4.57 b.
   - Test 21 (Fe-58): MF2/MT152 and MT153 change; reference tape updated.  The other tests are unchanged.
+  - UNRESR, PURR (no change of results, same version): l=4 (g-wave) sequences are accepted, with the penetrability
+    and phase shift of the ENDF-6 manual, Appendix D (R-matrix formulas); the error is now given for l above 4.
+    No evaluated file with l=4 unresolved sequences is known; checked with a U-238 file whose l=2 sequence was
+    set to l=4 (UNRESR and PURR give the same change of the infinitely-dilute total as an independent ladder
+    calculation).
 
 ## NJOY2016.80+ (IAEA-NDS, 14 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 14Dec26. UNRESR

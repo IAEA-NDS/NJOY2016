@@ -1377,8 +1377,18 @@ contains
       r4=r2*r2
       vl=amun*r4*r2/(225+45*r2+6*r4+r4*r2)
       ps=rhoc-atan(rhoc*(15-rhoc*rhoc)/(15-6*rhoc*rhoc))
+   else if (l.eq.4) then
+      ! l=4 (g wave), as in the ENDF-6 manual, Appendix D (R-matrix
+      ! penetrability and phase shift, same formulas); no evaluated
+      ! file with l=4 unresolved sequences is known (DLA, IAEA, 10 Dec
+      ! 2026); shift factor (not used here):
+      ! s4=-(44100+4725 r2+270 r4+10 r6)/(11025+1575 r2+135 r4+10 r6+r8)
+      r2=rho*rho
+      r4=r2*r2
+      vl=amun*r4*r4/(11025+1575*r2+135*r4+10*r4*r2+r4*r4)
+      ps=rhoc-atan(rhoc*(105-10*rhoc*rhoc)/(105-45*rhoc*rhoc+rhoc**4))
    else
-      call error('uunfac','unresolved l above 3',&
+      call error('uunfac','unresolved l above 4',&
         'not available (ENDF-6 manual, Appendix D)')
    endif
    return
