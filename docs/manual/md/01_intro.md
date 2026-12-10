@@ -18,7 +18,7 @@ The version is identified by `vers='2016.80+'` and the date `vday`, both printed
 
 ## 1.3 Modules changed
 
-The modules not listed (UNRESR, DTFR, CCCCR, RESXSR, POWR, MIXR) are identical to NJOY2016.80 apart from array sizes and formats.
+The modules not listed (DTFR, CCCCR, RESXSR, POWR, MIXR) are identical to NJOY2016.80 apart from array sizes and formats.
 
 | Ch. | Module | Main changes | New input |
 |:--|:--|:----------|:------|
@@ -35,7 +35,7 @@ The modules not listed (UNRESR, DTFR, CCCCR, RESXSR, POWR, MIXR) are identical t
 | 12 | PURR | No negative values in the probability tables; floor of the sampled total | card 2: `smin` |
 | 13 | GASPR | Breakup and decay of residuals; MF6/MT5 balance; LR=1 levels | card 1: `idec`, `mt5opt` |
 | 14 | MODER | ERRORR tapes with several blocks; MF40 layouts | – |
-| 15 | Others | PLOTR, VIEWR, LEAPR, SAMM, MATHM, UTIL, ENDF, MAINIO: array sizes, precision, portability | – |
+| 15 | Others | UNRESR (parameter interpolation, validity messages), PLOTR, VIEWR, LEAPR, SAMM, MATHM, UTIL, ENDF, MAINIO: array sizes, precision, portability | – |
 
 ## 1.4 Compilation
 

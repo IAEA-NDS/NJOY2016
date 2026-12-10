@@ -14,6 +14,26 @@ module unresm
    real(kr)::abnt(20),elt(20),eht(20)
    real(kr)::tr(62,62),ti(62,62)
    real(kr),dimension(:),allocatable::tempu
+   ! validity checks of the etox method (DLA, IAEA, 9 Dec 2026):
+   ! points (energy, sigma zero) with sigma zero plus the effective
+   ! background <= 0 (nsgm), with 1-yj or 1-yk <= 0.001 (the isolated
+   ! resonance sum exceeds the level spacing, nyjk) and with negative
+   ! cross sections (nneg); first and last energy of each kind
+   integer::nsgm,nyjk,nneg
+   real(kr)::esgm(2),eyjk(2),eneg(2)
+   ! parameters required outside their tabulated energy grid (ngrd),
+   ! first and last energy (DLA, IAEA, 10 Dec 2026)
+   integer::ngrd
+   real(kr)::egrd(2)
+   ! energies where the overlap indicator (<Gamma>+Delta)/D of a
+   ! sequence exceeds trov (nrov), first and last energy, largest
+   ! value (rovg) (DLA, IAEA, 10 Dec 2026)
+   integer::nrov
+   real(kr)::erov(2),rovg
+   real(kr),parameter::trov=0.3e0_kr
+   ! size of the unresolved energy grid eunr (moved here from unresr
+   ! for the check in ilist, DLA, IAEA, 10 Dec 2026)
+   integer,parameter::maxeunr=150
 
 contains
 
@@ -47,6 +67,17 @@ contains
    !   sigz    sigma zero values (including infinity)
    !       cards 2, 3, 4 must be input for each material desired
    !       matd=0/ terminates execution of unresr.
+   ! checks (no input; DLA, IAEA, 10 Dec 2026): the energy-dependent
+   ! parameters are interpolated with the INT law of the evaluation
+   ! (it was forced to 2; purr uses it) and with the end interval
+   ! outside their grid (the previous values were kept); degrees of
+   ! freedom above 4 and more than 150 energies stop with an error.
+   ! Messages (values unchanged): sigma0 plus the effective background
+   ! <= 0; 1-yj or 1-yk <= 0.001; (<Gamma>+Delta)/D > 0.3 for a
+   ! sequence with at least 5% of the largest strength gj*<Gn>/D
+   ! (overlapping resonances: the etox method, which assumes isolated
+   ! resonances, is not reliable at small sigma0; use purr);
+   ! parameters outside their grid; negative or nan values.
    !
    !--------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso
@@ -69,7 +100,6 @@ contains
    real(kr),dimension(:),allocatable::sigz
    real(kr),dimension(:,:),allocatable::sigu
    integer,parameter::maxscr=1000
-   integer,parameter::maxeunr=150
    integer,parameter::maxarry=10000
 
    !--initialize
@@ -198,6 +228,12 @@ contains
 
    !--compute unresolved resonance cross-sections
    !--for all grid points and values of sigma zero.
+   nsgm=0
+   nyjk=0
+   nneg=0
+   ngrd=0
+   nrov=0
+   rovg=0
    do ie=1,nunr
       ez=eunr(ie)
       l=l+1
@@ -227,6 +263,8 @@ contains
            (sigu(ix,j),j=1,nsigz)
       enddo
    enddo
+   ! etox validity messages (DLA, IAEA, 9 Dec 2026)
+   call uchk(temz)
    if (nin.eq.0) go to 310
    if (nout.eq.0) go to 310
 
@@ -756,12 +794,17 @@ contains
    ! Omit duplicate values.  Initial list must be primed with one
    ! energy larger than any others to be added.
    !--------------------------------------------------------------------
+   use util ! provides error
    ! externals
    integer::nlist
    real(kr)::e,elist(*)
    ! internals
    integer::jl,i,j
 
+   !--the list is eunr (maxeunr values): check before inserting
+   !--(DLA, IAEA, 10 Dec 2026)
+   if (nlist.ge.maxeunr) call error('ilist',&
+     'too many unresolved energies','increase maxeunr')
    jl=0
    do 110 i=1,nlist
    if (e.gt.elist(i)) go to 110
@@ -852,6 +895,9 @@ contains
    real(kr)::ee,tt,sig0(*),sigbkg(4),sigu(5,*),arry(*)
    ! internals
    integer,parameter::mxks=100
+   ! overlap indicator and strength gj*<Gn>/D of each sequence
+   ! (DLA, IAEA, 10 Dec 2026)
+   real(kr)::rks(mxks),sks(mxks)
    integer::ntempu,ispot,is,ks,i,isect,mode,inow,nls,lfw
    integer::ne,iest,itp,l,njs,ll,j,ifst,intl,int,is0,kx
    integer::mu,nu,lu,nqf,nqn,nqx,kf,kn,kl,iro,ip,ir,idx
@@ -859,7 +905,7 @@ contains
    real(kr)::k,cwaven,c2,ac,e,spot,sint,abn,awri,ay,spi
    real(kr)::rat,aw,aa,e2,ab,rho,rhoc,vl,ps,aaa
    real(kr)::amux,gxx,amuf,dx,aj,amun,gnox,ggx,gfx,gj,gnx,d
-   real(kr)::sigbt,s0u,sti,beta,xj,xk,ttj,yj,yk,ttt
+   real(kr)::sigbt,s0u,sti,beta,xj,xk,ttj,yj,yk,ttt,rovmx,smx
    real(kr)::fact,term,term1,sigtr,enx
    real(kr)::del(3),yy(3),gg(5)
    real(kr),dimension(:,:,:),allocatable,save::sigf
@@ -902,6 +948,7 @@ contains
    real(kr),parameter::zero=0
    real(kr),parameter::one=1.e0_kr
    real(kr),parameter::small=1.e-8_kr
+   real(kr),parameter::tyjk=1.e-3_kr
    logical::noissue=.true.
    character(60)::strng1,strng2
 
@@ -1054,8 +1101,9 @@ contains
       endif
    else
       aj=arry(inow)
+      ! interpolation law of the evaluation (it was forced to 2;
+      ! purr uses it) (DLA, IAEA, 10 Dec 2026)
       int=nint(arry(inow+1))
-      int=2
       ne=nint(arry(inow+2))
       amux=arry(inow+3)
       amun=arry(inow+4)
@@ -1083,11 +1131,22 @@ contains
          enddo
       enddo
       d=dx
+      ! overlap indicator and strength of this sequence
+      ! (DLA, IAEA, 10 Dec 2026)
+      rks(ks)=0
+      do itp=1,ntempu
+         rks(ks)=max(rks(ks),(gnx+ggx+gfx+gxx+del(itp))/d)
+      enddo
+      sks(ks)=gj*gnx/d
       mu=nint(amuf)
       if (gfx.le.small) mu=0
       nu=nint(amun)
       lu=nint(amux)
       if (gxx.lt.small) lu=0
+      ! qp and qw are tabulated for 1 to 4 degrees of freedom, the
+      ! ENDF-6 range (DLA, IAEA, 10 Dec 2026)
+      if (mu.gt.4.or.nu.gt.4.or.lu.gt.4) call error('unresl',&
+        'degrees of freedom above 4','(ENDF-6: 1 to 4)')
       gg(2)=ggx
       if (mu.eq.0) nqf=1
       if (mu.gt.0) nqf=nqp
@@ -1176,6 +1235,9 @@ contains
             yk=yk+(tk(ks,is0,itp)&
               -tj(ks,is0,itp))*(one-xk)*abns(ks)+ttt
          enddo
+         ! etox validity (DLA, IAEA, 9 Dec 2026)
+         if (sigm(is0).le.zero) call uflag(nsgm,esgm,e)
+         if (one-yj.le.tyjk.or.one-yk.le.tyjk) call uflag(nyjk,eyjk,e)
          sigf(itp,is0,4)=0
          do i=1,3
             sigf(itp,is0,i)=sigm(is0)*yy(i)/(one-yj)
@@ -1197,7 +1259,19 @@ contains
       sigu(3,is)=sigf(1,is,1)+sigbkg(3)
       sigu(4,is)=sigf(1,is,2)+sigbkg(4)
       sigu(5,is)=sigf(1,is,5)
+      ! negative or undefined values (DLA, IAEA, 9 Dec 2026)
+      if (minval(sigu(1:5,is)).lt.zero.or.&
+        any(sigu(1:5,is).ne.sigu(1:5,is))) call uflag(nneg,eneg,e)
    enddo
+   ! overlapping resonances: largest indicator of the sequences with
+   ! at least 5% of the largest strength (DLA, IAEA, 10 Dec 2026)
+   smx=maxval(sks(1:ks))
+   rovmx=0
+   do i=1,ks
+      if (sks(i).ge.0.05e0_kr*smx) rovmx=max(rovmx,rks(i))
+   enddo
+   if (rovmx.gt.trov) call uflag(nrov,erov,e)
+   rovg=max(rovg,rovmx)
    if (allocated(sigf)) then
       deallocate(sigf)
       deallocate(sigm)
@@ -1209,6 +1283,70 @@ contains
    endif
    return
    end subroutine unresl
+
+   subroutine uflag(n,ee,e)
+   !-------------------------------------------------------------------
+   ! Count a point where the etox method is not valid and keep the
+   ! first and last energy (DLA, IAEA, 9 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::n
+   real(kr)::ee(2),e
+
+   n=n+1
+   if (n.eq.1) ee(1)=e
+   ee(2)=e
+   return
+   end subroutine uflag
+
+   subroutine uchk(temz)
+   !-------------------------------------------------------------------
+   ! Messages on the validity of the etox method for this temperature
+   ! (DLA, IAEA, 9 Dec 2026).  Messages only: the values are written
+   ! as computed (LANL behaviour).
+   !-------------------------------------------------------------------
+   use util ! provides mess
+   ! externals
+   real(kr)::temz
+   ! internals
+   character(60)::strng1,strng2
+
+   if (nsgm.gt.0) then
+      write(strng1,'(i6,'' points with sigma0+background <= 0, T='',&
+        &1p,e9.2)') nsgm,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (evaluation)'')')&
+        esgm(1),esgm(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nyjk.gt.0) then
+      write(strng1,'(i6,'' points with overlapping resonances, T='',&
+        &1p,e9.2)') nyjk,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (etox not valid)'')')&
+        eyjk(1),eyjk(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nrov.gt.0) then
+      write(strng1,'(i6,'' e with (Gamma+Delta)/D >'',f4.1,'' (max'',&
+        &f6.2,'')'')') nrov,trov,rovg
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' T='',e9.2,&
+        &'' (use purr)'')') erov(1),erov(2),temz
+      call mess('unresr',strng1,strng2)
+   endif
+   if (ngrd.gt.0) then
+      write(strng1,'(i6,'' parameters outside their energy grid, T='',&
+        &1p,e9.2)') ngrd,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (end interval)'')')&
+        egrd(1),egrd(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nneg.gt.0) then
+      write(strng1,'(i6,'' points with negative or nan values, T='',&
+        &1p,e9.2)') nneg,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') eneg(1),eneg(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   return
+   end subroutine uchk
 
    subroutine uunfac(l,rho,rhoc,amun,vl,ps)
    !-------------------------------------------------------------------
@@ -1239,6 +1377,9 @@ contains
    subroutine intrf(e,gfx,iest,ifst,ne,int,a)
    !-------------------------------------------------------------------
    ! Interpolates fission widths for unresolved representation 1.
+   ! Outside the tabulated grid the end interval is used, as purr
+   ! (the previous value was kept); counted for a message
+   ! (DLA, IAEA, 10 Dec 2026).
    !-------------------------------------------------------------------
    use endf ! provides terp1
    ! externals
@@ -1246,21 +1387,29 @@ contains
    real(kr)::e,gfx
    real(kr)::a(*)
    ! internals
-   integer::i,i1,i2
+   integer::i,idone,i1,i2
 
-   do i=2,ne
+   if (e.lt.a(iest).or.e.gt.a(iest+ne-1)) call uflag(ngrd,egrd,e)
+   i=1
+   idone=0
+   i1=0
+   i2=0
+   do while (i.lt.ne.and.idone.eq.0)
+      i=i+1
       i1=iest+i-1
       i2=ifst+i-1
-      if (e.ge.a(i1-1).and.e.le.a(i1)) then
-        call terp1(a(i1-1),a(i2-1),a(i1),a(i2),e,gfx,int)
-      endif
+      if (e.lt.a(i1)) idone=1
    enddo
+   call terp1(a(i1-1),a(i2-1),a(i1),a(i2),e,gfx,int)
    return
    end subroutine intrf
 
    subroutine intr(e,dx,gxx,gnox,ggx,gfx,inow,ne,int,a)
    !-------------------------------------------------------------------
    ! Interpolates energy dependent unresolved resonance parameters.
+   ! Outside the tabulated grid the end interval is used, as purr
+   ! (the previous values were kept); counted for a message
+   ! (DLA, IAEA, 10 Dec 2026).
    !-------------------------------------------------------------------
    use endf ! provides terp1
    ! externals
@@ -1268,21 +1417,28 @@ contains
    real(kr)::e,dx,gxx,gnox,ggx,gfx
    real(kr)::a(*)
    ! internals
-   integer::i1,i,i2
+   integer::i1,i,i2,idone
    real(kr),parameter::small=1.e-8_kr
 
+   if (e.lt.a(inow).or.e.gt.a(inow+6*(ne-1))) call uflag(ngrd,egrd,e)
    i1=inow
-   do i=2,ne
+   i2=0
+   i=1
+   idone=0
+   do while (i.lt.ne.and.idone.eq.0)
+      i=i+1
       i2=i1+6
-      if (e.ge.a(i1).and.e.le.a(i2)) then
-         call terp1(a(i1),a(i1+1),a(i2),a(i2+1),e,dx,int)
-         call terp1(a(i1),a(i1+2),a(i2),a(i2+2),e,gxx,int)
-         call terp1(a(i1),a(i1+3),a(i2),a(i2+3),e,gnox,int)
-         call terp1(a(i1),a(i1+4),a(i2),a(i2+4),e,ggx,int)
-         call terp1(a(i1),a(i1+5),a(i2),a(i2+5),e,gfx,int)
+      if (e.lt.a(i2)) then
+         idone=1
+      else
+         if (i.lt.ne) i1=i2
       endif
-      if (i.lt.ne) i1=i2
    enddo
+   call terp1(a(i1),a(i1+1),a(i2),a(i2+1),e,dx,int)
+   call terp1(a(i1),a(i1+2),a(i2),a(i2+2),e,gxx,int)
+   call terp1(a(i1),a(i1+3),a(i2),a(i2+3),e,gnox,int)
+   call terp1(a(i1),a(i1+4),a(i2),a(i2+4),e,ggx,int)
+   call terp1(a(i1),a(i1+5),a(i2),a(i2+5),e,gfx,int)
    if (gxx.lt.small) gxx=0
    if (gfx.lt.small) gfx=0
    return

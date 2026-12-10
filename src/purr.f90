@@ -1669,6 +1669,10 @@ contains
                lu=nint(amux)
                mu=nint(amuf)
                nu=nint(amun)
+               ! qp is tabulated for 1 to 4 degrees of freedom, the
+               ! ENDF-6 range (DLA, IAEA, 10 Dec 2026)
+               if (mu.gt.4.or.nu.gt.4.or.lu.gt.4) call error('unresx',&
+                 'degrees of freedom above 4','(ENDF-6: 1 to 4)')
                gnx=gnx/nu
                if (mu.le.0) gfx=0
                if (lu.le.0) gxx=0
