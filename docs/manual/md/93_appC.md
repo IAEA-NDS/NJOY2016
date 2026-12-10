@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(12Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(13Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -2576,13 +2576,22 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
  14 Oct 2026): capture/fission samples made negative by a negative
  file-3 background (lssf=0) are raised to 1e-6 b (as the LANL
  elastic); a total background below the sum of the partials is
- raised to it; negative file-3 values (lssf=1) are set to 1e-6 b;
+ raised to it; negative file-3 values (lssf=1) are reported;
  the heating column is never negative (1e-6 where mt301<=0,
  unshielded where a bin would be negative).
+ lssf=1 (DLA, IAEA, 10 Dec 2026): file 3 is the entire dilute
+ cross section and file 2 is used solely for the self-shielding
+ factors (ENDF-6 manual), as LANL: samples, tables and
+ bondarenko values from file 2 only (sigma_t,inf of smin is the
+ file-2 value); the samples are no longer rescaled to file 3.
+ Message where the file-2 average and file 3 differ by more
+ than 5% (total, capture, fission).
  card 3
-   temp    temperatures in kelvin (including zero)
+   temp    temperatures in kelvin (including zero; 0 K is
+           computed with 1e-6 K, DLA, IAEA, 10 Dec 2026)
  card 4
-   sigz    sigma zero values (including infinity)
+   sigz    sigma zero values (including infinity; 0 b is
+           computed with 1e-3 b, DLA, IAEA, 10 Dec 2026)
 
  (DLA, IAEA)
 -------------------------------------------------------------------

@@ -35,6 +35,17 @@ module purm
    real(kr),parameter::ffloor=1.e-3_kr
    real(kr),parameter::fmaxr=0.1e0_kr
    real(kr),parameter::tolbon=1.e-2_kr
+   ! lssf=1: energies where the infinitely-dilute file-2 average and
+   ! file 3 differ by more than tollssf (nlssf), largest difference
+   ! (dlssf) and its energy (elssf) (DLA, IAEA, 10 Dec 2026)
+   integer::nlssf
+   real(kr)::dlssf,elssf
+   real(kr),parameter::tollssf=5.e-2_kr
+   ! a temperature of 0 K and a sigma0 of 0 b are computed with these
+   ! small positive values (division by zero gave nan) (DLA, IAEA,
+   ! 10 Dec 2026)
+   real(kr),parameter::tsmall=1.e-6_kr
+   real(kr),parameter::s0small=1.e-3_kr
 
    ! arrays for the w function
    real(kr)::tr(41,27),ti(41,27),trs(41,27),tis(41,27)
@@ -135,13 +146,22 @@ contains
    ! 14 Oct 2026): capture/fission samples made negative by a negative
    ! file-3 background (lssf=0) are raised to 1e-6 b (as the LANL
    ! elastic); a total background below the sum of the partials is
-   ! raised to it; negative file-3 values (lssf=1) are set to 1e-6 b;
+   ! raised to it; negative file-3 values (lssf=1) are reported;
    ! the heating column is never negative (1e-6 where mt301<=0,
    ! unshielded where a bin would be negative).
+   ! lssf=1 (DLA, IAEA, 10 Dec 2026): file 3 is the entire dilute
+   ! cross section and file 2 is used solely for the self-shielding
+   ! factors (ENDF-6 manual), as LANL: samples, tables and
+   ! bondarenko values from file 2 only (sigma_t,inf of smin is the
+   ! file-2 value); the samples are no longer rescaled to file 3.
+   ! Message where the file-2 average and file 3 differ by more
+   ! than 5% (total, capture, fission).
    ! card 3
-   !   temp    temperatures in kelvin (including zero)
+   !   temp    temperatures in kelvin (including zero; 0 K is
+   !           computed with 1e-6 K, DLA, IAEA, 10 Dec 2026)
    ! card 4
-   !   sigz    sigma zero values (including infinity)
+   !   sigz    sigma zero values (including infinity; 0 b is
+   !           computed with 1e-3 b, DLA, IAEA, 10 Dec 2026)
    !
    ! (DLA, IAEA)
    !-------------------------------------------------------------------
@@ -229,6 +249,9 @@ contains
    ngbkl=0
    nghfb=0
    nghz=0
+   nlssf=0
+   dlssf=0
+   elssf=0
    read(nsysi,*) matd,ntemp,nsigz,nbin,nladr,iprint,nunx,smin
    if (smin.gt.fmaxr) then
       write(strng1,'(''smin='',1p,e10.3,'' above 0.1'')') smin
@@ -280,6 +303,11 @@ contains
         &''   min(sigma_t,inf, sigma_pot)/10); difference added to''/&
         &''   the elastic'')')
    endif
+   ! zero temperature or sigma0 (DLA, IAEA, 10 Dec 2026)
+   if (minval(temp).le.zero) write(nsyso,'(&
+     &''   temperature 0 K: computed with'',1p,e9.1,'' K'')') tsmall
+   if (minval(sigz).le.zero) write(nsyso,'(&
+     &''   sigma0=0: computed with'',1p,e9.1,'' b'')') s0small
 
    !--allocate storage for ladders and tables
    allocate(arry(jx))
@@ -459,7 +487,15 @@ contains
    if (ngbkl.gt.0) then
       write(strng1,'(''lssf=1: negative mf3 value at'',i5,'' of'',&
         &i5,'' e'')') ngbkl,nunx
-      call mess('purr',strng1,'set to 1e-6 b')
+      call mess('purr',strng1,'check evaluation (factors applied to it)')
+   endif
+   ! lssf=1: file-2 average against file 3 (DLA, IAEA, 10 Dec 2026)
+   if (nlssf.gt.0) then
+      write(strng1,'(''lssf=1: mf2 and mf3 differ >'',f4.0,''% at'',&
+        &i5,'' of'',i5,'' e'')') 100*tollssf,nlssf,nunx
+      write(strng2,'(''max'',f8.1,''% at e='',1p,e10.3,&
+        &''; check evaluation'')') 100*dlssf,elssf
+      call mess('purr',strng1,strng2)
    endif
 
    !--check for previous mt152 and mt153
@@ -1999,7 +2035,7 @@ contains
    real(kr)::a2,a3,temp1,temp2,a4,a5,f1,f2,a6,e1,e2,e3
    real(kr)::tempor,q,q2,hq,hq2,ax,aki,p,p2,hp,hp2,pq,tav
    real(kr)::tvar,eav,evar,fav,fvar,cav,cvar,totf,elsf,capf,fisf
-   real(kr)::efact,cfact,ffact
+   real(kr)::efact,cfact,ffact,dl
    logical::lneg,lclip
    real(kr)::tot,tem,argt,arge,argf,argc,tnorm,enorm
    real(kr)::fnorm,cnorm,denom,den,ttt,sref,dbon,dbmx
@@ -2027,6 +2063,10 @@ contains
    real(kr),parameter::break1=.5e0_kr
    real(kr),parameter::break2=3.9e0_kr
    real(kr),parameter::tref=300.e0_kr
+   ! smallest capture and fission fractions of the total compared in
+   ! the lssf=1 file-2/file-3 check (DLA, IAEA, 10 Dec 2026)
+   real(kr),parameter::rcap=1.e-4_kr
+   real(kr),parameter::rfis=1.e-3_kr
    real(kr),parameter::big=1.e6_kr
    real(kr),parameter::sigmin=1.0e-6_kr
    real(kr),parameter::zero=0
@@ -2072,6 +2112,14 @@ contains
    dbart=1/dbarin
    sigx=bkg(1)-bkg(2)-bkg(3)-bkg(4)
    if (sigx.lt.sigmin) sigx=0.0
+   ! lssf=1: file 3 is the entire dilute cross section and file 2 is
+   ! used solely to compute the self-shielding factors (ENDF-6 manual,
+   ! sec. 2.3.1 and 2.4.17), as LANL purr: samples, tables and
+   ! bondarenko values from file 2 only.  The samples are no longer
+   ! rescaled to the file-3 values (that rescaling also scaled the
+   ! fluctuations and changed the factors when the file-2 average and
+   ! file 3 differ); file 3 is only compared with the file-2 average
+   ! (DLA, IAEA, 10 Dec 2026)
    if (lssf.ne.0) then
      sig3(1)=bkg(1)
      sig3(2)=bkg(2)
@@ -2115,6 +2163,26 @@ contains
          endif
       enddo
       if (lneg) ngbkl=ngbkl+1
+      !--compare file 3 with the infinitely-dilute file-2 average:
+      !--total (sum of the partials), capture where not negligible,
+      !--fission for fissile sequences (DLA, IAEA, 10 Dec 2026)
+      tot=sigi(2)+sigi(3)+sigi(4)+spot+bkg(1)
+      dl=0
+      if (sig3(1).gt.zero) dl=abs(tot/sig3(1)-1)
+      if (sig3(4).gt.rcap*sig3(1).and.sigi(4).gt.zero)&
+        dl=max(dl,abs(sigi(4)/sig3(4)-1))
+      if (sig3(3).gt.rfis*sig3(1).and.sigi(3).gt.zero)&
+        dl=max(dl,abs(sigi(3)/sig3(3)-1))
+      if (dl.gt.tollssf) nlssf=nlssf+1
+      if (dl.gt.dlssf) then
+         dlssf=dl
+         elssf=e
+      endif
+      !--from here on, the file-2 infinitely-dilute values
+      sig3(1)=tot
+      sig3(2)=sigi(2)+spot
+      sig3(3)=sigi(3)
+      sig3(4)=sigi(4)
    endif
    do itemp=1,ntemp
       do i=nsig0,1,-1
@@ -2154,7 +2222,8 @@ contains
 
    !--loop over temperatures
    do 180 itemp=1,ntemp
-   ctx=cth(k)*sqrt(tref/temp(itemp))
+   ! 0 K computed with tsmall (DLA, IAEA, 10 Dec 2026)
+   ctx=cth(k)*sqrt(tref/max(temp(itemp),tsmall))
 
    !--accumulate contributions to cross sections
    do 210 jr=1,nr
@@ -2460,23 +2529,8 @@ contains
                lclip=.true.
             endif
          endif
-         if (lssf.ne.0) then
-           if ((sigi(2)+spot).ne.0.0d0) then
-             els(itemp,ie)=els(itemp,ie)/(sigi(2)+spot)*sig3(2)
-           else
-             els(itemp,ie)=sig3(2)
-           endif
-           if (sigi(3).ne.0.0d0) then
-             fis(itemp,ie)=fis(itemp,ie)/sigi(3)*sig3(3)
-           else
-             fis(itemp,ie)=sig3(3)
-           endif
-           if (sigi(4).ne.0.0d0) then
-             cap(itemp,ie)=cap(itemp,ie)/sigi(4)*sig3(4)
-           else
-             cap(itemp,ie)=sig3(4)
-           endif
-         endif
+         ! lssf=1: the samples are not rescaled to file 3 (removed,
+         ! see above) (DLA, IAEA, 10 Dec 2026)
       enddo
    enddo
 
@@ -2675,7 +2729,8 @@ contains
       tabl(ii,4,itemp)=tabl(ii,4,itemp)+fis(itemp,ie)+bkg(3)
       tabl(ii,5,itemp)=tabl(ii,5,itemp)+cap(itemp,ie)+bkg(4)
       do i=1,nsig0
-         tem=sig0(i)/(sig0(i)+tot)
+         ! sigma0=0 computed with s0small (DLA, IAEA, 10 Dec 2026)
+         tem=max(sig0(i),s0small)/(max(sig0(i),s0small)+tot)
          bval(1,i,itemp)=bval(1,i,itemp)+tot*tem
          bval(2,i,itemp)=bval(2,i,itemp)+(els(itemp,ie)+bkg(2))*tem
          bval(3,i,itemp)=bval(3,i,itemp)+(fis(itemp,ie)+bkg(3))*tem
@@ -2822,7 +2877,8 @@ contains
       do itemp=1,ntemp
          do j=1,nbin
             if (tabl(j,1,itemp).ne.zero) then
-               den=sig0(i)/(sig0(i)+tabl(j,2,itemp))
+               den=max(sig0(i),s0small)/(max(sig0(i),s0small)&
+                 +tabl(j,2,itemp))
                ttt=tabl(j,1,itemp)
                bval(1,i,itemp)=bval(1,i,itemp)+ttt*tabl(j,2,itemp)*den
                bval(2,i,itemp)=bval(2,i,itemp)+ttt*tabl(j,3,itemp)*den
