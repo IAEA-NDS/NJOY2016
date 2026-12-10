@@ -176,6 +176,7 @@ contains
    real(kr)::time,za,awr,ez,sigx,temz,h
    real(kr)::bkgz(4)
    character(60)::strng1,strng2
+   character(160)::card2
    integer::nng1,nng2
    logical::lhneg
    real(kr),parameter::hmin6=1.e-6_kr
@@ -252,7 +253,13 @@ contains
    nlssf=0
    dlssf=0
    elssf=0
-   read(nsysi,*) matd,ntemp,nsigz,nbin,nladr,iprint,nunx,smin
+   ! card 2 read as a line and closed with a slash, so that the new
+   ! value smin is optional also on cards without a slash
+   ! (DLA, IAEA, 10 Dec 2026)
+   read(nsysi,'(a)') card2
+   i=len_trim(card2)
+   card2(i+2:i+2)='/'
+   read(card2,*) matd,ntemp,nsigz,nbin,nladr,iprint,nunx,smin
    if (smin.gt.fmaxr) then
       write(strng1,'(''smin='',1p,e10.3,'' above 0.1'')') smin
       call mess('purr',strng1,'reset to 0.1 (fraction of sigma_ref)')

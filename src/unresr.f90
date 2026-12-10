@@ -130,6 +130,7 @@ contains
    real(kr)::time,temz,za,awr,ez
    real(kr)::bkgz(4)
    character(60)::strng1,strng2
+   character(160)::card2
    real(kr),dimension(:),allocatable::scr
    real(kr),dimension(:),allocatable::c,d
    real(kr),dimension(:),allocatable::eunr
@@ -184,7 +185,13 @@ contains
    ntemp=1
    nsigz=1
    iurm=0
-   read(nsysi,*) matd,ntemp,nsigz,iprint,iurm
+   ! card 2 read as a line and closed with a slash, so that the new
+   ! fifth value is optional also on cards without a slash
+   ! (DLA, IAEA, 10 Dec 2026)
+   read(nsysi,'(a)') card2
+   i=len_trim(card2)
+   card2(i+2:i+2)='/'
+   read(card2,*) matd,ntemp,nsigz,iprint,iurm
    if (matd.eq.0) go to 400
    if (iurm.lt.0.or.iurm.gt.4) call error('unresr',&
      'illegal iurm',' ')
