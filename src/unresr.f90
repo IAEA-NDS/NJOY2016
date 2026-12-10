@@ -34,6 +34,38 @@ module unresm
    ! size of the unresolved energy grid eunr (moved here from unresr
    ! for the check in ilist, DLA, IAEA, 10 Dec 2026)
    integer,parameter::maxeunr=150
+   ! method for the self-shielded cross sections (input iurm; DLA,
+   ! IAEA, 10 Dec 2026): 0 etox (LANL), 1 Laplace (exponential
+   ! moments with GOE level statistics, no ladder sampling)
+   integer::iurm
+   ! Laplace method: points (energy, sigma0) where the t integral was
+   ! cut at the minimum of its integrand (single-level totals below
+   ! zero), first and last energy
+   integer::ncut
+   real(kr)::ecut(2)
+   ! Laplace method, numerical parameters (convergence study of the
+   ! prototype: factors within 0.2% of a tight reference where no cut
+   ! is needed):
+   !   lnt   points of the t grid (logarithmic)
+   !   lnwn  Porter-Thomas nodes of the neutron width
+   !   lnwf  Porter-Thomas nodes of the fission width
+   !   lnde  energies of the single-resonance profiles (sinh grid)
+   !   lnfd  bins per level spacing of the GOE kernel
+   !   wfd   half width of the GOE window (level spacings)
+   !   rmxl  minimum half range of the profile grid (level spacings)
+   integer,parameter::lnt=160
+   integer,parameter::lnwn=32
+   integer,parameter::lnwf=12
+   integer,parameter::lnde=1200
+   integer,parameter::lnfd=10
+   ! lfst  stride of the t points where the GOE determinant is computed
+   !       (linear in ln t in between)
+   integer,parameter::lfst=4
+   ! tfre  largest change of ln det or of a Palm factor between two
+   !       stride points for the linear interpolation
+   real(kr),parameter::tfre=1.e-3_kr
+   real(kr),parameter::wfd=6.e0_kr
+   real(kr),parameter::rmxl=8.e0_kr
 
 contains
 
@@ -61,6 +93,14 @@ contains
    !   ntemp   no. of temperatures (default=1)
    !   nsigz   no. of sigma zeroes (default=1)
    !   iprint  print option (0=min, 1=max) (default=0)
+   !   iurm    method for the self-shielded cross sections
+   !           (default=0) (DLA, IAEA, 10 Dec 2026)
+   !           0 = etox (LANL)
+   !           1 = Laplace: exponential moments of the cross
+   !               sections, GOE level statistics in each (l,J)
+   !               sequence (Fredholm determinant), no sampling
+   !           2, 3, 4 = Laplace plus 2, 3, 4 probability bands
+   !               (not yet implemented)
    ! card 3
    !   temp    temperatures in Kelvin (including zero)
    ! card 4
@@ -143,8 +183,13 @@ contains
    iprint=0
    ntemp=1
    nsigz=1
-   read(nsysi,*) matd,ntemp,nsigz,iprint
+   iurm=0
+   read(nsysi,*) matd,ntemp,nsigz,iprint,iurm
    if (matd.eq.0) go to 400
+   if (iurm.lt.0.or.iurm.gt.4) call error('unresr',&
+     'illegal iurm',' ')
+   if (iurm.ge.2) call error('unresr',&
+     'iurm=2-4 (probability bands) not yet implemented',' ')
    if (allocated(temp)) then
       deallocate(temp)
       deallocate(sigz)
@@ -163,6 +208,27 @@ contains
      &(40x,e10.3))') (sigz(i),i=1,nsigz)
    write(nsyso,'(&
      &'' print option (0 min., 1 max.) ........ '',i10)') iprint
+   write(nsyso,'(&
+     &'' method (0 etox, 1 Laplace) ........... '',i10)') iurm
+   ! meaning of iurm, printed after the input listing
+   ! (DLA, IAEA, 10 Dec 2026)
+   if (iurm.eq.0) then
+      write(nsyso,'(/'' notes on the input options:''/&
+        &''   iurm=0: etox method (as LANL)'')')
+   else
+      write(nsyso,'(/'' notes on the input options:''/&
+        &''   iurm=1: Laplace method. The bondarenko cross sections''/&
+        &''   are computed from the exponential moments of the''/&
+        &''   cross sections, <exp(-t sigt)> and <sigx exp(-t sigt)>,''/&
+        &''   integrated over t with weight exp(-sigma0 t). Each (l,J)''/&
+        &''   sequence has Porter-Thomas widths, Doppler-broadened''/&
+        &''   single-level profiles and GOE level positions (Fredholm''/&
+        &''   determinant of the GOE kernel); no ladder sampling.''/&
+        &''   Where the single-level total is below zero (interference''/&
+        &''   minima) the t integral is cut at the minimum of its''/&
+        &''   integrand (equivalent to a floor); a message gives the''/&
+        &''   points concerned.'')')
+   endif
 
    !--loop over requested temperatures
    do 320 it=1,ntemp
@@ -234,6 +300,7 @@ contains
    ngrd=0
    nrov=0
    rovg=0
+   ncut=0
    do ie=1,nunr
       ez=eunr(ie)
       l=l+1
@@ -898,6 +965,8 @@ contains
    ! overlap indicator and strength gj*<Gn>/D of each sequence
    ! (DLA, IAEA, 10 Dec 2026)
    real(kr)::rks(mxks),sks(mxks)
+   ! parameters of each sequence for the Laplace method
+   real(kr)::sqp(11,mxks)
    integer::ntempu,ispot,is,ks,i,isect,mode,inow,nls,lfw
    integer::ne,iest,itp,l,njs,ll,j,ifst,intl,int,is0,kx
    integer::mu,nu,lu,nqf,nqn,nqx,kf,kn,kl,iro,ip,ir,idx
@@ -1138,6 +1207,24 @@ contains
          rks(ks)=max(rks(ks),(gnx+ggx+gfx+gxx+del(itp))/d)
       enddo
       sks(ks)=gj*gnx/d
+      ! Laplace method: keep the parameters of the sequence
+      ! (DLA, IAEA, 10 Dec 2026)
+      if (iurm.ge.1) then
+         sqp(1,ks)=dx
+         sqp(2,ks)=gj
+         sqp(3,ks)=gnx
+         sqp(4,ks)=ggx
+         sqp(5,ks)=gfx
+         if (gfx.le.small) sqp(5,ks)=0
+         sqp(6,ks)=gxx
+         if (gxx.lt.small) sqp(6,ks)=0
+         sqp(7,ks)=nint(amun)
+         sqp(8,ks)=nint(amuf)
+         sqp(9,ks)=ps
+         sqp(10,ks)=ab*abn
+         sqp(11,ks)=del(1)
+         go to 250
+      endif
       mu=nint(amuf)
       if (gfx.le.small) mu=0
       nu=nint(amun)
@@ -1208,6 +1295,16 @@ contains
   210 continue
    if (ispot.eq.0) go to 110
 
+   !--Laplace method (DLA, IAEA, 10 Dec 2026)
+   if (iurm.ge.1) then
+      call ulapl(e,ks,sqp,sigbkg,spot,sig0,nsig0,sigu)
+      do is=1,nsig0
+         if (minval(sigu(1:5,is)).lt.zero.or.&
+           any(sigu(1:5,is).ne.sigu(1:5,is))) call uflag(nneg,eneg,e)
+      enddo
+      go to 260
+   endif
+
    !--compute average cross-sections by summing over sequences
    ns=ks
    do itp=1,ntempu
@@ -1263,6 +1360,7 @@ contains
       if (minval(sigu(1:5,is)).lt.zero.or.&
         any(sigu(1:5,is).ne.sigu(1:5,is))) call uflag(nneg,eneg,e)
    enddo
+  260 continue
    ! overlapping resonances: largest indicator of the sequences with
    ! at least 5% of the largest strength (DLA, IAEA, 10 Dec 2026)
    smx=maxval(sks(1:ks))
@@ -1283,6 +1381,675 @@ contains
    endif
    return
    end subroutine unresl
+
+   subroutine ulapl(e,ns,sqp,sigbkg,spot,sig0,nsig0,sigu)
+   !-------------------------------------------------------------------
+   ! Bondarenko cross sections by the Laplace method (iurm=1)
+   ! (DLA, IAEA, 10 Dec 2026).
+   !   <1/(sigt+s0)>      = int_0^inf exp(-s0 t) T(t) dt
+   !   <sigx/(sigt+s0)>   = int_0^inf exp(-s0 t) Px(t) dt
+   !   sigx(s0) = <sigx/(sigt+s0)>/<1/(sigt+s0)>
+   ! with T(t)=<exp(-t sigt)> and Px(t)=<sigx exp(-t sigt)>.  The
+   ! sequences are independent, so ln T and the Px are sums of the
+   ! terms of each sequence (useqt).  The current-weighted total uses
+   ! the same integrals with an extra factor t.  Where the integrand
+   ! grows again (single-level totals below zero dominate the
+   ! transform) the integral stops at its minimum (equivalent floor)
+   ! and the point is counted (message at the end).
+   ! Output as unresl: total, elastic, fission, capture and
+   ! current-weighted total for each sigma0.
+   !-------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   integer::ns,nsig0
+   real(kr)::e,sqp(11,*),sigbkg(4),spot,sig0(*),sigu(5,*)
+   ! internals
+   integer::i,is,kc
+   logical::cut
+   real(kr)::bel,bfi,bca,btot,sbar,smn,t1,tmax,s,h,h2,gmx
+   real(kr)::f,fel,ffi,fca,fcx,f2,ft2,srmin,sm
+   real(kr)::tg(lnt),lt(lnt),pel(lnt),pfi(lnt),pca(lnt),pcx(lnt)
+   real(kr)::g0(lnt),ptot(lnt)
+   real(kr)::ls(lnt),ael(lnt),afi(lnt),aca(lnt),acx(lnt)
+   real(kr),parameter::zero=0
+   real(kr),parameter::tsml=1.e-6_kr
+   real(kr),parameter::tcut=1.e-6_kr
+
+   !--backgrounds of each reaction (the elastic one includes the
+   !--potential scattering; the resonance interference is in the
+   !--single-level profiles)
+   bel=spot+sigbkg(2)
+   bfi=sigbkg(3)
+   bca=sigbkg(4)
+   btot=spot+sigbkg(1)
+
+   !--logarithmic t grid, scaled with the mean total cross section
+   sbar=btot
+   do i=1,ns
+      sbar=sbar+sqp(10,i)*sqp(2,i)*pi*sqp(3,i)/(2*sqp(1,i))&
+        *cos(2*sqp(9,i))
+   enddo
+   sbar=max(sbar,tsml)
+   smn=huge(smn)
+   do is=1,nsig0
+      if (sig0(is).ge.zero) smn=min(smn,sig0(is))
+   enddo
+   if (smn.eq.huge(smn)) smn=0
+   tmax=200/(smn+0.2e0_kr*max(spot,0.1e0_kr))
+   t1=tsml/sbar
+   do i=1,lnt
+      tg(i)=exp(log(t1)+(i-1)*(log(tmax)-log(t1))/(lnt-1))
+   enddo
+
+   !--ln T and partial moments: backgrounds plus the sequences
+   do i=1,lnt
+      lt(i)=btot*tg(i)
+      pel(i)=bel
+      pfi(i)=bfi
+      pca(i)=bca
+      pcx(i)=btot-bel-bfi-bca
+   enddo
+   srmin=0
+   do is=1,ns
+      call useqt(sqp(1,is),tg,ls,ael,afi,aca,acx,sm)
+      do i=1,lnt
+         lt(i)=lt(i)+ls(i)
+         pel(i)=pel(i)+ael(i)
+         pfi(i)=pfi(i)+afi(i)
+         pca(i)=pca(i)+aca(i)
+         pcx(i)=pcx(i)+acx(i)
+      enddo
+      srmin=min(srmin,sm)
+   enddo
+   do i=1,lnt
+      ptot(i)=pel(i)+pfi(i)+pca(i)+pcx(i)
+   enddo
+
+   !--t integrals for each sigma0
+   do is=1,nsig0
+      s=sig0(is)
+      do i=1,lnt
+         g0(i)=exp(min(-lt(i)-s*tg(i),700.e0_kr))
+      enddo
+      ! range: up to a negligible integrand, or up to its minimum if
+      ! it grows again before
+      gmx=g0(1)
+      kc=lnt
+      cut=.false.
+      do i=2,lnt
+         gmx=max(gmx,g0(i))
+         if (g0(i).lt.1.e-12_kr*gmx) then
+            kc=i
+            exit
+         endif
+         if (g0(i).gt.g0(i-1).and.g0(i-1).lt.0.5e0_kr*gmx) then
+            kc=i-1
+            cut=.true.
+            exit
+         endif
+      enddo
+      ! first interval [0,t1]: integrand at t=0 times exp(-s0 t)
+      if (s*tg(1).gt.tsml) then
+         h=(1-exp(-s*tg(1)))/s
+         h2=(1-exp(-s*tg(1))*(1+s*tg(1)))/(s*s)
+      else
+         h=tg(1)
+         h2=tg(1)**2/2
+      endif
+      f=h
+      fel=h*pel(1)
+      ffi=h*pfi(1)
+      fca=h*pca(1)
+      fcx=h*pcx(1)
+      f2=h2
+      ft2=h2*ptot(1)
+      ! trapezoidal rule on the t grid
+      do i=2,kc
+         h=(tg(i)-tg(i-1))/2
+         f=f+h*(g0(i)+g0(i-1))
+         fel=fel+h*(pel(i)*g0(i)+pel(i-1)*g0(i-1))
+         ffi=ffi+h*(pfi(i)*g0(i)+pfi(i-1)*g0(i-1))
+         fca=fca+h*(pca(i)*g0(i)+pca(i-1)*g0(i-1))
+         fcx=fcx+h*(pcx(i)*g0(i)+pcx(i-1)*g0(i-1))
+         f2=f2+h*(tg(i)*g0(i)+tg(i-1)*g0(i-1))
+         ft2=ft2+h*(tg(i)*ptot(i)*g0(i)+tg(i-1)*ptot(i-1)*g0(i-1))
+      enddo
+      ! counted when the integrand at the minimum is not negligible
+      if (cut.and.g0(kc).gt.tcut*gmx) call uflag(ncut,ecut,e)
+      ! total as the sum of the partials
+      sigu(1,is)=(fel+ffi+fca+fcx)/f
+      sigu(2,is)=fel/f
+      sigu(3,is)=ffi/f
+      sigu(4,is)=fca/f
+      sigu(5,is)=ft2/f2
+   enddo
+   return
+   end subroutine ulapl
+
+   subroutine useqt(p,tg,ls,pel,pfi,pca,pcx,srmin)
+   !-------------------------------------------------------------------
+   ! Terms of one (l,J) sequence for the Laplace method on the t grid
+   ! tg (DLA, IAEA, 10 Dec 2026): ls = -ln Ts(t) and the partial
+   ! exponential moments Px(t) (elastic, fission, capture, other).
+   ! Poisson levels (Campbell formula):
+   !   ln Ts(t) = -(1/D) int dE <1-exp(-t sigr(E))>
+   !   Px(t)    =  (1/D) int dE <sigxr(E) exp(-t sigr(E))>
+   ! sigr: Doppler-broadened single-level profile (psi, chi) of one
+   ! resonance; <>: Porter-Thomas average of the neutron and fission
+   ! widths.  GOE level repulsion: for the levels in a window of
+   ! +-wfd*D, lumped into bins of D/lnfd (weights phi),
+   !   Ts = sqrt(det(I - K phi)),  K = (1/D) [[S, D'], [J, S]](x_i-x_j)
+   ! (Fredholm determinant of the GOE kernel, Mehta), and the partials
+   ! are multiplied by the Palm factor (1/2)[(I-K phi)^-1 K]_jj (both
+   ! components) times D.  Levels outside the window: Poisson.
+   ! p: D, gJ, <Gn>, Gg, <Gf>, Gx, dof n, dof f, phase shift,
+   ! 4 pi/k^2 times abundance, Doppler width.
+   ! srmin: most negative single-level total.
+   !-------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   real(kr)::p(11),tg(lnt),ls(lnt),pel(lnt),pfi(lnt),pca(lnt),pcx(lnt)
+   real(kr)::srmin
+   ! internals
+   integer::nun,nuf,nn,nf,i,j,k,it,nb,nc,ib,nm,info,jb,i0,i1,ipass
+   logical,dimension(:),allocatable::need,done
+   real(kr)::d,gj,gn,gg,gf,gx,ps,ab,delta,rho,cos2,sin2
+   real(kr)::gmin,gmean,gmax,width,emax,gni,gfj,gt,wt,s0,rew,aimw
+   real(kr)::fac,psi,chi,x,sr,cel,cfi,cca,ccx,y,ex,om,tail
+   real(kr)::tl,tel,tfi,tca,tcx,h,r,sg,ld,sphi,c,umax,du,u,sgr
+   real(kr)::xn(lnwn),wn(lnwn),xf(lnwf),wf(lnwf)
+   real(kr),dimension(:),allocatable::de,we,si,pal,ph2,z,cr,dlc
+   real(kr),dimension(:,:),allocatable::palt
+   real(kr),dimension(:,:),allocatable::a,fel,ffi,fca,fcx,phi,kk,am
+   integer,dimension(:),allocatable::ipiv
+   real(kr),parameter::excap=200.e0_kr
+   real(kr),parameter::zero=0
+
+   d=p(1)
+   gj=p(2)
+   gn=p(3)
+   gg=p(4)
+   gf=p(5)
+   gx=p(6)
+   nun=nint(p(7))
+   nuf=nint(p(8))
+   ps=p(9)
+   ab=p(10)
+   delta=p(11)
+   ls=0
+   pel=0
+   pfi=0
+   pca=0
+   pcx=0
+   srmin=0
+   if (gn.le.zero.or.d.le.zero) return
+   rho=1/d
+   cos2=cos(2*ps)
+   sin2=sin(2*ps)
+
+   !--Porter-Thomas nodes of the neutron and fission widths
+   call uchi2(nun,lnwn,xn,wn,nn)
+   if (gf.gt.zero) then
+      call uchi2(nuf,lnwf,xf,wf,nf)
+   else
+      nf=1
+      xf(1)=0
+      wf(1)=1
+   endif
+
+   !--energy grid of the profiles (sinh spacing): resolves the
+   !--narrowest line and reaches the farthest wing needed
+   gmin=huge(gmin)
+   gmean=0
+   do i=1,nn
+      do j=1,nf
+         gt=gn*xn(i)+gg+gf*xf(j)+gx
+         gmin=min(gmin,gt)
+         gmean=gmean+wn(i)*wf(j)*gt
+      enddo
+   enddo
+   gmax=20*gmean
+   if (delta.gt.zero) then
+      width=0.2e0_kr*min(gmin,delta)
+      emax=max(400*max(gmax,delta),2*rmxl*d)
+   else
+      width=0.2e0_kr*gmin
+      emax=max(400*gmax,2*rmxl*d)
+   endif
+   allocate(de(lnde))
+   allocate(we(lnde))
+   umax=asinh(emax/width)
+   du=2*umax/(lnde-1)
+   do k=1,lnde
+      u=-umax+(k-1)*du
+      de(k)=width*sinh(u)
+      we(k)=width*cosh(u)*du
+   enddo
+   we(1)=we(1)/2
+   we(lnde)=we(lnde)/2
+
+   !--Porter-Thomas averages on the grid:
+   !--a = <1-exp(-t sigr)>, fx = <sigxr exp(-t sigr)>
+   allocate(a(lnt,lnde))
+   allocate(fel(lnt,lnde))
+   allocate(ffi(lnt,lnde))
+   allocate(fca(lnt,lnde))
+   allocate(fcx(lnt,lnde))
+   a=0
+   fel=0
+   ffi=0
+   fca=0
+   fcx=0
+   ! Lorentz tails beyond +-emax (linear in sigma; chi is odd)
+   tl=0
+   tel=0
+   tfi=0
+   tca=0
+   tcx=0
+   do i=1,nn
+      do j=1,nf
+         gni=gn*xn(i)
+         gfj=gf*xf(j)
+         gt=gni+gg+gfj+gx
+         wt=wn(i)*wf(j)
+         s0=ab*gj*gni/gt
+         do k=1,lnde
+            ! line shapes
+            if (delta.gt.zero) then
+               call uw(de(k)/delta,gt/(2*delta),rew,aimw)
+               fac=sqrt(pi)*gt/(2*delta)
+               psi=fac*rew
+               chi=fac*aimw
+            else
+               x=2*de(k)/gt
+               psi=1/(1+x*x)
+               chi=x/(1+x*x)
+            endif
+            ! single-level cross sections
+            sr=s0*(cos2*psi+sin2*chi)
+            srmin=min(srmin,sr)
+            cel=s0*((cos2-1+gni/gt)*psi+sin2*chi)
+            cfi=s0*gfj/gt*psi
+            cca=s0*gg/gt*psi
+            ccx=s0*gx/gt*psi
+            do it=1,lnt
+               ! exponent limited: where sigr<0 exp(-t sigr) grows
+               ! with t and must not overflow
+               y=min(-tg(it)*sr,excap)
+               ex=exp(y)
+               ! 1-exp(y) without loss of digits at small y
+               if (abs(y).lt.1.e-4_kr) then
+                  om=-y*(1+y/2*(1+y/3))
+               else
+                  om=1-ex
+               endif
+               a(it,k)=a(it,k)+wt*om
+               fel(it,k)=fel(it,k)+wt*cel*ex
+               ffi(it,k)=ffi(it,k)+wt*cfi*ex
+               fca(it,k)=fca(it,k)+wt*cca*ex
+               fcx(it,k)=fcx(it,k)+wt*ccx*ex
+            enddo
+         enddo
+         tail=s0*(gt/2)**2*2/emax
+         tl=tl+wt*cos2*tail
+         tel=tel+wt*(cos2-1+gni/gt)*tail
+         tfi=tfi+wt*gfj/gt*tail
+         tca=tca+wt*gg/gt*tail
+         tcx=tcx+wt*gx/gt*tail
+      enddo
+   enddo
+
+   !--Poisson terms
+   do it=1,lnt
+      c=0
+      do k=1,lnde
+         c=c+a(it,k)*we(k)
+      enddo
+      ls(it)=rho*(c+tg(it)*tl)
+   enddo
+
+   !--GOE resummation: bins of D/lnfd over +-wfd*D
+   h=d/lnfd
+   nb=2*nint(wfd*lnfd)+1
+   nc=(nb-1)/2
+   nm=2*nb
+   allocate(phi(lnt,nb))
+   phi=0
+   do k=1,lnde
+      ib=nint(de(k)/h)+nc+1
+      if (ib.ge.1.and.ib.le.nb) then
+         do it=1,lnt
+            phi(it,ib)=phi(it,ib)+a(it,k)*we(k)
+         enddo
+      endif
+   enddo
+   ! kernel K = rho [[S, D'], [J, S]](r), r=(i-j)/lnfd level spacings
+   allocate(si(nb))
+   call usint(nb,pi/lnfd,si)
+   allocate(kk(nm,nm))
+   do j=1,nb
+      do i=1,nb
+         jb=abs(i-j)
+         r=real(jb,kr)/lnfd
+         if (jb.eq.0) then
+            kk(i,j)=rho
+            kk(i,nb+j)=0
+            kk(nb+i,j)=0
+         else
+            kk(i,j)=rho*sin(pi*r)/(pi*r)
+            ! sign of x_i-x_j (D' and J are odd)
+            sgr=1
+            if (i.lt.j) sgr=-1
+            kk(i,nb+j)=rho*sgr*(pi*r*cos(pi*r)-sin(pi*r))/(pi*r*r)
+            kk(nb+i,j)=rho*sgr*(si(jb+1)/pi-0.5e0_kr)
+         endif
+         kk(nb+i,nb+j)=kk(i,j)
+      enddo
+   enddo
+   allocate(am(nm,nm))
+   allocate(ipiv(nm))
+   allocate(pal(nb))
+   allocate(ph2(nm))
+   allocate(z(nm))
+   allocate(cr(lnde))
+   ! the determinant is computed every lfst-th point of the t grid
+   ! (and at the last one), then at all the points of the intervals
+   ! where ln det or a Palm factor changes by more than tfre; ln det
+   ! and the Palm factors are linear in ln t at the other points
+   allocate(dlc(lnt))
+   allocate(palt(nb,lnt))
+   allocate(need(lnt))
+   allocate(done(lnt))
+   need=.false.
+   done=.false.
+   do it=1,lnt,lfst
+      need(it)=.true.
+   enddo
+   need(lnt)=.true.
+   do ipass=1,2
+      do it=1,lnt
+         if (.not.need(it).or.done(it)) cycle
+         done(it)=.true.
+         do j=1,nb
+            ph2(j)=phi(it,j)
+            ph2(nb+j)=phi(it,j)
+         enddo
+         do j=1,nm
+            do i=1,nm
+               am(i,j)=-kk(i,j)*ph2(j)
+            enddo
+            am(j,j)=am(j,j)+1
+         enddo
+         call ulufac(nm,am,ipiv,sg,ld,info)
+         ! resummation not defined (overflow): Poisson there
+         dlc(it)=0
+         palt(1:nb,it)=1
+         if (info.eq.0.and.sg.gt.zero.and.ld.eq.ld.and.&
+           abs(ld).lt.huge(ld)) then
+            ! ln Ts = (1/2) ln det, minus the first-order (Poisson)
+            ! term already in ls
+            sphi=0
+            do j=1,nb
+               sphi=sphi+phi(it,j)
+            enddo
+            dlc(it)=-(ld/2+rho*sphi)
+            ! Palm factor: diagonal of (I-K phi)^-1 K
+            do j=1,nm
+               call ulurow(nm,am,ipiv,j,z)
+               c=0
+               do k=1,nm
+                  c=c+z(k)*kk(k,j)
+               enddo
+               if (j.le.nb) then
+                  pal(j)=c
+               else
+                  palt(j-nb,it)=(pal(j-nb)+c)/(2*rho)
+               endif
+            enddo
+         endif
+      enddo
+      if (ipass.eq.2) exit
+      ! intervals to be computed point by point
+      i0=1
+      do while (i0.lt.lnt)
+         i1=min(i0+lfst,lnt)
+         c=abs(dlc(i1)-dlc(i0))
+         do j=1,nb
+            c=max(c,abs(palt(j,i1)-palt(j,i0)))
+         enddo
+         if (c.gt.tfre) need(i0:i1)=.true.
+         i0=i1
+      enddo
+   enddo
+   ! points in between
+   i0=1
+   do it=2,lnt
+      if (done(it)) then
+         i0=it
+      else
+         i1=it
+         do while (.not.done(i1))
+            i1=i1+1
+         enddo
+         x=real(it-i0,kr)/(i1-i0)
+         dlc(it)=dlc(i0)+x*(dlc(i1)-dlc(i0))
+         do j=1,nb
+            palt(j,it)=palt(j,i0)+x*(palt(j,i1)-palt(j,i0))
+         enddo
+      endif
+   enddo
+   do it=1,lnt
+      ls(it)=ls(it)+dlc(it)
+      ! Palm factor at the profile energies (linear interpolation, 1
+      ! outside the window)
+      do k=1,lnde
+         x=de(k)/h+nc+1
+         ib=int(floor(x))
+         if (ib.ge.1.and.ib.lt.nb) then
+            c=palt(ib,it)+(x-ib)*(palt(ib+1,it)-palt(ib,it))
+         else if (ib.eq.nb) then
+            c=palt(nb,it)
+         else
+            c=1
+         endif
+         cr(k)=min(max(c,1.e-300_kr),1.e300_kr)
+      enddo
+      sg=0
+      c=0
+      ex=0
+      om=0
+      do k=1,lnde
+         sg=sg+fel(it,k)*cr(k)*we(k)
+         c=c+ffi(it,k)*cr(k)*we(k)
+         ex=ex+fca(it,k)*cr(k)*we(k)
+         om=om+fcx(it,k)*cr(k)*we(k)
+      enddo
+      pel(it)=rho*(sg+tel)
+      pfi(it)=rho*(c+tfi)
+      pca(it)=rho*(ex+tca)
+      pcx(it)=rho*(om+tcx)
+   enddo
+   deallocate(de,we,a,fel,ffi,fca,fcx,phi,si,kk,am,ipiv,pal,ph2,z,cr)
+   deallocate(dlc,palt,need,done)
+   return
+   end subroutine useqt
+
+   subroutine uchi2(nu,n,x,w,nn)
+   !-------------------------------------------------------------------
+   ! Nodes and weights of a chi-square distribution with nu degrees
+   ! of freedom and mean 1, integrated in ln x on [-25,3.5]
+   ! (DLA, IAEA, 10 Dec 2026).  nu<=0: one node x=1 (fixed width).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nu,n,nn
+   real(kr)::x(n),w(n)
+   ! internals
+   integer::i
+   real(kr)::s,a,sw,sx
+
+   if (nu.le.0) then
+      nn=1
+      x(1)=1
+      w(1)=1
+      return
+   endif
+   nn=n
+   a=nu/2.e0_kr
+   sw=0
+   do i=1,n
+      s=-25+28.5e0_kr*(i-1)/(n-1)
+      x(i)=exp(s)
+      w(i)=exp(a*s-a*x(i))
+      sw=sw+w(i)
+   enddo
+   sx=0
+   do i=1,n
+      w(i)=w(i)/sw
+      sx=sx+w(i)*x(i)
+   enddo
+   do i=1,n
+      x(i)=x(i)/sx
+   enddo
+   return
+   end subroutine uchi2
+
+   subroutine usint(n,dx,si)
+   !-------------------------------------------------------------------
+   ! Sine integral Si(x) at x=(m-1)*dx, m=1..n (Simpson rule with 16
+   ! intervals in each step, cumulative) (DLA, IAEA, 10 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::n
+   real(kr)::dx,si(n)
+   ! internals
+   integer::m,i
+   real(kr)::h,x0,x,f,s
+   integer,parameter::nsp=16
+
+   si(1)=0
+   h=dx/nsp
+   do m=2,n
+      x0=(m-2)*dx
+      s=0
+      do i=0,nsp
+         x=x0+i*h
+         if (x.eq.0) then
+            f=1
+         else
+            f=sin(x)/x
+         endif
+         if (i.eq.0.or.i.eq.nsp) then
+            s=s+f
+         else if (mod(i,2).eq.1) then
+            s=s+4*f
+         else
+            s=s+2*f
+         endif
+      enddo
+      si(m)=si(m-1)+s*h/3
+   enddo
+   return
+   end subroutine usint
+
+   subroutine ulufac(n,a,ipiv,sg,ld,info)
+   !-------------------------------------------------------------------
+   ! LU factorization with partial pivoting, P a = L U, in place
+   ! (unit lower L).  sg, ld: sign and ln|.| of the determinant;
+   ! info=1 if singular (DLA, IAEA, 10 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::n,ipiv(n),info
+   real(kr)::a(n,n),sg,ld
+   ! internals
+   integer::i,j,k,ip
+   real(kr)::amx,t,akj
+
+   info=0
+   sg=1
+   ld=0
+   do k=1,n
+      ip=k
+      amx=abs(a(k,k))
+      do i=k+1,n
+         if (abs(a(i,k)).gt.amx) then
+            amx=abs(a(i,k))
+            ip=i
+         endif
+      enddo
+      ipiv(k)=ip
+      if (amx.eq.0) then
+         info=1
+         return
+      endif
+      if (ip.ne.k) then
+         do j=1,n
+            t=a(k,j)
+            a(k,j)=a(ip,j)
+            a(ip,j)=t
+         enddo
+         sg=-sg
+      endif
+      if (a(k,k).lt.0) sg=-sg
+      ld=ld+log(abs(a(k,k)))
+      t=1/a(k,k)
+      do i=k+1,n
+         a(i,k)=a(i,k)*t
+      enddo
+      do j=k+1,n
+         akj=a(k,j)
+         if (akj.ne.0) then
+            do i=k+1,n
+               a(i,j)=a(i,j)-a(i,k)*akj
+            enddo
+         endif
+      enddo
+   enddo
+   return
+   end subroutine ulufac
+
+   subroutine ulurow(n,a,ipiv,j,z)
+   !-------------------------------------------------------------------
+   ! Row j of the inverse of the matrix factorized by ulufac:
+   ! z = M^-T e_j, from M^T = U^T L^T P (DLA, IAEA, 10 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::n,ipiv(n),j
+   real(kr)::a(n,n),z(n)
+   ! internals
+   integer::i,k
+   real(kr)::s,t
+
+   ! U^T w = e_j (w(i)=0 for i<j)
+   do i=1,j-1
+      z(i)=0
+   enddo
+   z(j)=1/a(j,j)
+   do i=j+1,n
+      s=0
+      do k=j,i-1
+         s=s+a(k,i)*z(k)
+      enddo
+      z(i)=-s/a(i,i)
+   enddo
+   ! L^T v = w
+   do i=n-1,1,-1
+      s=z(i)
+      do k=i+1,n
+         s=s-a(k,i)*z(k)
+      enddo
+      z(i)=s
+   enddo
+   ! z = P^T v
+   do k=n,1,-1
+      i=ipiv(k)
+      if (i.ne.k) then
+         t=z(k)
+         z(k)=z(i)
+         z(i)=t
+      endif
+   enddo
+   return
+   end subroutine ulurow
 
    subroutine uflag(n,ee,e)
    !-------------------------------------------------------------------
@@ -1337,6 +2104,14 @@ contains
         &1p,e9.2)') ngrd,temz
       write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (end interval)'')')&
         egrd(1),egrd(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   ! Laplace method: t integral cut (DLA, IAEA, 10 Dec 2026)
+   if (ncut.gt.0) then
+      write(strng1,'(i6,'' points with slbw totals < 0, T='',&
+        &1p,e9.2)') ncut,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (t cut)'')')&
+        ecut(1),ecut(2)
       call mess('unresr',strng1,strng2)
    endif
    if (nneg.gt.0) then
