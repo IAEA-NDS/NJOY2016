@@ -1715,6 +1715,7 @@ contains
    !-------------------------------------------------------------------
    ! Calculates the penetrability factor (vl) and phase shift (ps)
    !-------------------------------------------------------------------
+   use util ! provides error
    ! externals
    integer::l
    real(kr)::rho,rhoc,amun,vl,ps
@@ -1733,6 +1734,17 @@ contains
       r4=r2*r2
       vl=amun*r4/(9+3*r2+r4)
       ps=rhoc-atan(3*rhoc/(3-rhoc*rhoc))
+   else if (l.eq.3) then
+      ! l=3 (f wave): vl and ps were not computed (the values of the
+      ! previous sequence were kept); ENDF-6 manual, Appendix D, eqs.
+      ! D.12 and D.13 (DLA, IAEA, 10 Dec 2026)
+      r2=rho*rho
+      r4=r2*r2
+      vl=amun*r4*r2/(225+45*r2+6*r4+r4*r2)
+      ps=rhoc-atan(rhoc*(15-rhoc*rhoc)/(15-6*rhoc*rhoc))
+   else
+      call error('unfac2','unresolved l above 3',&
+        'not available (ENDF-6 manual, Appendix D)')
    endif
    return
    end subroutine unfac2
