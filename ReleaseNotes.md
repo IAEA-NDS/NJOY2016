@@ -1,6 +1,29 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 16 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 16Dec26. UNRESR
+Laplace method for the self-shielded cross sections.
+
+  - UNRESR: new optional entry `iurm` (card 2, 5th value). 0 (default): ETOX, as NJOY2016. 1: Laplace method: the
+    Bondarenko cross sections of MF2/MT152 (same quantities and layout) are computed from the exponential moments
+    <exp(-t sigma_t)> and <sigma_x exp(-t sigma_t)>, integrated over t with the weight exp(-sigma0 t), for the
+    ensemble of SLBW ladders defined by the average parameters (Doppler-broadened profiles, Porter-Thomas widths,
+    GOE level positions in each (l,J) sequence through the Fredholm determinant of the GOE kernel), without
+    sampling. 2, 3, 4: reserved for the Laplace method with probability bands (error, not yet implemented).
+  - Against a Monte Carlo ladder calculation of the same SLBW model (ENDF/B-VIII.1 U-235, U-238, Pu-239, Ta-181,
+    La-139, Nd-143, Tc-98; 17 energies, 293.6 and 1200 K), mean deviation of the self-shielding factors at sigma0
+    = 10, 1, 0.1 b: Laplace 0.25, 0.82, 1.9 %; PURR (smin=0.02) 0.33, 1.06, 1.7 %; ETOX 3.4, 6.9, 8.2 %.
+  - Where SLBW totals below zero dominate the t integral of a sigma0, the integral is cut at the minimum of its
+    integrand (equivalent floor); where they are present but do not dominate, they stay in the averages (no
+    floor, unlike PURR with smin). Messages give both kinds of points.
+  - Cost: 2-5 s per energy and temperature (U-238 1.8 s, U-235 3.3 s), two to six times more than PURR with 64
+    ladders.
+  - UNRESR, PURR: card 2 is read as one line closed with a slash, so that the new optional values (iurm, smin) are
+    read also from cards without a slash; before, such a card read the next card (test 76).
+  - Test 90 (Fe-58, ENDF/B-VIII.0 beta4): ETOX and the Laplace method. The other tests are unchanged.
+  - Manual: new chapter 4 (UNRESR); the following chapters are renumbered.
+
 ## NJOY2016.80+ (IAEA-NDS, 15 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 15Dec26. UNRESR and
 PURR unresolved l=3 sequences.
@@ -11,6 +34,11 @@ PURR unresolved l=3 sequences.
     (ENDF/B-VIII.0, ENDF/B-VIII.1, FENDL-3.2d, JEFF-4.0): ENDF/B-VIII.1 Fe-58 infinitely-dilute capture at 350 keV
     0.0066 b instead of 0.0113 b (file 3: 0.0078 b), total 4.50 b instead of 4.57 b.
   - Test 21 (Fe-58): MF2/MT152 and MT153 change; reference tape updated.  The other tests are unchanged.
+  - UNRESR, PURR (no change of results, same version): l=4 (g-wave) sequences are accepted, with the penetrability
+    and phase shift of the ENDF-6 manual, Appendix D (R-matrix formulas); the error is now given for l above 4.
+    No evaluated file with l=4 unresolved sequences is known; checked with a U-238 file whose l=2 sequence was
+    set to l=4 (UNRESR and PURR give the same change of the infinitely-dilute total as an independent ladder
+    calculation).
 
 ## NJOY2016.80+ (IAEA-NDS, 14 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 14Dec26. UNRESR

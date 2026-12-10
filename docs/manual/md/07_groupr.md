@@ -1,4 +1,4 @@
-# 6. GROUPR
+# 7. GROUPR
 
 GROUPR has no new input; the GENDF format is that of NJOY2016.
 
@@ -7,5 +7,5 @@ GROUPR has no new input; the GENDF format is that of NJOY2016.
 - **Angular distributions.** The Gauss points of the elastic and discrete feed functions are not reduced with the width of the cosine sub-intervals; tabulated distributions are converted panel by panel and normalized; stale Legendre coefficients are cleared when their number decreases with energy. FENDL-3.2d MT251 at 34–55 MeV was up to 2.7 % low, and the elastic matrix P1–P6 off by up to 3.4×10^−2^.
 - **Coherent elastic scattering.** The angular data are integrated across the Bragg edges inside a group (W. Zywiec, LANL NJOY2016 pull request #430); the group mean cosine was off by up to 1.5×10^−2^.
 - **File 6.** The panel search of `getmf6` read one entry past the subsection; the first TAB1 point with a nonzero cross section is a discontinuity; the laboratory distribution of `cm2lab` is renormalized to the centre-of-mass sum.
-- **Residuals.** No heavy-residual production for fission (MT18–21, 38). The √E low-energy extension follows the conditions of ACER. MF12 LO=2 cascades as in HEATR (Chapter 4).
+- **Residuals.** No heavy-residual production for fission (MT18–21, 38). The √E low-energy extension follows the conditions of ACER. MF12 LO=2 cascades as in HEATR (Chapter 5).
 - **Sizes.** Larger work arrays with bound checks.

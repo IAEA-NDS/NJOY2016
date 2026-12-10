@@ -1,4 +1,4 @@
-# 5. THERMR
+# 6. THERMR
 
 - **Incident-energy grid for the inelastic scattering.** A user grid can replace the default grid of 118 energies:
 

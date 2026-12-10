@@ -142,6 +142,9 @@ contains
    !                     if larger
    !           when more than 0.1% of the samples are floored, the
    !           first probability bin is reserved for them.
+   !       card 2 is read as one line: the values after matd are
+   !       optional also without a closing slash (DLA, IAEA,
+   !       10 Dec 2026)
    ! protection against inconsistent evaluations (no input; DLA, IAEA,
    ! 14 Oct 2026): capture/fission samples made negative by a negative
    ! file-3 background (lssf=0) are raised to 1e-6 b (as the LANL
@@ -176,6 +179,7 @@ contains
    real(kr)::time,za,awr,ez,sigx,temz,h
    real(kr)::bkgz(4)
    character(60)::strng1,strng2
+   character(160)::card2
    integer::nng1,nng2
    logical::lhneg
    real(kr),parameter::hmin6=1.e-6_kr
@@ -252,7 +256,13 @@ contains
    nlssf=0
    dlssf=0
    elssf=0
-   read(nsysi,*) matd,ntemp,nsigz,nbin,nladr,iprint,nunx,smin
+   ! card 2 read as a line and closed with a slash, so that the new
+   ! value smin is optional also on cards without a slash
+   ! (DLA, IAEA, 10 Dec 2026)
+   read(nsysi,'(a)') card2
+   i=len_trim(card2)
+   card2(i+2:i+2)='/'
+   read(card2,*) matd,ntemp,nsigz,nbin,nladr,iprint,nunx,smin
    if (smin.gt.fmaxr) then
       write(strng1,'(''smin='',1p,e10.3,'' above 0.1'')') smin
       call mess('purr',strng1,'reset to 0.1 (fraction of sigma_ref)')
@@ -1742,8 +1752,18 @@ contains
       r4=r2*r2
       vl=amun*r4*r2/(225+45*r2+6*r4+r4*r2)
       ps=rhoc-atan(rhoc*(15-rhoc*rhoc)/(15-6*rhoc*rhoc))
+   else if (l.eq.4) then
+      ! l=4 (g wave), as in the ENDF-6 manual, Appendix D (R-matrix
+      ! penetrability and phase shift, same formulas); no evaluated
+      ! file with l=4 unresolved sequences is known (DLA, IAEA, 10 Dec
+      ! 2026); shift factor (not used here):
+      ! s4=-(44100+4725 r2+270 r4+10 r6)/(11025+1575 r2+135 r4+10 r6+r8)
+      r2=rho*rho
+      r4=r2*r2
+      vl=amun*r4*r4/(11025+1575*r2+135*r4+10*r4*r2+r4*r4)
+      ps=rhoc-atan(rhoc*(105-10*rhoc*rhoc)/(105-45*rhoc*rhoc+rhoc**4))
    else
-      call error('unfac2','unresolved l above 3',&
+      call error('unfac2','unresolved l above 4',&
         'not available (ENDF-6 manual, Appendix D)')
    endif
    return

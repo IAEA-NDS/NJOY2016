@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(15Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(16Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -172,6 +172,21 @@ This appendix reproduces the input instructions written as comments at the begin
    ntemp   no. of temperatures (default=1)
    nsigz   no. of sigma zeroes (default=1)
    iprint  print option (0=min, 1=max) (default=0)
+   iurm    method for the self-shielded cross sections
+           (default=0) (DLA, IAEA, 10 Dec 2026)
+           0 = etox (LANL)
+           1 = Laplace: exponential moments of the cross
+               sections, GOE level statistics in each (l,J)
+               sequence (Fredholm determinant), no sampling
+           2, 3, 4 = Laplace plus 2, 3, 4 probability bands
+               (not yet implemented)
+           iurm=1 messages: energies where single-level totals
+           below zero are present in the model (kept in the
+           averages, no floor) and points (energy, sigma0) where
+           the t integral is cut at the minimum of its integrand
+           (equivalent floor)
+       card 2 is read as one line: the values after matd are
+       optional also without a closing slash
  card 3
    temp    temperatures in Kelvin (including zero)
  card 4
@@ -181,8 +196,9 @@ This appendix reproduces the input instructions written as comments at the begin
  checks (no input; DLA, IAEA, 10 Dec 2026): the energy-dependent
  parameters are interpolated with the INT law of the evaluation
  (it was forced to 2; purr uses it) and with the end interval
- outside their grid (the previous values were kept); degrees of
- freedom above 4 and more than 150 energies stop with an error.
+ outside their grid (the previous values were kept); l up to 4
+ (ENDF-6 manual, Appendix D); degrees of freedom above 4 and more
+ than 150 energies stop with an error.
  Messages (values unchanged): sigma0 plus the effective background
  <= 0; 1-yj or 1-yk <= 0.001; (<Gamma>+Delta)/D > 0.3 for a
  sequence with at least 5% of the largest strength gj*<Gn>/D
@@ -2583,6 +2599,9 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
                      if larger
            when more than 0.1% of the samples are floored, the
            first probability bin is reserved for them.
+       card 2 is read as one line: the values after matd are
+       optional also without a closing slash (DLA, IAEA,
+       10 Dec 2026)
  protection against inconsistent evaluations (no input; DLA, IAEA,
  14 Oct 2026): capture/fission samples made negative by a negative
  file-3 background (lssf=0) are raised to 1e-6 b (as the LANL
