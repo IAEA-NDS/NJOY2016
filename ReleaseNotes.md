@@ -3,7 +3,7 @@ Given here are some release notes for NJOY2016. Each release is made through a f
 
 ## NJOY2016.80+ (IAEA-NDS, 13 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 13Dec26. PURR
-self-shielding factors for LSSF=1 evaluations.
+self-shielding factors for LSSF=1 evaluations; 0 K and sigma0=0.
 
   - PURR: with LSSF=1, file 3 is the entire dilute cross section and file 2 is used solely to compute the
     self-shielding factors (ENDF-6 manual, Sections 2.3.1 and 2.4.17).  The IAEA version rescaled every sample to the
@@ -15,6 +15,10 @@ self-shielding factors for LSSF=1 evaluations.
     infinitely-dilute file-2 average and file 3 differ by more than 5% (total, capture, fission), an evaluation
     issue.  LSSF=1 materials with a median file-2/file-3 difference above 5%: FENDL-3.2d 34, ENDF/B-VIII.1 121,
     JEFF-4.0 437, JENDL-5 90.
+  - PURR: a temperature of 0 K and sigma0=0 gave NaN (division by zero); they are computed with 1e-6 K and 1e-3 b
+    (note after the input listing).  1e-6 K gives the 0 K result (ENDF/B-VIII.1 U-238 at 27 keV, capture at
+    sigma0=10 b 0.2375 b, independent Monte Carlo at 0 K 0.2376 b); 1 K would not (Doppler width 0.2 eV, larger
+    than the resonance widths).
   - Tests 21, 31, 39, 40, 41, 42 and 87 (LSSF=1 materials): only MF2/MT152 and MT153 of the PENDF tapes and the
     probability tables of the ACE files change; reference tapes updated.  The other tests are unchanged.
 

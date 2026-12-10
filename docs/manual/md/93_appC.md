@@ -2587,9 +2587,11 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
  Message where the file-2 average and file 3 differ by more
  than 5% (total, capture, fission).
  card 3
-   temp    temperatures in kelvin (including zero)
+   temp    temperatures in kelvin (including zero; 0 K is
+           computed with 1e-6 K, DLA, IAEA, 10 Dec 2026)
  card 4
-   sigz    sigma zero values (including infinity)
+   sigz    sigma zero values (including infinity; 0 b is
+           computed with 1e-3 b, DLA, IAEA, 10 Dec 2026)
 
  (DLA, IAEA)
 -------------------------------------------------------------------

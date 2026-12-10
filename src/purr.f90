@@ -41,6 +41,11 @@ module purm
    integer::nlssf
    real(kr)::dlssf,elssf
    real(kr),parameter::tollssf=5.e-2_kr
+   ! a temperature of 0 K and a sigma0 of 0 b are computed with these
+   ! small positive values (division by zero gave nan) (DLA, IAEA,
+   ! 10 Dec 2026)
+   real(kr),parameter::tsmall=1.e-6_kr
+   real(kr),parameter::s0small=1.e-3_kr
 
    ! arrays for the w function
    real(kr)::tr(41,27),ti(41,27),trs(41,27),tis(41,27)
@@ -152,9 +157,11 @@ contains
    ! Message where the file-2 average and file 3 differ by more
    ! than 5% (total, capture, fission).
    ! card 3
-   !   temp    temperatures in kelvin (including zero)
+   !   temp    temperatures in kelvin (including zero; 0 K is
+   !           computed with 1e-6 K, DLA, IAEA, 10 Dec 2026)
    ! card 4
-   !   sigz    sigma zero values (including infinity)
+   !   sigz    sigma zero values (including infinity; 0 b is
+   !           computed with 1e-3 b, DLA, IAEA, 10 Dec 2026)
    !
    ! (DLA, IAEA)
    !-------------------------------------------------------------------
@@ -296,6 +303,11 @@ contains
         &''   min(sigma_t,inf, sigma_pot)/10); difference added to''/&
         &''   the elastic'')')
    endif
+   ! zero temperature or sigma0 (DLA, IAEA, 10 Dec 2026)
+   if (minval(temp).le.zero) write(nsyso,'(&
+     &''   temperature 0 K: computed with'',1p,e9.1,'' K'')') tsmall
+   if (minval(sigz).le.zero) write(nsyso,'(&
+     &''   sigma0=0: computed with'',1p,e9.1,'' b'')') s0small
 
    !--allocate storage for ladders and tables
    allocate(arry(jx))
@@ -2210,7 +2222,8 @@ contains
 
    !--loop over temperatures
    do 180 itemp=1,ntemp
-   ctx=cth(k)*sqrt(tref/temp(itemp))
+   ! 0 K computed with tsmall (DLA, IAEA, 10 Dec 2026)
+   ctx=cth(k)*sqrt(tref/max(temp(itemp),tsmall))
 
    !--accumulate contributions to cross sections
    do 210 jr=1,nr
@@ -2716,7 +2729,8 @@ contains
       tabl(ii,4,itemp)=tabl(ii,4,itemp)+fis(itemp,ie)+bkg(3)
       tabl(ii,5,itemp)=tabl(ii,5,itemp)+cap(itemp,ie)+bkg(4)
       do i=1,nsig0
-         tem=sig0(i)/(sig0(i)+tot)
+         ! sigma0=0 computed with s0small (DLA, IAEA, 10 Dec 2026)
+         tem=max(sig0(i),s0small)/(max(sig0(i),s0small)+tot)
          bval(1,i,itemp)=bval(1,i,itemp)+tot*tem
          bval(2,i,itemp)=bval(2,i,itemp)+(els(itemp,ie)+bkg(2))*tem
          bval(3,i,itemp)=bval(3,i,itemp)+(fis(itemp,ie)+bkg(3))*tem
@@ -2863,7 +2877,8 @@ contains
       do itemp=1,ntemp
          do j=1,nbin
             if (tabl(j,1,itemp).ne.zero) then
-               den=sig0(i)/(sig0(i)+tabl(j,2,itemp))
+               den=max(sig0(i),s0small)/(max(sig0(i),s0small)&
+                 +tabl(j,2,itemp))
                ttt=tabl(j,1,itemp)
                bval(1,i,itemp)=bval(1,i,itemp)+ttt*tabl(j,2,itemp)*den
                bval(2,i,itemp)=bval(2,i,itemp)+ttt*tabl(j,3,itemp)*den
