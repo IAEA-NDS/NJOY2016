@@ -1,14 +1,27 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 15 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 15Dec26. UNRESR and
+PURR unresolved l=3 sequences.
+
+  - UNRESR, PURR: for l=3 (f-wave) sequences UNRESR used the l=2 penetrability and phase shift and PURR kept the
+    values of the previous sequence; the l=3 formulas of the ENDF-6 manual (Appendix D, eqs. D.12 and D.13) are now
+    used, and l above 3 stops with an error.  Only Fe-58 has l=3 unresolved sequences in the libraries scanned
+    (ENDF/B-VIII.0, ENDF/B-VIII.1, FENDL-3.2d, JEFF-4.0): ENDF/B-VIII.1 Fe-58 infinitely-dilute capture at 350 keV
+    0.0066 b instead of 0.0113 b (file 3: 0.0078 b), total 4.50 b instead of 4.57 b.
+  - Test 21 (Fe-58): MF2/MT152 and MT153 change; reference tape updated.  The other tests are unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 14 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 14Dec26. UNRESR
 parameter interpolation and validity messages.
 
   - UNRESR: the energy-dependent parameters (LRF=2) were always interpolated linearly (INT forced to 2); the INT
-    law of the evaluation is now used, as in PURR.  Only the energies added between the tabulated ones change, and
-    by little (ENDF/B-VIII.1 Os-184, INT=5: relative changes of the order of 1e-6).  INT=5 is used by 179 files of
-    ENDF/B-VIII.1, 163 of ENDF/B-VIII.0, 64 of FENDL-3.2d, 42 of JEFF-4.0 and 293 of JENDL-5.
+    law of the evaluation is now used, as in PURR.  Only the energies added between the tabulated ones change: from
+    1e-6 (ENDF/B-VIII.1 Os-184) to 16% (ENDF/B-VIII.1 Hf-182 capture at 125-170 keV, Cs-134 9% at 12.5-17 keV);
+    UNRESR and PURR now give the same infinitely-dilute values there.  INT=5 is used by 179 files of ENDF/B-VIII.1,
+    163 of ENDF/B-VIII.0, 64 of FENDL-3.2d, 42 of JEFF-4.0 and 293 of JENDL-5.  (The 14Dec26 release note gave
+    only the Os-184 change; corrected in vers 15Dec26.)
   - UNRESR: outside their tabulated grid the parameters kept the values of the previous call; the end interval is
     now used, as in PURR, with a message (ENDF/B-VIII.0 Pt-192: grid from 34802.9 eV, range from 34793.6 eV).
   - UNRESR, PURR: degrees of freedom above 4 (ENDF-6: 1 to 4) indexed the fluctuation tables out of bounds; now an
