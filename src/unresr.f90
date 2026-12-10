@@ -45,9 +45,10 @@ module unresm
    real(kr)::ecut(2)
    ! Laplace method, numerical parameters (convergence study of the
    ! prototype: factors within 0.2% of a tight reference where no cut
-   ! is needed):
+   ! is needed; Porter-Thomas nodes: averages within 0.03%):
    !   lnt   points of the t grid (logarithmic)
-   !   lnwn  Porter-Thomas nodes of the neutron width
+   !   lnwn  Porter-Thomas nodes of the neutron width (Gauss-Legendre
+   !         in ln x, two panels)
    !   lnwf  Porter-Thomas nodes of the fission width
    !   lnde  energies of the single-resonance profiles (sinh grid)
    !   lnfd  bins per level spacing of the GOE kernel
@@ -55,7 +56,7 @@ module unresm
    !   rmxl  minimum half range of the profile grid (level spacings)
    integer,parameter::lnt=160
    integer,parameter::lnwn=32
-   integer,parameter::lnwf=12
+   integer,parameter::lnwf=24
    integer,parameter::lnde=1200
    integer,parameter::lnfd=10
    ! lfst  stride of the t points where the GOE determinant is computed
@@ -1884,15 +1885,21 @@ contains
    subroutine uchi2(nu,n,x,w,nn)
    !-------------------------------------------------------------------
    ! Nodes and weights of a chi-square distribution with nu degrees
-   ! of freedom and mean 1, integrated in ln x on [-25,3.5]
-   ! (DLA, IAEA, 10 Dec 2026).  nu<=0: one node x=1 (fixed width).
+   ! of freedom and mean 1 (DLA, IAEA, 10 Dec 2026): Gauss-Legendre
+   ! in s=ln x on two panels, [-25,-4] and [-4,3.5], n/2 points each;
+   ! the weights are normalized to 1 and the nodes to mean 1.
+   ! nu<=0: one node x=1 (fixed width).
    !-------------------------------------------------------------------
    ! externals
    integer::nu,n,nn
    real(kr)::x(n),w(n)
    ! internals
-   integer::i
-   real(kr)::s,a,sw,sx
+   integer::i,m,ip
+   real(kr)::a,sw,sx,lo,hi,s
+   real(kr)::y(n/2),wy(n/2)
+   real(kr),parameter::s1=-25.e0_kr
+   real(kr),parameter::s2=-4.e0_kr
+   real(kr),parameter::s3=3.5e0_kr
 
    if (nu.le.0) then
       nn=1
@@ -1900,25 +1907,76 @@ contains
       w(1)=1
       return
    endif
-   nn=n
+   m=n/2
+   nn=2*m
+   call ugaul(m,y,wy)
    a=nu/2.e0_kr
+   do ip=1,2
+      if (ip.eq.1) then
+         lo=s1
+         hi=s2
+      else
+         lo=s2
+         hi=s3
+      endif
+      do i=1,m
+         s=(hi-lo)/2*y(i)+(hi+lo)/2
+         x(i+(ip-1)*m)=exp(s)
+         ! chi-square density times the Jacobian dx = x ds
+         w(i+(ip-1)*m)=(hi-lo)/2*wy(i)*exp(a*s-a*exp(s))
+      enddo
+   enddo
    sw=0
-   do i=1,n
-      s=-25+28.5e0_kr*(i-1)/(n-1)
-      x(i)=exp(s)
-      w(i)=exp(a*s-a*x(i))
+   do i=1,nn
       sw=sw+w(i)
    enddo
    sx=0
-   do i=1,n
+   do i=1,nn
       w(i)=w(i)/sw
       sx=sx+w(i)*x(i)
    enddo
-   do i=1,n
+   do i=1,nn
       x(i)=x(i)/sx
    enddo
    return
    end subroutine uchi2
+
+   subroutine ugaul(n,y,w)
+   !-------------------------------------------------------------------
+   ! Gauss-Legendre nodes and weights on [-1,1] (Newton iteration on
+   ! the Legendre polynomial) (DLA, IAEA, 10 Dec 2026).
+   !-------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   integer::n
+   real(kr)::y(n),w(n)
+   ! internals
+   integer::i,j,it
+   real(kr)::z,z1,p1,p2,p3,pp
+
+   do i=1,(n+1)/2
+      ! initial guess, then Newton iterations
+      z=cos(pi*(i-0.25e0_kr)/(n+0.5e0_kr))
+      do it=1,100
+         p1=1
+         p2=0
+         do j=1,n
+            p3=p2
+            p2=p1
+            p1=((2*j-1)*z*p2-(j-1)*p3)/j
+         enddo
+         pp=n*(z*p1-p2)/(z*z-1)
+         z1=z
+         z=z1-p1/pp
+         if (abs(z-z1).lt.1.e-15_kr) exit
+      enddo
+      y(i)=-z
+      y(n+1-i)=z
+      w(i)=2/((1-z*z)*pp*pp)
+      w(n+1-i)=w(i)
+   enddo
+   return
+   end subroutine ugaul
 
    subroutine usint(n,dx,si)
    !-------------------------------------------------------------------
