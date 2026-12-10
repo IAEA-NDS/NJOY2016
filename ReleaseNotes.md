@@ -1,6 +1,24 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 14 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 14Dec26. UNRESR
+parameter interpolation and validity messages.
+
+  - UNRESR: the energy-dependent parameters (LRF=2) were always interpolated linearly (INT forced to 2); the INT
+    law of the evaluation is now used, as in PURR.  Only the energies added between the tabulated ones change, and
+    by little (ENDF/B-VIII.1 Os-184, INT=5: relative changes of the order of 1e-6).  INT=5 is used by 179 files of
+    ENDF/B-VIII.1, 163 of ENDF/B-VIII.0, 64 of FENDL-3.2d, 42 of JEFF-4.0 and 293 of JENDL-5.
+  - UNRESR: outside their tabulated grid the parameters kept the values of the previous call; the end interval is
+    now used, as in PURR, with a message (ENDF/B-VIII.0 Pt-192: grid from 34802.9 eV, range from 34793.6 eV).
+  - UNRESR, PURR: degrees of freedom above 4 (ENDF-6: 1 to 4) indexed the fluctuation tables out of bounds; now an
+    error (no such file in the libraries scanned).  UNRESR: more than 150 energies overwrote the energy list; now
+    an error (largest number found: 138, JEFF-4.0 Eu-152).
+  - UNRESR messages, values unchanged: sigma0 plus the effective background <= 0 (ENDF/B-VIII.1 Na-22), 1-yj or
+    1-yk <= 0.001, overlapping resonances ((<Gamma>+Delta)/D > 0.3 for a sequence with at least 5% of the largest
+    strength; the ETOX method assumes isolated resonances and is not reliable at small sigma0 there, so PURR
+    should be used), parameters outside their grid, negative or NaN values.
+
 ## NJOY2016.80+ (IAEA-NDS, 13 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 13Dec26. PURR
 self-shielding factors for LSSF=1 evaluations; 0 K and sigma0=0.

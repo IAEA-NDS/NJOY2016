@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(13Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(14Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -178,6 +178,17 @@ This appendix reproduces the input instructions written as comments at the begin
    sigz    sigma zero values (including infinity)
        cards 2, 3, 4 must be input for each material desired
        matd=0/ terminates execution of unresr.
+ checks (no input; DLA, IAEA, 10 Dec 2026): the energy-dependent
+ parameters are interpolated with the INT law of the evaluation
+ (it was forced to 2; purr uses it) and with the end interval
+ outside their grid (the previous values were kept); degrees of
+ freedom above 4 and more than 150 energies stop with an error.
+ Messages (values unchanged): sigma0 plus the effective background
+ <= 0; 1-yj or 1-yk <= 0.001; (<Gamma>+Delta)/D > 0.3 for a
+ sequence with at least 5% of the largest strength gj*<Gn>/D
+ (overlapping resonances: the etox method, which assumes isolated
+ resonances, is not reliable at small sigma0; use purr);
+ parameters outside their grid; negative or nan values.
 
 --------------------------------------------------------------------
 ```
