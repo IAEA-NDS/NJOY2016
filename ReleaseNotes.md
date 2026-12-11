@@ -30,6 +30,11 @@ fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF
     exceeds a factor 1.26) up to 5 MeV, as PURR; it stopped at 1 MeV, so unresolved ranges above 1 MeV kept only
     the energies of the evaluation (FENDL-3.2d Fe-58: 2 energies, now 13 as PURR). Evaluations with the
     unresolved range above 1 MeV: FENDL-3.2d 4, ENDF/B-VIII.1 11, JEFF-4.0 11, JENDL-5 1.
+  - UNRESR (both methods): File 3 MT19 shares the fission background slot with MT18; when MT19 was absent the
+    MT18 values just read were set to zero (NJOY2016 issue). With LSSF=0 the fission background was lost (ETOX);
+    with LSSF=1 the Laplace "other" background of the total got the fission cross section (ENDF/B-VIII.1 Pu-241
+    at 300 eV: infinitely-dilute total 68.7 b instead of 44.9 b). Evaluations with an unresolved range, MT18 and
+    no MT19: FENDL-3.2d 3 (Th-232, U-235, U-238), ENDF/B-VIII.1 18 (Th, Pa, U, Np, Pu, Am).
   - Test 90 reference tape updated; the other tests are unchanged.
 
 ## NJOY2016.80+ (IAEA-NDS, 16 December 2026)

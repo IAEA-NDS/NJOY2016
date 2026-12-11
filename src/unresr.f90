@@ -971,9 +971,15 @@ contains
    if (mtx(ix).gt.18) kx=ix-1
    if (mth.lt.mtx(ix)) go to 120
    if (mth.eq.mtx(ix)) go to 130
-   do ie=1,nunr
-      sb(ie,kx)=0
-   enddo
+   ! reaction absent: zero background; not for mt19, which shares the
+   ! fission slot with mt18: when mt19 was absent (mt18 only, e.g.
+   ! ENDF/B-VIII.1 Pu-241, U-235) the mt18 values were erased
+   ! (DLA, IAEA, 11 Dec 2026)
+   if (mtx(ix).ne.19) then
+      do ie=1,nunr
+         sb(ie,kx)=0
+      enddo
+   endif
    go to 160
   120 continue
    call tosend(nendf,0,0,scr)
