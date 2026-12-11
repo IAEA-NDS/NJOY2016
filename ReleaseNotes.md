@@ -1,6 +1,27 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 17 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 17Dec26. UNRESR
+fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF/B-VIII.1 neutrons).
+
+  - UNRESR iurm=1: the competitive width fluctuates with its AMUX degrees of freedom (Porter-Thomas nodes as for
+    the fission width; 16 + 16 nodes when both are present) and is not used when AMUX=0, as in PURR; it was kept
+    fixed. Where the competitive width matters (inelastic channel open) the averages changed: FENDL-3.2d U-238 at
+    120 keV, infinitely-dilute capture 0.1233 -> 0.1569 b (PURR 0.1569 b; ETOX 0.1569 b), competitive cross
+    section 0.388 b at 80 keV equal to the Porter-Thomas integral (PURR 0.368 b with 100 ladders). About 30
+    FENDL-3.2d and 60 ENDF/B-VIII.1 materials are concerned. ETOX (iurm=0) is unchanged: it keeps the competitive
+    width fixed when AMUX=0 and does not add the competitive cross section to the total.
+  - UNRESR iurm=1: GOE determinant every 8 points of the t grid, cubic in ln t in between, and at every point of
+    the intervals where that cubic departs from the straight line by more than 0.01 (factors within 0.05 % of the
+    determinant at every point); ENDF/B-VIII.1 Nd-143 2.1 times faster.
+  - UNRESR iurm=1: with a single sigma0 (1e10) the t grid could be empty and the run stopped (FENDL-3.2d Ne-21,
+    Ne-22); the grid now has at least 8 points.
+  - UNRESR (both methods): the last energy of the energy-dependent parameters may be below EH by the 7-digit
+    precision of the file (FENDL-3.2d La-138: 7.184429+4 eV, EH 7.184430+4 eV); it stopped with "energy dependent
+    data undefined" (also in NJOY2016); the end interval is used up to EH, as in PURR.
+  - Test 90 reference tape updated; the other tests are unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 16 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 16Dec26. UNRESR
 Laplace method for the self-shielded cross sections.

@@ -66,13 +66,18 @@ module unresm
    integer::ntl
    integer,parameter::lnwn=24
    integer,parameter::lnwf=24
+   ! lnw3  nodes of the fission and of the competitive width when both
+   !       are present
+   integer,parameter::lnw3=16
    integer,parameter::lnde=800
    integer,parameter::lnfd=10
    ! lfst  stride of the t points where the GOE determinant is computed
-   !       (linear in ln t in between)
-   integer,parameter::lfst=4
-   ! tfre  largest change of ln det or of a Palm factor between two
-   !       stride points for the linear interpolation
+   !       (cubic in ln t in between, through the four nearest stride
+   !       points)
+   integer,parameter::lfst=8
+   ! tfre  largest departure of that cubic from the straight line at
+   !       mid interval (ln det or a Palm factor); beyond it the
+   !       determinant is computed at every point of the interval
    real(kr),parameter::tfre=1.e-2_kr
    real(kr),parameter::wfd=6.e0_kr
    real(kr),parameter::rmxl=8.e0_kr
@@ -726,7 +731,10 @@ contains
          call ilist(enow,eunr,nunr)
       endif
    enddo
-   if (enow.lt.eh) then
+   ! last energy below eh beyond the 7-digit precision of the file
+   ! (FENDL-3.2d La-138: 7.184429+4 and eh=7.184430+4; the end interval
+   ! is used above it, as in purr) (DLA, IAEA, 11 Dec 2026)
+   if (enow.lt.eh*(1-1.e-6_kr)) then
       write(strng,&
         '(''between'',1p,e12.4,'' and'',1p,e12.4,'' eV'')') enow, eh
       call error('rdunf2','energy dependent data undefined',strng)
@@ -814,7 +822,9 @@ contains
             endif
             jnow=jnow+6
          enddo
-         if (enow.lt.eh) then
+         ! last energy below eh beyond the 7-digit precision of the
+         ! file (see above) (DLA, IAEA, 11 Dec 2026)
+         if (enow.lt.eh*(1-1.e-6_kr)) then
             write(strng,&
               '(''between'',1p,e12.4,'' and'',1p,e12.4,'' eV'')') enow, eh
             call error('rdunf2','energy dependent data undefined',strng)
@@ -995,7 +1005,7 @@ contains
    ! (DLA, IAEA, 10 Dec 2026)
    real(kr)::rks(mxks),sks(mxks)
    ! parameters of each sequence for the Laplace method
-   real(kr)::sqp(11,mxks)
+   real(kr)::sqp(12,mxks)
    integer::ntempu,ispot,is,ks,i,isect,mode,inow,nls,lfw
    integer::ne,iest,itp,l,njs,ll,j,ifst,intl,int,is0,kx
    integer::mu,nu,lu,nqf,nqn,nqx,kf,kn,kl,iro,ip,ir,idx
@@ -1247,6 +1257,9 @@ contains
          if (gfx.le.small) sqp(5,ks)=0
          sqp(6,ks)=gxx
          if (gxx.lt.small) sqp(6,ks)=0
+         ! competitive width with its degrees of freedom (none: no
+         ! competition, as purr) (DLA, IAEA, 11 Dec 2026)
+         sqp(12,ks)=nint(amux)
          sqp(7,ks)=nint(amun)
          sqp(8,ks)=nint(amuf)
          sqp(9,ks)=ps
@@ -1431,7 +1444,7 @@ contains
    use physics ! provides pi
    ! externals
    integer::ns,nsig0
-   real(kr)::e,sqp(11,*),sigbkg(4),spot,sig0(*),sigu(5,*)
+   real(kr)::e,sqp(12,*),sigbkg(4),spot,sig0(*),sigu(5,*)
    ! internals
    integer::i,is,kc
    logical::cut
@@ -1471,7 +1484,10 @@ contains
    ! tsml/sbar (at most lnt points): t(i+lpo) = 2 t(i), so that
    ! exp(-t(i+lpo) sigma) = exp(-t(i) sigma)**2 (useqt)
    t1=tsml/sbar
-   ntl=min(lnt,ceiling(lpo*log(tmax/t1)/log(2.e0_kr))+1)
+   ! at least lpo+2 points: with only large sigma0 (1e10) tmax can be
+   ! below tsml/sbar; the integral is then in the first interval
+   ! (DLA, IAEA, 11 Dec 2026)
+   ntl=min(lnt,max(lpo+2,ceiling(lpo*log(tmax/t1)/log(2.e0_kr))+1))
    do i=1,ntl
       tg(i)=tmax*2.e0_kr**(-real(ntl-i,kr)/lpo)
    enddo
@@ -1611,30 +1627,36 @@ contains
    !   ln Ts(t) = -(1/D) int dE <1-exp(-t sigr(E))>
    !   Px(t)    =  (1/D) int dE <sigxr(E) exp(-t sigr(E))>
    ! sigr: Doppler-broadened single-level profile (psi, chi) of one
-   ! resonance; <>: Porter-Thomas average of the neutron and fission
-   ! widths.  GOE level repulsion: for the levels in a window of
+   ! resonance; <>: Porter-Thomas average of the neutron, fission and
+   ! competitive widths (Gx with its degrees of freedom; Gx=0 if they
+   ! are 0, as purr).  Nodes: 24 for each width, 16 for the fission
+   ! and the competitive widths when both are present.  GOE level repulsion: for the levels in a window of
    ! +-wfd*D, lumped into bins of D/lnfd (weights phi),
    !   Ts = sqrt(det(I - K phi)),  K = (1/D) [[S, D'], [J, S]](x_i-x_j)
    ! (Fredholm determinant of the GOE kernel, Mehta), and the partials
    ! are multiplied by the Palm factor (1/2)[(I-K phi)^-1 K]_jj (both
    ! components) times D.  Levels outside the window: Poisson.
-   ! p: D, gJ, <Gn>, Gg, <Gf>, Gx, dof n, dof f, phase shift,
-   ! 4 pi/k^2 times abundance, Doppler width.
+   ! p: D, gJ, <Gn>, Gg, <Gf>, <Gx>, dof n, dof f, phase shift,
+   ! 4 pi/k^2 times abundance, Doppler width, dof x.
    ! srmin: most negative single-level total.
    !-------------------------------------------------------------------
    use physics ! provides pi
    ! externals
-   real(kr)::p(11),tg(lnt),ls(lnt),pel(lnt),pfi(lnt),pca(lnt),pcx(lnt)
+   real(kr)::p(12),tg(lnt),ls(lnt),pel(lnt),pfi(lnt),pca(lnt),pcx(lnt)
    real(kr)::srmin
    ! internals
-   integer::nun,nuf,nn,nf,i,j,k,it,nb,nc,ib,nm,info,jb,i0,i1,ipass
+   integer::im,ip,nun,nuf,nux,nx,nw,l,nn,nf,i,j,k,it,nb,nc,ib,nm,info,jb,i0,i1,ipass
    logical,dimension(:),allocatable::need,done
    logical::lfi,lcx
    real(kr)::d,gj,gn,gg,gf,gx,ps,ab,delta,rho,cos2,sin2
    real(kr)::gmin,gmean,gmax,width,emax,gni,gfj,gt,wt,s0,rew,aimw
    real(kr)::fac,psi,chi,x,sr,cel,cfi,cca,ccx,y,ex,om,tail
    real(kr)::tl,tel,tfi,tca,tcx,h,r,sg,ld,sphi,c,umax,du,u,sgr
-   real(kr)::xn(lnwn),wn(lnwn),xf(lnwf),wf(lnwf)
+   real(kr)::xn(lnwn),wn(lnwn),xf(lnwf),wf(lnwf),xx(lnwf),wx(lnwf)
+   ! fission and competitive width factors and weights of the
+   ! combined nodes
+   real(kr)::fw(lnwf*lnwf),xw(lnwf*lnwf),ww(lnwf*lnwf)
+   real(kr)::gxl,w1,w2,w3,w4
    real(kr),dimension(:),allocatable::de,we,si,pal,ph2,z,cr,dlc
    real(kr),dimension(:,:),allocatable::palt
    real(kr),dimension(:,:),allocatable::a,fel,ffi,fca,fcx,phi,kk,am
@@ -1652,6 +1674,8 @@ contains
    gx=p(6)
    nun=nint(p(7))
    nuf=nint(p(8))
+   nux=nint(p(12))
+   if (nux.le.0) gx=0
    ps=p(9)
    ab=p(10)
    delta=p(11)
@@ -1666,25 +1690,42 @@ contains
    cos2=cos(2*ps)
    sin2=sin(2*ps)
 
-   !--Porter-Thomas nodes of the neutron and fission widths
+   !--Porter-Thomas nodes of the neutron, fission and competitive
+   !--widths; the fission and competitive ones combined in one list
    call uchi2(nun,lnwn,xn,wn,nn)
-   if (gf.gt.zero) then
+   nf=1
+   xf(1)=0
+   wf(1)=1
+   nx=1
+   xx(1)=0
+   wx(1)=1
+   if (gf.gt.zero.and.gx.gt.zero) then
+      call uchi2(nuf,lnw3,xf,wf,nf)
+      call uchi2(nux,lnw3,xx,wx,nx)
+   else if (gf.gt.zero) then
       call uchi2(nuf,lnwf,xf,wf,nf)
-   else
-      nf=1
-      xf(1)=0
-      wf(1)=1
+   else if (gx.gt.zero) then
+      call uchi2(nux,lnwf,xx,wx,nx)
    endif
+   nw=0
+   do j=1,nf
+      do l=1,nx
+         nw=nw+1
+         fw(nw)=xf(j)
+         xw(nw)=xx(l)
+         ww(nw)=wf(j)*wx(l)
+      enddo
+   enddo
 
    !--energy grid of the profiles (sinh spacing): resolves the
    !--narrowest line and reaches the farthest wing needed
    gmin=huge(gmin)
    gmean=0
    do i=1,nn
-      do j=1,nf
-         gt=gn*xn(i)+gg+gf*xf(j)+gx
+      do j=1,nw
+         gt=gn*xn(i)+gg+gf*fw(j)+gx*xw(j)
          gmin=min(gmin,gt)
-         gmean=gmean+wn(i)*wf(j)*gt
+         gmean=gmean+wn(i)*ww(j)*gt
       enddo
    enddo
    gmax=20*gmean
@@ -1742,11 +1783,12 @@ contains
          cx(it)=0
       enddo
       do i=1,nn
-         do j=1,nf
+         do j=1,nw
             gni=gn*xn(i)
-            gfj=gf*xf(j)
-            gt=gni+gg+gfj+gx
-            wt=wn(i)*wf(j)
+            gfj=gf*fw(j)
+            gxl=gx*xw(j)
+            gt=gni+gg+gfj+gxl
+            wt=wn(i)*ww(j)
             s0=ab*gj*gni/gt
             ! line shapes
             if (delta.gt.zero) then
@@ -1765,7 +1807,7 @@ contains
             cel=wt*s0*((cos2-1+gni/gt)*psi+sin2*chi)
             cfi=wt*s0*gfj/gt*psi
             cca=wt*s0*gg/gt*psi
-            ccx=wt*s0*gx/gt*psi
+            ccx=wt*s0*gxl/gt*psi
             ! t points: om = 1-exp(-t sigr) by its series where
             ! |t sigr| < 1e-4, by exp in the first octave, then by the
             ! octave recurrence 1-ex**2 = om*(2-om) (no exp; om is used
@@ -1818,18 +1860,19 @@ contains
       enddo
    enddo
    do i=1,nn
-      do j=1,nf
+      do j=1,nw
          gni=gn*xn(i)
-         gfj=gf*xf(j)
-         gt=gni+gg+gfj+gx
-         wt=wn(i)*wf(j)
+         gfj=gf*fw(j)
+         gxl=gx*xw(j)
+         gt=gni+gg+gfj+gxl
+         wt=wn(i)*ww(j)
          s0=ab*gj*gni/gt
          tail=s0*(gt/2)**2*2/emax
          tl=tl+wt*cos2*tail
          tel=tel+wt*(cos2-1+gni/gt)*tail
          tfi=tfi+wt*gfj/gt*tail
          tca=tca+wt*gg/gt*tail
-         tcx=tcx+wt*gx/gt*tail
+         tcx=tcx+wt*gxl/gt*tail
       enddo
    enddo
 
@@ -1888,8 +1931,9 @@ contains
    allocate(cr(lnde))
    ! the determinant is computed every lfst-th point of the t grid
    ! (and at the last one), then at all the points of the intervals
-   ! where ln det or a Palm factor changes by more than tfre; ln det
-   ! and the Palm factors are linear in ln t at the other points
+   ! where ln det or a Palm factor is not smooth enough (tfre); ln det
+   ! and the Palm factors are cubic in ln t at the other points
+   ! (DLA, IAEA, 11 Dec 2026)
    allocate(dlc(ntl))
    allocate(palt(nb,ntl))
    allocate(need(ntl))
@@ -1940,19 +1984,34 @@ contains
          endif
       enddo
       if (ipass.eq.2) exit
-      ! intervals to be computed point by point
+      ! intervals to be computed point by point: where the cubic
+      ! through the four nearest stride points departs from the
+      ! straight line by more than tfre at mid interval (ln det or a
+      ! Palm factor); at the ends of the grid, where the change over
+      ! the interval exceeds tfre
       i0=1
       do while (i0.lt.ntl)
          i1=min(i0+lfst,ntl)
-         c=abs(dlc(i1)-dlc(i0))
-         do j=1,nb
-            c=max(c,abs(palt(j,i1)-palt(j,i0)))
-         enddo
+         if (i1-i0.eq.lfst.and.i0-lfst.ge.1.and.i1+lfst.le.ntl) then
+            im=i0-lfst
+            ip=i1+lfst
+            c=abs(dlc(im)-dlc(i0)-dlc(i1)+dlc(ip))/16
+            do j=1,nb
+               c=max(c,abs(palt(j,im)-palt(j,i0)-palt(j,i1)&
+                 +palt(j,ip))/16)
+            enddo
+         else
+            c=abs(dlc(i1)-dlc(i0))
+            do j=1,nb
+               c=max(c,abs(palt(j,i1)-palt(j,i0)))
+            enddo
+         endif
          if (c.gt.tfre) need(i0:i1)=.true.
          i0=i1
       enddo
    enddo
-   ! points in between
+   ! points in between: cubic in ln t through the four nearest stride
+   ! points (linear at the ends of the grid)
    i0=1
    do it=2,ntl
       if (done(it)) then
@@ -1963,6 +2022,23 @@ contains
             i1=i1+1
          enddo
          x=real(it-i0,kr)/(i1-i0)
+         im=i0-(i1-i0)
+         ip=i1+(i1-i0)
+         if (im.ge.1.and.ip.le.ntl) then
+            if (done(im).and.done(ip)) then
+               ! Lagrange weights at nodes -1, 0, 1, 2
+               w1=-x*(x-1)*(x-2)/6
+               w2=(x+1)*(x-1)*(x-2)/2
+               w3=-(x+1)*x*(x-2)/2
+               w4=(x+1)*x*(x-1)/6
+               dlc(it)=w1*dlc(im)+w2*dlc(i0)+w3*dlc(i1)+w4*dlc(ip)
+               do j=1,nb
+                  palt(j,it)=w1*palt(j,im)+w2*palt(j,i0)+w3*palt(j,i1)&
+                    +w4*palt(j,ip)
+               enddo
+               cycle
+            endif
+         endif
          dlc(it)=dlc(i0)+x*(dlc(i1)-dlc(i0))
          do j=1,nb
             palt(j,it)=palt(j,i0)+x*(palt(j,i1)-palt(j,i0))
