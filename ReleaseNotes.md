@@ -26,6 +26,10 @@ fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF
   - UNRESR (both methods): the last energy of the energy-dependent parameters may be below EH by the 7-digit
     precision of the file (FENDL-3.2d La-138: 7.184429+4 eV, EH 7.184430+4 eV); it stopped with "energy dependent
     data undefined" (also in NJOY2016); the end interval is used up to EH, as in PURR.
+  - UNRESR (both methods): the energy grid is densified (fixed grid of 78 energies where the evaluation spacing
+    exceeds a factor 1.26) up to 5 MeV, as PURR; it stopped at 1 MeV, so unresolved ranges above 1 MeV kept only
+    the energies of the evaluation (FENDL-3.2d Fe-58: 2 energies, now 13 as PURR). Evaluations with the
+    unresolved range above 1 MeV: FENDL-3.2d 4, ENDF/B-VIII.1 11, JEFF-4.0 11, JENDL-5 1.
   - Test 90 reference tape updated; the other tests are unchanged.
 
 ## NJOY2016.80+ (IAEA-NDS, 16 December 2026)

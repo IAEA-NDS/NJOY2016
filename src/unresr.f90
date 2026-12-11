@@ -569,7 +569,11 @@ contains
      8.5e6_kr/)
    real(kr),parameter::wide=1.26e0_kr
    integer,parameter::n150=150
-   real(kr),parameter::onemev=1.e6_kr
+   ! top of the densification of the energy grid: 5 MeV as purr (it was
+   ! 1 MeV: unresolved ranges above 1 MeV kept only the energies of the
+   ! evaluation, e.g. FENDL-3.2d Fe-58, 2 energies against 13 in purr)
+   ! (DLA, IAEA, 11 Dec 2026)
+   real(kr),parameter::etop=5.e6_kr
    real(kr),parameter::small=1.e-12_kr
    real(kr),parameter::step=1.01e0_kr
    real(kr),parameter::zero=0
@@ -577,9 +581,9 @@ contains
    !--initialize
    indep=0
    elr=0
-   ehr=onemev
+   ehr=etop
    nunr=1
-   eunr(1)=onemev
+   eunr(1)=etop
 
    !--head card read in calling program
    nis=n1h
@@ -862,7 +866,7 @@ contains
   350 continue
    i=i+1
    enext=eunr(i+1)
-   if (enext.ge.onemev) go to 380
+   if (enext.ge.etop) go to 380
    if (enext.lt.wide*elast.and.indep.eq.0) go to 370
    et=elast
   360 continue
