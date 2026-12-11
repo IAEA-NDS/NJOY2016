@@ -13,6 +13,11 @@ fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF
     U-238 at 120 keV: infinitely-dilute capture 0.1233 -> 0.1569 b (PURR and ETOX 0.1569 b); at 80 keV the
     factors of the total and capture agree with the Monte Carlo within 0.15 %. Materials with GX > 0 and AMUX > 0
     are concerned. ETOX (iurm=0) is unchanged.
+  - UNRESR iurm=1, LSSF=1: File 3 is the entire dilute cross section and MT152 gives the self-shielding factors
+    with respect to it; the File 3 cross section of the other reactions (total - elastic - fission - capture, e.g.
+    inelastic) is now a background of the total, as in PURR (before, all backgrounds were zero, as in ETOX, and
+    the inelastic part was self-shielded with the resonances). FENDL-3.2d U-238 at 80 keV: infinitely-dilute total
+    12.775 b (PURR 12.775 b), factor of the total at 1 b 0.963 (PURR 0.966). ETOX (iurm=0) is unchanged.
   - UNRESR iurm=1: GOE determinant every 8 points of the t grid, cubic in ln t in between, and at every point of
     the intervals where that cubic departs from the straight line by more than 0.01 (factors within 0.05 % of the
     determinant at every point); ENDF/B-VIII.1 Nd-143 2.1 times faster.

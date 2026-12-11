@@ -298,7 +298,10 @@ contains
    allocate(arry(maxarry))
    call rdunf2(eunr,scr,arry,maxarry)
    if (nunr.eq.0) go to 350
-   if (lssf.gt.0) go to 130
+   ! lssf=1: file 3 read also for the Laplace method, whose total takes
+   ! the file-3 cross section of the other reactions as background, as
+   ! purr (DLA, IAEA, 11 Dec 2026)
+   if (lssf.gt.0.and.iurm.eq.0) go to 130
    call findf(matd,3,1,nendf)
    allocate(sb(nunr,4))
    call rdunf3(eunr,sb,nunr,scr)
@@ -344,6 +347,16 @@ contains
          bkgz(2)=sb(ie,2)
          bkgz(3)=sb(ie,3)
          bkgz(4)=sb(ie,4)
+      else if (iurm.ge.1) then
+         ! lssf=1, Laplace method: file 3 is the entire dilute cross
+         ! section; the other reactions (total - elastic - fission -
+         ! capture, e.g. inelastic) are a background of the total, as
+         ! purr (DLA, IAEA, 11 Dec 2026)
+         bkgz(1)=sb(ie,1)-sb(ie,2)-sb(ie,3)-sb(ie,4)
+         if (bkgz(1).lt.1.e-6_kr) bkgz(1)=0
+         bkgz(2)=0
+         bkgz(3)=0
+         bkgz(4)=0
       else
          bkgz(1)=0
          bkgz(2)=0
@@ -466,7 +479,7 @@ contains
      &'' points'',30x,f8.1,''s'')') nunr,time
    deallocate(b)
   320 continue
-   if (lssf.le.0) deallocate(sb)
+   if (allocated(sb)) deallocate(sb)
    deallocate(arry)
    deallocate(eunr)
    go to 110
