@@ -4,7 +4,7 @@ NJOY2016-IAEA/NDS is the version of NJOY2016 that IAEA/NDS uses to process the F
 
 ## 1.1 Version
 
-The version is identified by `vers='2016.80+'` and the date `vday`, both printed in the header of the output listing. This manual describes vday `17Dec26`. The source is kept in the IAEA-NDS NJOY2016 repository on GitHub, and each update is listed in its file ReleaseNotes.md.
+The version is identified by `vers='2016.80+'` and the date `vday`, both printed in the header of the output listing. This manual describes vday `18Dec26`. The source is kept in the IAEA-NDS NJOY2016 repository on GitHub, and each update is listed in its file ReleaseNotes.md.
 
 ## 1.2 Conventions
 

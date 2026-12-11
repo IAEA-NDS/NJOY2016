@@ -1,6 +1,27 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 18 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 18Dec26. UNRESR
+Laplace method: floor of the total cross section, as in PURR.
+
+  - UNRESR: new optional entry `smin` (card 2, 6th value), used with iurm=1 only, default 0.02, with the
+    definition of PURR: >0 fraction of min(sigma_t,inf, sigma_pot) (at most 0.1), <0 |smin| barns (at most
+    min(sigma_t,inf, sigma_pot)/10), 0 no floor (the t integral is cut, as in vers 17Dec26). The part of the
+    distribution of the total below the floor is put at the floor and the difference is added to the elastic. It
+    is obtained from the saddle point ts of the transform (tilted mean of the total equal to the floor): the
+    transform is used only up to ts, where it is accurate; beyond ts the tilted distribution is taken as a gaussian
+    (closed form with the normal distribution function). No cost in computing time.
+  - Against a Monte Carlo ladder calculation with the same floor (ENDF/B-VIII.1 Nd-143, Nd-144, Sm-150, La-139,
+    U-238; ENDF/B-VIII.0 Fe-58), the factors of the total and capture at sigma0 = 1 and 0.1 b agree within 1-3 %,
+    where the cut differed by 10-60 % (Nd-144, 17 % of SLBW totals below zero at 12 keV: within 10 %). Against
+    PURR (64 ladders, 20 bins, smin=0.02), median differences of the factors of the total / capture at 1 b:
+    Nd-143 -1.0 / +0.1 %, Nd-144 +3.0 / +7.5 %, Sm-150 -4.0 / +3.1 %, Fe-58 -0.8 / -0.1 %.
+  - As in PURR, the floor also changes the infinitely-dilute values where SLBW totals below zero are present
+    (ENDF/B-VIII.0 Fe-58 at 350 keV: total 4.498 -> 4.554 b).
+  - Messages: energies where the floor acts, and where a barn value of smin was reduced.
+  - Test 90 reference tape updated (Laplace method with the default floor); the other tests are unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 17 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 17Dec26. UNRESR
 fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF/B-VIII.1 neutrons).

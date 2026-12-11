@@ -1,6 +1,6 @@
 ---
 title: "NJOY2016-IAEA/NDS User Manual"
-subtitle: "Supplement to the NJOY2016 manual — vers(17Dec26)"
+subtitle: "Supplement to the NJOY2016 manual — vers(18Dec26)"
 author: "D. López Aldama, Consultant – IAEA/NDS (dlopezaldama@gmail.com)"
 ---
 
