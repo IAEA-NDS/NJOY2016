@@ -1801,13 +1801,17 @@ contains
                psi=1/(1+x*x)
                chi=x/(1+x*x)
             endif
-            ! single-level cross sections
-            sr=s0*(cos2*psi+sin2*chi)
+            ! single-level cross sections: the competitive width is
+            ! in the total width, but the competitive cross section is
+            ! not computed from the parameters (ENDF-6: it is given in
+            ! File 3), so the total of the resonance is elastic +
+            ! fission + capture (DLA, IAEA, 11 Dec 2026)
+            sr=s0*((cos2-gxl/gt)*psi+sin2*chi)
             srmin=min(srmin,sr)
             cel=wt*s0*((cos2-1+gni/gt)*psi+sin2*chi)
             cfi=wt*s0*gfj/gt*psi
             cca=wt*s0*gg/gt*psi
-            ccx=wt*s0*gxl/gt*psi
+            ccx=0
             ! t points: om = 1-exp(-t sigr) by its series where
             ! |t sigr| < 1e-4, by exp in the first octave, then by the
             ! octave recurrence 1-ex**2 = om*(2-om) (no exp; om is used
@@ -1868,11 +1872,11 @@ contains
          wt=wn(i)*ww(j)
          s0=ab*gj*gni/gt
          tail=s0*(gt/2)**2*2/emax
-         tl=tl+wt*cos2*tail
+         tl=tl+wt*(cos2-gxl/gt)*tail
          tel=tel+wt*(cos2-1+gni/gt)*tail
          tfi=tfi+wt*gfj/gt*tail
          tca=tca+wt*gg/gt*tail
-         tcx=tcx+wt*gxl/gt*tail
+         tcx=0
       enddo
    enddo
 

@@ -5,13 +5,14 @@ Given here are some release notes for NJOY2016. Each release is made through a f
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 17Dec26. UNRESR
 fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF/B-VIII.1 neutrons).
 
-  - UNRESR iurm=1: the competitive width fluctuates with its AMUX degrees of freedom (Porter-Thomas nodes as for
-    the fission width; 16 + 16 nodes when both are present) and is not used when AMUX=0, as in PURR; it was kept
-    fixed. Where the competitive width matters (inelastic channel open) the averages changed: FENDL-3.2d U-238 at
-    120 keV, infinitely-dilute capture 0.1233 -> 0.1569 b (PURR 0.1569 b; ETOX 0.1569 b), competitive cross
-    section 0.388 b at 80 keV equal to the Porter-Thomas integral (PURR 0.368 b with 100 ladders). About 30
-    FENDL-3.2d and 60 ENDF/B-VIII.1 materials are concerned. ETOX (iurm=0) is unchanged: it keeps the competitive
-    width fixed when AMUX=0 and does not add the competitive cross section to the total.
+  - UNRESR iurm=1: the competitive width is part of the total width and fluctuates with its AMUX degrees of
+    freedom (Porter-Thomas nodes as for the fission width; 16 + 16 nodes when both are present); it is not used
+    when AMUX=0, as in PURR. The competitive cross section is not computed from the parameters and not added to
+    the total (ENDF-6: the competitive reaction is given in File 3; the File 3 background of the other reactions
+    is added as in ETOX). Before, the competitive width was fixed and its cross section was added. FENDL-3.2d
+    U-238 at 120 keV: infinitely-dilute capture 0.1233 -> 0.1569 b (PURR and ETOX 0.1569 b); at 80 keV the
+    factors of the total and capture agree with the Monte Carlo within 0.15 %. Materials with GX > 0 and AMUX > 0
+    are concerned. ETOX (iurm=0) is unchanged.
   - UNRESR iurm=1: GOE determinant every 8 points of the t grid, cubic in ln t in between, and at every point of
     the intervals where that cubic departs from the straight line by more than 0.01 (factors within 0.05 % of the
     determinant at every point); ENDF/B-VIII.1 Nd-143 2.1 times faster.
