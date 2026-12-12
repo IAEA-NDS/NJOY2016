@@ -100,3 +100,25 @@ Table 4.2. Self-shielding factors of the total / capture, ENDF/B-VIII.1 (Fe-58 E
 The floor reproduces the Monte Carlo with floor within 1–3 % at σ~0~ ≥ 0.1 b where the cut was off by 10–60 %, except for Nd-144 (17 % of totals below zero), within 10 %. Against PURR (64 ladders, 20 bins, `smin`=0.02) over the unresolved grid, the median differences of the factors of the total / capture at σ~0~ = 1 b are Nd-143 −1.0 / +0.1 %, Nd-144 +3.0 / +7.5 %, Sm-150 −4.0 / +3.1 % and Fe-58 −0.8 / −0.1 %; at 0.1 b, where few sampled points carry the average, PURR itself departs from the Monte Carlo with floor by up to 20 % (Sm-150 at 3 keV).
 
 The Laplace method takes 1–3 s per energy and temperature in a single process (FENDL-3.2d U-238 1.8 s, ENDF/B-VIII.1 Nd-143 2.2 s), two to four times more than PURR with 100 ladders. Test 90 (Fe-58, ENDF/B-VIII.0) runs ETOX and the Laplace method.
+
+## 4.5 Differences between ETOX and the Laplace method
+
+ETOX (`iurm`=0) is kept as in NJOY2016, with the fixes common to both methods (Table 4.3, "both"). The Laplace method (`iurm`=1) follows PURR wherever the two NJOY treatments differ, so that the factors of UNRESR and PURR can be compared and used for the same PENDF tape.
+
+| Item | ETOX (`iurm`=0) | Laplace method (`iurm`=1) |
+|:--|:--|:--|
+| Averages | Approximate, for isolated resonances; message where (⟨Γ⟩+Δ)/D > 0.3 | Ensemble averages of the SLBW model, exact up to quadrature; overlapping resonances included |
+| Level positions | No correlation between levels | GOE level statistics in each (l,J) sequence (Fredholm determinant) |
+| Competitive width, AMUX = 0 | Fixed width, part of the total width | Not used, as in PURR |
+| Competitive width, AMUX > 0 | Porter–Thomas with AMUX degrees of freedom | The same |
+| Competitive cross section | As NJOY2016 | Not computed from the parameters, not added (given in File 3) |
+| File 3 backgrounds, LSSF = 0 | Each reaction its own File 3 background (both) | The same |
+| File 3 backgrounds, LSSF = 1 | None (NJOY2016): no File 3 background, also where a competitive reaction is open | The other reactions of File 3 (total − elastic − fission − capture) are a background of the total where a competitive reaction is open, as in PURR |
+| File 3 total against its components, LSSF = 1 | Not checked (no background used) | Checked as in PURR: without an open competitive reaction a total above its components is set to their sum (as in the PENDF tape) and reported ("total xs greater than its components … check evaluation file") |
+| SLBW totals below zero | Not concerned (no distribution of σ~t~) | Floor `smin` (default 0.02), as in PURR; `smin`=0: cut of the t integral |
+| Energy grid, parameters, MT19, l ≤ 4 | Fixes of Table 4.3 (both) | The same |
+| Cost | Fraction of a second per energy | 1–5 s per energy and temperature |
+
+Table 4.3. Differences between ETOX and the Laplace method in NJOY2016-IAEA/NDS. "Both": fixes common to the two methods (energy grid densified up to 5 MeV, parameters interpolated with the INT law of the evaluation, last energy below EH accepted, fission background kept without MT19, l = 3 and 4).
+
+With LSSF = 1 and an open competitive reaction (for example inelastic scattering above its threshold within the unresolved range), ETOX and the Laplace method therefore differ by the background of the total, which ETOX leaves out. In the evaluations where the File 3 total exceeds its components without competition (ENDF/B-VIII.1 21, FENDL-3.2d 4; evaluation issues), both methods leave the excess out: ETOX because it uses no background, the Laplace method and PURR because the total is set to the sum of its components.
