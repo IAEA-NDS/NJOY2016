@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(17Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(20Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -181,10 +181,19 @@ This appendix reproduces the input instructions written as comments at the begin
            2, 3, 4 = Laplace plus 2, 3, 4 probability bands
                (not yet implemented)
            iurm=1 messages: energies where single-level totals
-           below zero are present in the model (kept in the
-           averages, no floor) and points (energy, sigma0) where
-           the t integral is cut at the minimum of its integrand
-           (equivalent floor)
+           below zero are present in the model and, with smin=0,
+           points (energy, sigma0) where the t integral is cut at
+           the minimum of its integrand (equivalent floor)
+   smin    minimum total cross section, iurm=1 only (default=0.02)
+           (DLA, IAEA, 11 Dec 2026), as purr smin: the part of the
+           distribution of the total below smin is put at smin, the
+           difference is added to the elastic.
+           smin > 0: fraction of min(sigma_t,inf, sigma_pot),
+                     smin <= 0.1 (larger values reset to 0.1)
+           smin < 0: value |smin| in barns, reduced at each
+                     energy to min(sigma_t,inf, sigma_pot)/10
+                     if larger
+           smin = 0: no floor (t integral cut, see above)
        card 2 is read as one line: the values after matd are
        optional also without a closing slash
  card 3
@@ -205,6 +214,11 @@ This appendix reproduces the input instructions written as comments at the begin
  (overlapping resonances: the etox method, which assumes isolated
  resonances, is not reliable at small sigma0; use purr);
  parameters outside their grid; negative or nan values.
+ lssf=1, both methods (DLA, IAEA, 12 Dec 2026): file-3 total against its
+ components, as purr: where no competitive reaction is open, a
+ total above its components is set to their sum (as in the pendf
+ tape) with the message "total xs greater than its components
+ ... check evaluation file"; a total below them is reported.
 
 --------------------------------------------------------------------
 ```

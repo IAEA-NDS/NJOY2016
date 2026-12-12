@@ -1,6 +1,61 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 20 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 20Dec26. UNRESR
+ETOX, LSSF=1: File 3 backgrounds as PURR (NJOY2016 issue).
+
+  - UNRESR iurm=0 (ETOX), LSSF=1: in NJOY2016 File 3 was not read and no background was used, so that the total
+    left out the other reactions of the nuclide (total - elastic - fission - capture, e.g. inelastic above its
+    threshold within the unresolved range), which ETOX includes with LSSF=0 (File 3 total as background). Now
+    ETOX takes the File 3 backgrounds as PURR and the Laplace method: elastic, fission and capture none, the other
+    reactions as background of the total where a competitive reaction is open, with the check of the File 3 total
+    against its components of vers 19Dec26. ENDF/B-VIII.1 U-238 at 150 keV: infinitely-dilute total in MT152
+    10.60 -> 11.42 b (PURR 11.42 b), factor of the total at 1 b 0.9790 -> 0.9827 (PURR 0.9799). Evaluations with
+    LSSF=1 and a competitive reaction open in the unresolved range: FENDL-3.2d 40, ENDF/B-VIII.1 136; below the
+    thresholds the results are unchanged. ETOX and the Laplace method now use the File 3 data in the same way.
+  - Test 47 (Pu-239, ETOX, LSSF=1, inelastic threshold within the unresolved range) reference tape 55 updated
+    (group values at sigma0 = 1 b, below 0.4 %); the other tests are unchanged.
+  - Manual: Section 4.5 (differences between ETOX and the Laplace method) updated.
+
+## NJOY2016.80+ (IAEA-NDS, 19 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 19Dec26. UNRESR
+Laplace method, LSSF=1: File 3 total checked against its components, as in PURR.
+
+  - UNRESR iurm=1, LSSF=1: the File 3 total is checked against its components (elastic, fission, capture) on the
+    unresolved grid as in PURR (rdf3un). Where no competitive reaction is open (no File 3 reaction other than 1, 2,
+    3, 18, 19, 102 with threshold below the top of the unresolved range, or below the first energy where the other
+    reactions are positive), a total above its components is set to their sum, as the total reconstructed by
+    RECONR in the PENDF tape to whose File 3 the self-shielding factors are applied, with the PURR message "total
+    xs greater than its components ... check evaluation file" (evaluation issue); a total below its components is
+    reported. Before, the excess was a background of the total. Evaluations concerned: ENDF/B-VIII.1 21,
+    FENDL-3.2d 4. ENDF/B-VIII.1 Pu-240 at 40 keV: total 0.4 b above its components below the inelastic threshold,
+    infinitely-dilute total 13.33 -> 12.90 b (PURR 12.90 b); Lu-176: MF3/MT2 1.9182 b at 200 eV (MT1 54.082 b =
+    19.18 + 34.90 b), infinitely-dilute total at 250 eV 58.4 -> 49.1 b (PURR 49.1 b). ETOX (iurm=0) is unchanged.
+  - Test 90 reference tape updated (Fe-58, ENDF/B-VIII.0, below the competition at 500-600 keV: last digits);
+    the other tests are unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 18 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 18Dec26. UNRESR
+Laplace method: floor of the total cross section, as in PURR.
+
+  - UNRESR: new optional entry `smin` (card 2, 6th value), used with iurm=1 only, default 0.02, with the
+    definition of PURR: >0 fraction of min(sigma_t,inf, sigma_pot) (at most 0.1), <0 |smin| barns (at most
+    min(sigma_t,inf, sigma_pot)/10), 0 no floor (the t integral is cut, as in vers 17Dec26). The part of the
+    distribution of the total below the floor is put at the floor and the difference is added to the elastic. It
+    is obtained from the saddle point ts of the transform (tilted mean of the total equal to the floor): the
+    transform is used only up to ts, where it is accurate; beyond ts the tilted distribution is taken as a gaussian
+    (closed form with the normal distribution function). No cost in computing time.
+  - Against a Monte Carlo ladder calculation with the same floor (ENDF/B-VIII.1 Nd-143, Nd-144, Sm-150, La-139,
+    U-238; ENDF/B-VIII.0 Fe-58), the factors of the total and capture at sigma0 = 1 and 0.1 b agree within 1-3 %,
+    where the cut differed by 10-60 % (Nd-144, 17 % of SLBW totals below zero at 12 keV: within 10 %). Against
+    PURR (64 ladders, 20 bins, smin=0.02), median differences of the factors of the total / capture at 1 b:
+    Nd-143 -1.0 / +0.1 %, Nd-144 +3.0 / +7.5 %, Sm-150 -4.0 / +3.1 %, Fe-58 -0.8 / -0.1 %.
+  - As in PURR, the floor also changes the infinitely-dilute values where SLBW totals below zero are present
+    (ENDF/B-VIII.0 Fe-58 at 350 keV: total 4.498 -> 4.554 b).
+  - Messages: energies where the floor acts, and where a barn value of smin was reduced.
+  - Test 90 reference tape updated (Laplace method with the default floor); the other tests are unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 17 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 17Dec26. UNRESR
 fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF/B-VIII.1 neutrons).
@@ -30,6 +85,11 @@ fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF
     exceeds a factor 1.26) up to 5 MeV, as PURR; it stopped at 1 MeV, so unresolved ranges above 1 MeV kept only
     the energies of the evaluation (FENDL-3.2d Fe-58: 2 energies, now 13 as PURR). Evaluations with the
     unresolved range above 1 MeV: FENDL-3.2d 4, ENDF/B-VIII.1 11, JEFF-4.0 11, JENDL-5 1.
+  - UNRESR (both methods): File 3 MT19 shares the fission background slot with MT18; when MT19 was absent the
+    MT18 values just read were set to zero (NJOY2016 issue). With LSSF=0 the fission background was lost (ETOX);
+    with LSSF=1 the Laplace "other" background of the total got the fission cross section (ENDF/B-VIII.1 Pu-241
+    at 300 eV: infinitely-dilute total 68.7 b instead of 44.9 b). Evaluations with an unresolved range, MT18 and
+    no MT19: FENDL-3.2d 3 (Th-232, U-235, U-238), ENDF/B-VIII.1 18 (Th, Pa, U, Np, Pu, Am).
   - Test 90 reference tape updated; the other tests are unchanged.
 
 ## NJOY2016.80+ (IAEA-NDS, 16 December 2026)

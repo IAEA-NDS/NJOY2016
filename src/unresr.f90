@@ -48,6 +48,16 @@ module unresm
    ! last energy
    integer::nnsl
    real(kr)::ensl(2)
+   ! Laplace method: floor of the total cross section (input smin, as
+   ! purr; DLA, IAEA, 11 Dec 2026): 0 none, >0 fraction of
+   ! min(sigma_t,inf, sigma_pot) (at most fmaxr), <0 |smin| barns
+   ! (at most fmaxr*min(sigma_t,inf, sigma_pot)); energies where the
+   ! floor acts (nflr) and where a barn value was reduced (nsmr), first
+   ! and last energy
+   real(kr)::smin
+   real(kr),parameter::fmaxr=0.1e0_kr
+   integer::nflr,nsmr
+   real(kr)::eflr(2),esmr(2)
    ! Laplace method, numerical parameters (convergence study of the
    ! prototype: factors within 0.2% of a tight reference where no cut
    ! is needed; Porter-Thomas nodes: averages within 0.03%):
@@ -117,10 +127,19 @@ contains
    !           2, 3, 4 = Laplace plus 2, 3, 4 probability bands
    !               (not yet implemented)
    !           iurm=1 messages: energies where single-level totals
-   !           below zero are present in the model (kept in the
-   !           averages, no floor) and points (energy, sigma0) where
-   !           the t integral is cut at the minimum of its integrand
-   !           (equivalent floor)
+   !           below zero are present in the model and, with smin=0,
+   !           points (energy, sigma0) where the t integral is cut at
+   !           the minimum of its integrand (equivalent floor)
+   !   smin    minimum total cross section, iurm=1 only (default=0.02)
+   !           (DLA, IAEA, 11 Dec 2026), as purr smin: the part of the
+   !           distribution of the total below smin is put at smin, the
+   !           difference is added to the elastic.
+   !           smin > 0: fraction of min(sigma_t,inf, sigma_pot),
+   !                     smin <= 0.1 (larger values reset to 0.1)
+   !           smin < 0: value |smin| in barns, reduced at each
+   !                     energy to min(sigma_t,inf, sigma_pot)/10
+   !                     if larger
+   !           smin = 0: no floor (t integral cut, see above)
    !       card 2 is read as one line: the values after matd are
    !       optional also without a closing slash
    ! card 3
@@ -141,6 +160,11 @@ contains
    ! (overlapping resonances: the etox method, which assumes isolated
    ! resonances, is not reliable at small sigma0; use purr);
    ! parameters outside their grid; negative or nan values.
+   ! lssf=1, both methods (DLA, IAEA, 12 Dec 2026): file-3 total against its
+   ! components, as purr: where no competitive reaction is open, a
+   ! total above its components is set to their sum (as in the pendf
+   ! tape) with the message "total xs greater than its components
+   ! ... check evaluation file"; a total below them is reported.
    !
    !--------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso
@@ -208,14 +232,20 @@ contains
    ntemp=1
    nsigz=1
    iurm=0
+   smin=0.02e0_kr
    ! card 2 read as a line and closed with a slash, so that the new
    ! fifth value is optional also on cards without a slash
    ! (DLA, IAEA, 10 Dec 2026)
    read(nsysi,'(a)') card2
    i=len_trim(card2)
    card2(i+2:i+2)='/'
-   read(card2,*) matd,ntemp,nsigz,iprint,iurm
+   read(card2,*) matd,ntemp,nsigz,iprint,iurm,smin
    if (matd.eq.0) go to 400
+   if (iurm.ge.1.and.smin.gt.fmaxr) then
+      write(strng1,'(''smin='',1p,e10.3,'' above 0.1'')') smin
+      call mess('unresr',strng1,'reset to 0.1 (fraction of sigma_ref)')
+      smin=fmaxr
+   endif
    if (iurm.lt.0.or.iurm.gt.4) call error('unresr',&
      'illegal iurm',' ')
    if (iurm.ge.2) call error('unresr',&
@@ -240,6 +270,8 @@ contains
      &'' print option (0 min., 1 max.) ........ '',i10)') iprint
    write(nsyso,'(&
      &'' method (0 etox, 1 Laplace) ........... '',i10)') iurm
+   if (iurm.ge.1) write(nsyso,'(&
+     &'' minimum total (smin) ................. '',1p,e10.3)') smin
    ! meaning of iurm, printed after the input listing
    ! (DLA, IAEA, 10 Dec 2026)
    if (iurm.eq.0) then
@@ -253,14 +285,37 @@ contains
         &''   integrated over t with weight exp(-sigma0 t). Each (l,J)''/&
         &''   sequence has Porter-Thomas widths, Doppler-broadened''/&
         &''   single-level profiles and GOE level positions (Fredholm''/&
-        &''   determinant of the GOE kernel); no ladder sampling.''/&
-        &''   Where the single-level total is below zero (interference''/&
-        &''   minima) the t integral is cut at the minimum of its''/&
-        &''   integrand (equivalent to a floor); a message gives the''/&
-        &''   points concerned. Where those totals are present but do''/&
-        &''   not dominate (T(t) grows only beyond the range needed for''/&
-        &''   a sigma0), they are kept in the averages (no floor, unlike''/&
-        &''   purr with smin); a message gives the energies concerned.'')')
+        &''   determinant of the GOE kernel); no ladder sampling.'')')
+      if (smin.ne.0) then
+         write(nsyso,'(&
+           &''   smin: floor of the total cross section, as purr. The''/&
+           &''   part of the distribution of the total below the floor''/&
+           &''   is put at the floor and the difference is added to the''/&
+           &''   elastic. It is found from the saddle point ts of the''/&
+           &''   transform (tilted mean of the total equal to the floor,''/&
+           &''   gaussian tilted distribution around it), so that only''/&
+           &''   t<=ts is used; beyond ts the transform is dominated by''/&
+           &''   the single-level totals below zero (interference''/&
+           &''   minima). A message gives the energies concerned.'')')
+         if (smin.gt.0) then
+            write(nsyso,'(&
+              &''   smin>0: total not below smin*min(sigma_t,inf,''/&
+              &''   sigma_pot)'')')
+         else
+            write(nsyso,'(&
+              &''   smin<0: total not below |smin| barns (at most''/&
+              &''   min(sigma_t,inf, sigma_pot)/10)'')')
+         endif
+      else
+         write(nsyso,'(&
+           &''   smin=0: no floor. Where the single-level total is below''/&
+           &''   zero (interference minima) the t integral is cut at the''/&
+           &''   minimum of its integrand (equivalent to a floor); a''/&
+           &''   message gives the points concerned. Where those totals''/&
+           &''   are present but do not dominate (T(t) grows only beyond''/&
+           &''   the range needed for a sigma0), they are kept in the''/&
+           &''   averages; a message gives the energies concerned.'')')
+      endif
    endif
 
    !--loop over requested temperatures
@@ -298,13 +353,18 @@ contains
    allocate(arry(maxarry))
    call rdunf2(eunr,scr,arry,maxarry)
    if (nunr.eq.0) go to 350
-   ! lssf=1: file 3 read also for the Laplace method, whose total takes
-   ! the file-3 cross section of the other reactions as background, as
-   ! purr (DLA, IAEA, 11 Dec 2026)
-   if (lssf.gt.0.and.iurm.eq.0) go to 130
+   ! lssf=1: file 3 read also, for both methods: the total takes the
+   ! file-3 cross section of the other reactions as background, as purr
+   ! (DLA, IAEA, 11 Dec 2026); in NJOY2016 file 3 was skipped and etox
+   ! took no background at all with lssf=1, leaving out of the total the
+   ! other reactions (e.g. inelastic), which it keeps with lssf=0
+   ! (DLA, IAEA, 12 Dec 2026)
    call findf(matd,3,1,nendf)
    allocate(sb(nunr,4))
    call rdunf3(eunr,sb,nunr,scr)
+   ! lssf=1: file 3 total against its components, as purr, for both
+   ! methods (DLA, IAEA, 12 Dec 2026)
+   if (lssf.gt.0) call ulssf1(eunr,sb,nunr,scr)
   130 continue
    nb=12+nsigz+nunr*(1+5*nsigz)
    allocate(b(nb))
@@ -338,6 +398,8 @@ contains
    rovg=0
    ncut=0
    nnsl=0
+   nflr=0
+   nsmr=0
    do ie=1,nunr
       ez=eunr(ie)
       l=l+1
@@ -347,18 +409,14 @@ contains
          bkgz(2)=sb(ie,2)
          bkgz(3)=sb(ie,3)
          bkgz(4)=sb(ie,4)
-      else if (iurm.ge.1) then
-         ! lssf=1, Laplace method: file 3 is the entire dilute cross
-         ! section; the other reactions (total - elastic - fission -
-         ! capture, e.g. inelastic) are a background of the total, as
-         ! purr (DLA, IAEA, 11 Dec 2026)
+      else
+         ! lssf=1: file 3 is the entire dilute cross section; the other
+         ! reactions (total - elastic - fission - capture, e.g.
+         ! inelastic) are a background of the total, as purr, for both
+         ! methods (DLA, IAEA, 11 Dec 2026; etox 12 Dec 2026: no
+         ! background at all in NJOY2016)
          bkgz(1)=sb(ie,1)-sb(ie,2)-sb(ie,3)-sb(ie,4)
          if (bkgz(1).lt.1.e-6_kr) bkgz(1)=0
-         bkgz(2)=0
-         bkgz(3)=0
-         bkgz(4)=0
-      else
-         bkgz(1)=0
          bkgz(2)=0
          bkgz(3)=0
          bkgz(4)=0
@@ -971,9 +1029,15 @@ contains
    if (mtx(ix).gt.18) kx=ix-1
    if (mth.lt.mtx(ix)) go to 120
    if (mth.eq.mtx(ix)) go to 130
-   do ie=1,nunr
-      sb(ie,kx)=0
-   enddo
+   ! reaction absent: zero background; not for mt19, which shares the
+   ! fission slot with mt18: when mt19 was absent (mt18 only, e.g.
+   ! ENDF/B-VIII.1 Pu-241, U-235) the mt18 values were erased
+   ! (DLA, IAEA, 11 Dec 2026)
+   if (mtx(ix).ne.19) then
+      do ie=1,nunr
+         sb(ie,kx)=0
+      enddo
+   endif
    go to 160
   120 continue
    call tosend(nendf,0,0,scr)
@@ -1005,12 +1069,102 @@ contains
    return
    end subroutine rdunf3
 
+   subroutine ulssf1(eunr,sb,nunr,scr)
+   !--------------------------------------------------------------------
+   ! LSSF=1, both methods: check of the file-3 total against its
+   ! components on the unresolved grid, as purr (rdf3un) (DLA, IAEA,
+   ! 12 Dec 2026).  The other reactions (total - elastic - fission -
+   ! capture) are a background of the total only where a competitive
+   ! reaction is open: a reaction of file 3 other than 1, 2, 3, 18, 19,
+   ! 102 with threshold below the top of the unresolved range, and
+   ! from the first energy where the other reactions are positive.
+   ! Elsewhere the total is set to the sum of its components (as the
+   ! total reconstructed by reconr in the pendf tape, to whose file 3
+   ! the self-shielding factors are applied) and a message is given
+   ! (evaluation issue: e.g. ENDF/B-VIII.1 Pu-240 at 30-40 keV, below
+   ! the inelastic threshold, total above its components by 0.4 b).
+   ! A total below its components is also reported.
+   !--------------------------------------------------------------------
+   use util ! provides mess
+   use endf ! provides contio,gety1,findf
+   ! externals
+   integer::nunr
+   real(kr)::eunr(nunr),sb(nunr,4),scr(*)
+   ! internals
+   integer::nb,nw,idis,ie,icx,ncomp
+   real(kr)::e,enext,y,sigx,total,ecomp
+   character(60)::strng1,strng2
+   real(kr),parameter::up=1.00001e0_kr
+   real(kr),parameter::small=1.e-5_kr
+   real(kr),parameter::tol=1.e-6_kr
+
+   !--competitive reactions: thresholds of file 3 (same reactions as
+   !--purr: not the redundant sums, not 18, 19, 102)
+   ncomp=0
+   call findf(matd,3,1,nendf)
+   call contio(nendf,0,0,scr,nb,nw)
+   do while (mfh.eq.3.and.mth.le.891)
+      if (mth.ge.4.and.mth.ne.18.and.mth.ne.19.and.mth.ne.102.and.&
+        ((mth.lt.6).or.(mth.gt.10.and.mth.lt.12).or.&
+        (mth.gt.15.and.mth.lt.43).or.(mth.gt.43.and.mth.lt.46).or.&
+        (mth.gt.49.and.mth.lt.92).or.(mth.gt.100.and.mth.lt.110).or.&
+        (mth.gt.110.and.mth.lt.118).or.(mth.gt.150.and.mth.le.200).or.&
+        mth.ge.600)) then
+         ! threshold: first energy of the reaction
+         e=0
+         call gety1(e,enext,idis,y,nendf,scr)
+         if (up*enext.lt.eunr(nunr)) ncomp=ncomp+1
+      endif
+      call tosend(nendf,0,0,scr)
+      call contio(nendf,0,0,scr,nb,nw)
+   enddo
+
+   !--first energy with other reactions
+   icx=0
+   do ie=1,nunr
+      sigx=sb(ie,1)-sb(ie,2)-sb(ie,3)-sb(ie,4)
+      if (icx.eq.0.and.sigx.gt.small) icx=ie
+   enddo
+   ecomp=eunr(nunr)*2
+   if (icx.gt.0) ecomp=eunr(icx)
+
+   !--total against its components
+   do ie=1,nunr
+      total=sb(ie,1)
+      sigx=sb(ie,1)-sb(ie,2)-sb(ie,3)-sb(ie,4)
+      if (sigx.gt.tol*total) then
+         if (ncomp.eq.0) then
+            write(strng1,'(''total xs greater than its components at e=''&
+              &,1p,e12.4)') eunr(ie)
+            write(strng2,'(''check evaluation file'')')
+            call mess('unresr',strng1,strng2)
+            sb(ie,1)=total-sigx
+         else if (eunr(ie).lt.ecomp) then
+            write(strng1,'(''total xs greater than its components at e=''&
+              &,1p,e12.4)') eunr(ie)
+            write(strng2,'(''check evaluation file below competition'')')
+            call mess('unresr',strng1,strng2)
+            sb(ie,1)=total-sigx
+         endif
+      else
+         if (sigx.lt.-tol*total) then
+            write(strng1,'(''total xs less than its components at e=''&
+              &,1p,e12.4)') eunr(ie)
+            write(strng2,'(''check evaluation file'')')
+            call mess('unresr',strng1,strng2)
+         endif
+         sb(ie,1)=total-sigx
+      endif
+   enddo
+   return
+   end subroutine ulssf1
+
    subroutine unresl(ee,tt,sig0,nsig0,sigbkg,sigu,arry)
    !--------------------------------------------------------------------
    ! Computes effective cross-sections in the
    ! unresolved region using the etox method.
    !--------------------------------------------------------------------
-   use physics ! provides pi,bk,amassn,amu,hbar,ev
+   use physics ! provides pi,bk,amassn,pmu,hbar,ev
    use util    ! provides error
    use endf    ! provides terpa
    ! externals
@@ -1455,6 +1609,8 @@ contains
    ! grows again (single-level totals below zero dominate the
    ! transform) the integral stops at its minimum (equivalent floor)
    ! and the point is counted (message at the end).
+   ! With smin (floor of the total, as purr; DLA, IAEA, 11 Dec 2026)
+   ! the averages are those of the floored total (ulflr): no cut.
    ! Output as unresl: total, elastic, fission, capture and
    ! current-weighted total for each sigma0.
    !-------------------------------------------------------------------
@@ -1471,6 +1627,8 @@ contains
    integer::j0
    real(kr)::tg(lnt),lt(lnt),pel(lnt),pfi(lnt),pca(lnt),pcx(lnt)
    real(kr)::g0(lnt),ptot(lnt)
+   logical::lflr
+   real(kr)::sref,bmin,r0,rate,gt,gt2,px(lnt,4),lts(lnt),pmu(4,lnt),pfl(6)
    real(kr)::ls(lnt),ael(lnt),afi(lnt),aca(lnt),acx(lnt)
    real(kr),parameter::zero=0
    real(kr),parameter::tsml=1.e-6_kr
@@ -1533,6 +1691,31 @@ contains
       ptot(i)=pel(i)+pfi(i)+pca(i)+pcx(i)
    enddo
 
+   !--floor of the total (input smin, as purr): reference value
+   !--min(sigma_t,inf, sigma_pot), sigma_t,inf the mean of the total
+   !--(t=0) (DLA, IAEA, 11 Dec 2026)
+   lflr=.false.
+   if (smin.ne.zero) then
+      sref=min(ptot(1),spot)
+      if (smin.gt.zero) then
+         bmin=smin*sref
+      else
+         bmin=-smin
+         if (bmin.gt.fmaxr*sref) then
+            bmin=fmaxr*sref
+            call uflag(nsmr,esmr,e)
+         endif
+      endif
+      do i=1,ntl
+         px(i,1)=pel(i)
+         px(i,2)=pfi(i)
+         px(i,3)=pca(i)
+         px(i,4)=pcx(i)
+      enddo
+      call ulflr(bmin,tg,lt,px,ptot,lflr,lts,pmu,pfl)
+      if (lflr) call uflag(nflr,eflr,e)
+   endif
+
    !--single-level totals below zero present in the model at this
    !--energy: -ln T(t) has a maximum on the t grid (T grows again).
    !--Message only: they are left out (cut) only where they dominate
@@ -1547,6 +1730,64 @@ contains
    !--t integrals for each sigma0
    do is=1,nsig0
       s=sig0(is)
+      ! first interval [0,t1]: integrand at t=0 times exp(-s0 t)
+      if (s*tg(1).gt.tsml) then
+         h=(1-exp(-s*tg(1)))/s
+         h2=(1-exp(-s*tg(1))*(1+s*tg(1)))/(s*s)
+      else
+         h=tg(1)
+         h2=tg(1)**2/2
+      endif
+      if (lflr) then
+         ! floor: the part of the total above bmin from the truncated
+         ! transform Ts(t)=<exp(-t sigt), sigt>=bmin>, the conditional
+         ! means of the partials pmu; the part below bmin at sigt=bmin
+         ! (the elastic takes bmin-sigt); no cut, Ts(t) decays at least
+         ! as exp(-bmin t) (DLA, IAEA, 11 Dec 2026)
+         do i=1,ntl
+            g0(i)=exp(min(lts(i)-s*tg(i),700.e0_kr))
+         enddo
+         ! first interval with the means at t1, tail beyond tmax as
+         ! exp(-(bmin+s0) t) with the means at tmax
+         r0=exp(lts(1))
+         rate=bmin+s
+         gt=g0(ntl)/rate
+         gt2=g0(ntl)*(tg(ntl)/rate+1/rate**2)
+         f=h*r0+gt
+         f2=h2*r0+gt2
+         fel=h*r0*pmu(1,1)+gt*pmu(1,ntl)
+         ffi=h*r0*pmu(2,1)+gt*pmu(2,ntl)
+         fca=h*r0*pmu(3,1)+gt*pmu(3,ntl)
+         fcx=h*r0*pmu(4,1)+gt*pmu(4,ntl)
+         ft2=h2*r0*sum(pmu(1:4,1))+gt2*sum(pmu(1:4,ntl))
+         do i=2,ntl
+            h=(tg(i)-tg(i-1))/2
+            f=f+h*(g0(i)+g0(i-1))
+            fel=fel+h*(pmu(1,i)*g0(i)+pmu(1,i-1)*g0(i-1))
+            ffi=ffi+h*(pmu(2,i)*g0(i)+pmu(2,i-1)*g0(i-1))
+            fca=fca+h*(pmu(3,i)*g0(i)+pmu(3,i-1)*g0(i-1))
+            fcx=fcx+h*(pmu(4,i)*g0(i)+pmu(4,i-1)*g0(i-1))
+            f2=f2+h*(tg(i)*g0(i)+tg(i-1)*g0(i-1))
+            ft2=ft2+h*(tg(i)*sum(pmu(1:4,i))*g0(i)&
+              +tg(i-1)*sum(pmu(1:4,i-1))*g0(i-1))
+         enddo
+         ! part below bmin: probability pfl(1), means of the partials
+         ! pfl(2:5) and of the total pfl(6) there
+         w=1/(bmin+s)
+         f=f+pfl(1)*w
+         f2=f2+pfl(1)*w*w
+         fel=fel+(pfl(2)+bmin*pfl(1)-pfl(6))*w
+         ffi=ffi+pfl(3)*w
+         fca=fca+pfl(4)*w
+         fcx=fcx+pfl(5)*w
+         ft2=ft2+bmin*pfl(1)*w*w
+         sigu(1,is)=(fel+ffi+fca+fcx)/f
+         sigu(2,is)=fel/f
+         sigu(3,is)=ffi/f
+         sigu(4,is)=fca/f
+         sigu(5,is)=ft2/f2
+         cycle
+      endif
       do i=1,ntl
          g0(i)=exp(min(-lt(i)-s*tg(i),700.e0_kr))
       enddo
@@ -1567,14 +1808,6 @@ contains
             exit
          endif
       enddo
-      ! first interval [0,t1]: integrand at t=0 times exp(-s0 t)
-      if (s*tg(1).gt.tsml) then
-         h=(1-exp(-s*tg(1)))/s
-         h2=(1-exp(-s*tg(1))*(1+s*tg(1)))/(s*s)
-      else
-         h=tg(1)
-         h2=tg(1)**2/2
-      endif
       f=h
       fel=h*pel(1)
       ffi=h*pfi(1)
@@ -1634,6 +1867,163 @@ contains
    enddo
    return
    end subroutine ulapl
+
+   subroutine ulflr(bmin,tg,lt,px,ptot,lflr,lts,pmu,pfl)
+   !-------------------------------------------------------------------
+   ! Floor bmin (barns) of the total cross section in the Laplace
+   ! method, as purr with smin (DLA, IAEA, 11 Dec 2026).
+   ! The energies with sigt<bmin are those whose saddle point is
+   ! beyond ts, m(ts)=bmin, m(t)=-d ln T/dt the tilted mean of the
+   ! total.  Beyond ts the transform is dominated by the single-level
+   ! totals below zero and is not used: the distribution tilted at ts
+   ! is taken as a gaussian N(bmin,V), V=-dm/dt at ts.  With a=ts-t,
+   !   L(t)  = <exp(-t sigt), sigt<bmin>
+   !         = T(ts) exp(a bmin+a^2 V/2) Phi(-a sqrt(V))
+   !   Ts(t) = <exp(-t sigt), sigt>=bmin>
+   !         = T(t)-L(t) for t<ts (T exact there)
+   !         = T(ts) exp(a bmin+a^2 V/2) Phi(a sqrt(V)) for t>=ts.
+   ! The partials are linear in sigt around bmin (slopes dpx/dm at ts),
+   ! so that their conditional means follow from the mean shift of the
+   ! truncated gaussian.  Checked against a ladder Monte Carlo with
+   ! the same floor (Nd-143, Nd-144, Sm-150, La-139, U-238, Fe-58):
+   ! factors within 1-3% where the cut was off by 10-60%.
+   ! Output: lflr (the floor acts at this energy: m(t)<bmin on the t
+   ! grid), log Ts on the t grid (lts), conditional means of the
+   ! partials above bmin (pmu), and below bmin the probability (pfl(1)),
+   ! the means times it of the partials (pfl(2:5)) and of the total
+   ! (pfl(6)).
+   !-------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   logical::lflr
+   real(kr)::bmin,tg(*),lt(*),px(lnt,4),ptot(*),lts(*),pmu(4,*),pfl(6)
+   ! internals
+   integer::i,i1,j,x
+   real(kr)::dl,u,ts,lts0,v0,v1,vs,sv,dm0,dm1,dms,a,z,lg,r,d,pn
+   real(kr)::pxs(4),cx(4)
+   real(kr),parameter::vsml=1.e-300_kr
+
+   !--first point of the t grid with m(t)<bmin
+   lflr=.false.
+   i1=0
+   do i=1,ntl
+      if (ptot(i).lt.bmin) then
+         i1=i
+         exit
+      endif
+   enddo
+   if (i1.le.1) return
+   lflr=.true.
+
+   !--saddle point ts, linear in ln t; values there
+   ! uniform step in ln t of the geometric grid
+   dl=log(2.e0_kr)/lpo
+   u=(ptot(i1-1)-bmin)/(ptot(i1-1)-ptot(i1))
+   ts=tg(i1-1)*(tg(i1)/tg(i1-1))**u
+   lts0=-(lt(i1-1)+u*(lt(i1)-lt(i1-1)))
+   ! dm/d ln t at the two points, V=-dm/dt (log interpolation)
+   dm0=uderl(ptot,i1-1,dl)
+   dm1=uderl(ptot,i1,dl)
+   v0=max(-dm0/tg(i1-1),vsml)
+   v1=max(-dm1/tg(i1),vsml)
+   vs=exp(log(v0)+u*(log(v1)-log(v0)))
+   sv=sqrt(vs)
+   dms=dm0+u*(dm1-dm0)
+   ! partials at ts and their slopes dpx/dm
+   do x=1,4
+      pxs(x)=px(i1-1,x)+u*(px(i1,x)-px(i1-1,x))
+      cx(x)=0
+      if (dms.ne.0) cx(x)=(uderl(px(1,x),i1-1,dl)&
+        +u*(uderl(px(1,x),i1,dl)-uderl(px(1,x),i1-1,dl)))/dms
+   enddo
+
+   !--truncated transform and conditional means on the t grid
+   do j=1,ntl
+      a=ts-tg(j)
+      z=a*sv
+      lg=lts0+a*bmin+a*a*vs/2
+      if (tg(j).lt.ts) then
+         ! below ts: Ts=T-L; mean shift of sigt below bmin
+         r=exp(min(lg+ulogn(-z)+lt(j),0.e0_kr))
+         d=a*vs-sv*exp(ulogp(-z)-ulogn(-z))
+         lts(j)=-lt(j)+log(max(1-r,vsml))
+         do x=1,4
+            pmu(x,j)=(px(j,x)-r*(pxs(x)+cx(x)*d))/max(1-r,1.e-10_kr)
+         enddo
+      else
+         ! above ts: gaussian form; mean shift of sigt above bmin
+         lts(j)=lg+ulogn(z)
+         d=a*vs+sv*exp(ulogp(z)-ulogn(z))
+         do x=1,4
+            pmu(x,j)=pxs(x)+cx(x)*d
+         enddo
+      endif
+   enddo
+
+   !--below bmin (t=0): probability and means times it
+   a=ts
+   z=a*sv
+   pn=exp(lts0+a*bmin+a*a*vs/2+ulogn(-z))
+   d=a*vs-sv*exp(ulogp(-z)-ulogn(-z))
+   pfl(1)=pn
+   do x=1,4
+      pfl(1+x)=pn*(pxs(x)+cx(x)*d)
+   enddo
+   pfl(6)=pn*(bmin+d)
+   return
+   end subroutine ulflr
+
+   real(kr) function uderl(y,i,dl)
+   !-------------------------------------------------------------------
+   ! Derivative of y in ln t at point i of the geometric t grid (step
+   ! dl): central differences, one-sided at the ends (DLA, IAEA,
+   ! 11 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::i
+   real(kr)::y(*),dl
+
+   if (i.eq.1) then
+      uderl=(y(2)-y(1))/dl
+   else if (i.eq.ntl) then
+      uderl=(y(ntl)-y(ntl-1))/dl
+   else
+      uderl=(y(i+1)-y(i-1))/(2*dl)
+   endif
+   return
+   end function uderl
+
+   real(kr) function ulogn(z)
+   !-------------------------------------------------------------------
+   ! Logarithm of the standard normal distribution function Phi(z),
+   ! without underflow for large negative z (DLA, IAEA, 11 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::z
+   ! internals
+   real(kr)::x
+
+   x=-z/sqrt(2.e0_kr)
+   if (x.gt.0) then
+      ! erfc(x)=erfc_scaled(x)*exp(-x**2)
+      ulogn=log(erfc_scaled(x)/2)-x*x
+   else
+      ulogn=log(erfc(x)/2)
+   endif
+   return
+   end function ulogn
+
+   real(kr) function ulogp(z)
+   !-------------------------------------------------------------------
+   ! Logarithm of the standard normal density (DLA, IAEA, 11 Dec 2026).
+   !-------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   real(kr)::z
+
+   ulogp=-z*z/2-log(2*pi)/2
+   return
+   end function ulogp
 
    subroutine useqt(p,tg,ls,pel,pfi,pca,pcx,srmin)
    !-------------------------------------------------------------------
@@ -2421,8 +2811,26 @@ contains
    if (nnsl.gt.0) then
       write(strng1,'(i6,'' e with slbw totals < 0 present, T='',&
         &1p,e9.2)') nnsl,temz
-      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (not floored)'')')&
-        ensl(1),ensl(2)
+      if (smin.eq.0) then
+         write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,&
+           &'' (not floored)'')') ensl(1),ensl(2)
+      else
+         write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,&
+           &'' (floor smin)'')') ensl(1),ensl(2)
+      endif
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nflr.gt.0) then
+      write(strng1,'(i6,'' e with the total floored (smin), T='',&
+        &1p,e9.2)') nflr,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') eflr(1),eflr(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nsmr.gt.0) then
+      write(strng1,'(i6,'' e with smin reduced, T='',1p,e9.2)')&
+        nsmr,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,&
+        &'' (limit sigma_ref/10)'')') esmr(1),esmr(2)
       call mess('unresr',strng1,strng2)
    endif
    if (ncut.gt.0) then
