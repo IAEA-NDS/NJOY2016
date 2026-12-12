@@ -1,6 +1,23 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 20 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 20Dec26. UNRESR
+ETOX, LSSF=1: File 3 backgrounds as PURR (NJOY2016 issue).
+
+  - UNRESR iurm=0 (ETOX), LSSF=1: in NJOY2016 File 3 was not read and no background was used, so that the total
+    left out the other reactions of the nuclide (total - elastic - fission - capture, e.g. inelastic above its
+    threshold within the unresolved range), which ETOX includes with LSSF=0 (File 3 total as background). Now
+    ETOX takes the File 3 backgrounds as PURR and the Laplace method: elastic, fission and capture none, the other
+    reactions as background of the total where a competitive reaction is open, with the check of the File 3 total
+    against its components of vers 19Dec26. ENDF/B-VIII.1 U-238 at 150 keV: infinitely-dilute total in MT152
+    10.60 -> 11.42 b (PURR 11.42 b), factor of the total at 1 b 0.9790 -> 0.9827 (PURR 0.9799). Evaluations with
+    LSSF=1 and a competitive reaction open in the unresolved range: FENDL-3.2d 40, ENDF/B-VIII.1 136; below the
+    thresholds the results are unchanged. ETOX and the Laplace method now use the File 3 data in the same way.
+  - Test 47 (Pu-239, ETOX, LSSF=1, inelastic threshold within the unresolved range) reference tape 55 updated
+    (group values at sigma0 = 1 b, below 0.4 %); the other tests are unchanged.
+  - Manual: Section 4.5 (differences between ETOX and the Laplace method) updated.
+
 ## NJOY2016.80+ (IAEA-NDS, 19 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 19Dec26. UNRESR
 Laplace method, LSSF=1: File 3 total checked against its components, as in PURR.

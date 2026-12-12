@@ -160,7 +160,7 @@ contains
    ! (overlapping resonances: the etox method, which assumes isolated
    ! resonances, is not reliable at small sigma0; use purr);
    ! parameters outside their grid; negative or nan values.
-   ! lssf=1, iurm=1 (DLA, IAEA, 12 Dec 2026): file-3 total against its
+   ! lssf=1, both methods (DLA, IAEA, 12 Dec 2026): file-3 total against its
    ! components, as purr: where no competitive reaction is open, a
    ! total above its components is set to their sum (as in the pendf
    ! tape) with the message "total xs greater than its components
@@ -353,15 +353,17 @@ contains
    allocate(arry(maxarry))
    call rdunf2(eunr,scr,arry,maxarry)
    if (nunr.eq.0) go to 350
-   ! lssf=1: file 3 read also for the Laplace method, whose total takes
-   ! the file-3 cross section of the other reactions as background, as
-   ! purr (DLA, IAEA, 11 Dec 2026)
-   if (lssf.gt.0.and.iurm.eq.0) go to 130
+   ! lssf=1: file 3 read also, for both methods: the total takes the
+   ! file-3 cross section of the other reactions as background, as purr
+   ! (DLA, IAEA, 11 Dec 2026); in NJOY2016 file 3 was skipped and etox
+   ! took no background at all with lssf=1, leaving out of the total the
+   ! other reactions (e.g. inelastic), which it keeps with lssf=0
+   ! (DLA, IAEA, 12 Dec 2026)
    call findf(matd,3,1,nendf)
    allocate(sb(nunr,4))
    call rdunf3(eunr,sb,nunr,scr)
-   ! lssf=1: file 3 total against its components, as purr (DLA, IAEA,
-   ! 12 Dec 2026)
+   ! lssf=1: file 3 total against its components, as purr, for both
+   ! methods (DLA, IAEA, 12 Dec 2026)
    if (lssf.gt.0) call ulssf1(eunr,sb,nunr,scr)
   130 continue
    nb=12+nsigz+nunr*(1+5*nsigz)
@@ -407,18 +409,14 @@ contains
          bkgz(2)=sb(ie,2)
          bkgz(3)=sb(ie,3)
          bkgz(4)=sb(ie,4)
-      else if (iurm.ge.1) then
-         ! lssf=1, Laplace method: file 3 is the entire dilute cross
-         ! section; the other reactions (total - elastic - fission -
-         ! capture, e.g. inelastic) are a background of the total, as
-         ! purr (DLA, IAEA, 11 Dec 2026)
+      else
+         ! lssf=1: file 3 is the entire dilute cross section; the other
+         ! reactions (total - elastic - fission - capture, e.g.
+         ! inelastic) are a background of the total, as purr, for both
+         ! methods (DLA, IAEA, 11 Dec 2026; etox 12 Dec 2026: no
+         ! background at all in NJOY2016)
          bkgz(1)=sb(ie,1)-sb(ie,2)-sb(ie,3)-sb(ie,4)
          if (bkgz(1).lt.1.e-6_kr) bkgz(1)=0
-         bkgz(2)=0
-         bkgz(3)=0
-         bkgz(4)=0
-      else
-         bkgz(1)=0
          bkgz(2)=0
          bkgz(3)=0
          bkgz(4)=0
@@ -1073,7 +1071,7 @@ contains
 
    subroutine ulssf1(eunr,sb,nunr,scr)
    !--------------------------------------------------------------------
-   ! LSSF=1, Laplace method: check of the file-3 total against its
+   ! LSSF=1, both methods: check of the file-3 total against its
    ! components on the unresolved grid, as purr (rdf3un) (DLA, IAEA,
    ! 12 Dec 2026).  The other reactions (total - elastic - fission -
    ! capture) are a background of the total only where a competitive
