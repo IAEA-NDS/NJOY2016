@@ -1,6 +1,23 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 19 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 19Dec26. UNRESR
+Laplace method, LSSF=1: File 3 total checked against its components, as in PURR.
+
+  - UNRESR iurm=1, LSSF=1: the File 3 total is checked against its components (elastic, fission, capture) on the
+    unresolved grid as in PURR (rdf3un). Where no competitive reaction is open (no File 3 reaction other than 1, 2,
+    3, 18, 19, 102 with threshold below the top of the unresolved range, or below the first energy where the other
+    reactions are positive), a total above its components is set to their sum, as the total reconstructed by
+    RECONR in the PENDF tape to whose File 3 the self-shielding factors are applied, with the PURR message "total
+    xs greater than its components ... check evaluation file" (evaluation issue); a total below its components is
+    reported. Before, the excess was a background of the total. Evaluations concerned: ENDF/B-VIII.1 21,
+    FENDL-3.2d 4. ENDF/B-VIII.1 Pu-240 at 40 keV: total 0.4 b above its components below the inelastic threshold,
+    infinitely-dilute total 13.33 -> 12.90 b (PURR 12.90 b); Lu-176: MF3/MT2 1.9182 b at 200 eV (MT1 54.082 b =
+    19.18 + 34.90 b), infinitely-dilute total at 250 eV 58.4 -> 49.1 b (PURR 49.1 b). ETOX (iurm=0) is unchanged.
+  - Test 90 reference tape updated (Fe-58, ENDF/B-VIII.0, below the competition at 500-600 keV: last digits);
+    the other tests are unchanged.
+
 ## NJOY2016.80+ (IAEA-NDS, 18 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 18Dec26. UNRESR
 Laplace method: floor of the total cross section, as in PURR.

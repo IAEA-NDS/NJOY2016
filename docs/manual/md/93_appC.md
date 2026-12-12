@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(18Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(19Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -214,6 +214,11 @@ This appendix reproduces the input instructions written as comments at the begin
  (overlapping resonances: the etox method, which assumes isolated
  resonances, is not reliable at small sigma0; use purr);
  parameters outside their grid; negative or nan values.
+ lssf=1, iurm=1 (DLA, IAEA, 12 Dec 2026): file-3 total against its
+ components, as purr: where no competitive reaction is open, a
+ total above its components is set to their sum (as in the pendf
+ tape) with the message "total xs greater than its components
+ ... check evaluation file"; a total below them is reported.
 
 --------------------------------------------------------------------
 ```

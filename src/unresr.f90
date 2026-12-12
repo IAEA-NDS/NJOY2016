@@ -160,6 +160,11 @@ contains
    ! (overlapping resonances: the etox method, which assumes isolated
    ! resonances, is not reliable at small sigma0; use purr);
    ! parameters outside their grid; negative or nan values.
+   ! lssf=1, iurm=1 (DLA, IAEA, 12 Dec 2026): file-3 total against its
+   ! components, as purr: where no competitive reaction is open, a
+   ! total above its components is set to their sum (as in the pendf
+   ! tape) with the message "total xs greater than its components
+   ! ... check evaluation file"; a total below them is reported.
    !
    !--------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso
@@ -355,6 +360,9 @@ contains
    call findf(matd,3,1,nendf)
    allocate(sb(nunr,4))
    call rdunf3(eunr,sb,nunr,scr)
+   ! lssf=1: file 3 total against its components, as purr (DLA, IAEA,
+   ! 12 Dec 2026)
+   if (lssf.gt.0) call ulssf1(eunr,sb,nunr,scr)
   130 continue
    nb=12+nsigz+nunr*(1+5*nsigz)
    allocate(b(nb))
@@ -1062,6 +1070,96 @@ contains
   170 continue
    return
    end subroutine rdunf3
+
+   subroutine ulssf1(eunr,sb,nunr,scr)
+   !--------------------------------------------------------------------
+   ! LSSF=1, Laplace method: check of the file-3 total against its
+   ! components on the unresolved grid, as purr (rdf3un) (DLA, IAEA,
+   ! 12 Dec 2026).  The other reactions (total - elastic - fission -
+   ! capture) are a background of the total only where a competitive
+   ! reaction is open: a reaction of file 3 other than 1, 2, 3, 18, 19,
+   ! 102 with threshold below the top of the unresolved range, and
+   ! from the first energy where the other reactions are positive.
+   ! Elsewhere the total is set to the sum of its components (as the
+   ! total reconstructed by reconr in the pendf tape, to whose file 3
+   ! the self-shielding factors are applied) and a message is given
+   ! (evaluation issue: e.g. ENDF/B-VIII.1 Pu-240 at 30-40 keV, below
+   ! the inelastic threshold, total above its components by 0.4 b).
+   ! A total below its components is also reported.
+   !--------------------------------------------------------------------
+   use util ! provides mess
+   use endf ! provides contio,gety1,findf
+   ! externals
+   integer::nunr
+   real(kr)::eunr(nunr),sb(nunr,4),scr(*)
+   ! internals
+   integer::nb,nw,idis,ie,icx,ncomp
+   real(kr)::e,enext,y,sigx,total,ecomp
+   character(60)::strng1,strng2
+   real(kr),parameter::up=1.00001e0_kr
+   real(kr),parameter::small=1.e-5_kr
+   real(kr),parameter::tol=1.e-6_kr
+
+   !--competitive reactions: thresholds of file 3 (same reactions as
+   !--purr: not the redundant sums, not 18, 19, 102)
+   ncomp=0
+   call findf(matd,3,1,nendf)
+   call contio(nendf,0,0,scr,nb,nw)
+   do while (mfh.eq.3.and.mth.le.891)
+      if (mth.ge.4.and.mth.ne.18.and.mth.ne.19.and.mth.ne.102.and.&
+        ((mth.lt.6).or.(mth.gt.10.and.mth.lt.12).or.&
+        (mth.gt.15.and.mth.lt.43).or.(mth.gt.43.and.mth.lt.46).or.&
+        (mth.gt.49.and.mth.lt.92).or.(mth.gt.100.and.mth.lt.110).or.&
+        (mth.gt.110.and.mth.lt.118).or.(mth.gt.150.and.mth.le.200).or.&
+        mth.ge.600)) then
+         ! threshold: first energy of the reaction
+         e=0
+         call gety1(e,enext,idis,y,nendf,scr)
+         if (up*enext.lt.eunr(nunr)) ncomp=ncomp+1
+      endif
+      call tosend(nendf,0,0,scr)
+      call contio(nendf,0,0,scr,nb,nw)
+   enddo
+
+   !--first energy with other reactions
+   icx=0
+   do ie=1,nunr
+      sigx=sb(ie,1)-sb(ie,2)-sb(ie,3)-sb(ie,4)
+      if (icx.eq.0.and.sigx.gt.small) icx=ie
+   enddo
+   ecomp=eunr(nunr)*2
+   if (icx.gt.0) ecomp=eunr(icx)
+
+   !--total against its components
+   do ie=1,nunr
+      total=sb(ie,1)
+      sigx=sb(ie,1)-sb(ie,2)-sb(ie,3)-sb(ie,4)
+      if (sigx.gt.tol*total) then
+         if (ncomp.eq.0) then
+            write(strng1,'(''total xs greater than its components at e=''&
+              &,1p,e12.4)') eunr(ie)
+            write(strng2,'(''check evaluation file'')')
+            call mess('unresr',strng1,strng2)
+            sb(ie,1)=total-sigx
+         else if (eunr(ie).lt.ecomp) then
+            write(strng1,'(''total xs greater than its components at e=''&
+              &,1p,e12.4)') eunr(ie)
+            write(strng2,'(''check evaluation file below competition'')')
+            call mess('unresr',strng1,strng2)
+            sb(ie,1)=total-sigx
+         endif
+      else
+         if (sigx.lt.-tol*total) then
+            write(strng1,'(''total xs less than its components at e=''&
+              &,1p,e12.4)') eunr(ie)
+            write(strng2,'(''check evaluation file'')')
+            call mess('unresr',strng1,strng2)
+         endif
+         sb(ie,1)=total-sigx
+      endif
+   enddo
+   return
+   end subroutine ulssf1
 
    subroutine unresl(ee,tt,sig0,nsig0,sigbkg,sigu,arry)
    !--------------------------------------------------------------------
