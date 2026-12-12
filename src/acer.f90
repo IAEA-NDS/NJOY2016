@@ -184,6 +184,15 @@ contains
    !               icpel=1 ENDF-102 interpolation law of p_ni (pchip
    !                       only where the law gives sigma_e<0)
    !             (DLA, IAEA, 23 Oct 2026)
+   !    no61     mf6/law=1 (cm, lang=1 or >=11) conversion option
+   !               no61=0 law 61 (default, as NJOY2016)
+   !               no61=1 law 67 in the laboratory for incident
+   !                      charged particles
+   !               no61=2 also for the charged-particle products
+   !                      of incident neutrons
+   !             (DLA, IAEA, 28 Nov 2026; mf6/law=6 that law 66 cannot
+   !             represent, two-step reactions or npsx outside 3-5, is
+   !             always written as law 67 in the laboratory)
    ! card 7
    !  type of thinning is determined by sign of thin(1)
    !  (pos. or zero/neg.=energy skip/integral fraction)
@@ -343,7 +352,8 @@ contains
       ismooth=1
       no7=1
       icpel=0
-      read(nsysi,*) newfor,iopp,ismooth,no7,icpel
+      no61=0
+      read(nsysi,*) newfor,iopp,ismooth,no7,icpel,no61
       write(nsyso,'(&
         &'' new formats .......................... '',i10/&
         &'' photon option ........................ '',i10/&
@@ -353,6 +363,9 @@ contains
       ! icpel echoed only when not default (DLA, IAEA, 23 Oct 2026)
       if (icpel.ne.0) write(nsyso,'(&
         &'' cp elastic option (icpel) ............ '',i10)') icpel
+      ! no61 echoed only when not default (DLA, IAEA, 28 Nov 2026)
+      if (no61.ne.0) write(nsyso,'(&
+        &'' law1 (cm) conversion option (no61) ... '',i10)') no61
       if (newfor.ne.0.and.newfor.ne.1) then
          call error('acer','illegal newfor.',' ')
       endif
@@ -371,6 +384,9 @@ contains
       if (icpel.ne.0.and.icpel.ne.1) then
          call error('acer','illegal icpel.',' ')
       endif
+      if (no61.lt.0.or.no61.gt.2) then
+         call error('acer','illegal no61.',' ')
+      endif
       if (iopp.eq.0) write(nsyso,&
         '(/'' photons will not be processed'')')
       if (ismooth.eq.0) write(nsyso,&
@@ -386,6 +402,13 @@ contains
         &'' charged-particle elastic (ltp>=12): ENDF-102 interpolation''/&
         &'' law of p_ni between the tabulated cosines (default icpel=0:''/&
         &'' monotone cubic of sigma_e/sigma_c)'')')
+      if (no61.eq.1) write(nsyso,'(/&
+        &'' mf6/law1 in the cm (lang=1 or >=11) will be written as law67''/&
+        &'' in the laboratory for incident charged particles (no61=1)'')')
+      if (no61.eq.2) write(nsyso,'(/&
+        &'' mf6/law1 in the cm (lang=1 or >=11) will be written as law67''/&
+        &'' in the laboratory for incident charged particles and for''/&
+        &'' the charged products of incident neutrons (no61=2)'')')
       mte=0
       z(1)=0
       z(2)=0

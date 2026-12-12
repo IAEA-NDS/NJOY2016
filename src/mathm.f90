@@ -6,6 +6,8 @@ module mathm
 
    !--Public routines
    public legndr,e1,gami,erfc
+   public eigsym  ! (DLA, IAEA, dlopezaldama@gmail.com, 1 Dec 2026)
+   public eigsyv,ncmcor  ! (DLA, IAEA, 8 Dec 2026)
 
 contains
 
@@ -1268,6 +1270,613 @@ contains
    d9lgic=a*alx-x+log(s/xpa)
    return
    end function d9lgic
+
+   subroutine eigsym(n,a,w,ier)
+   !--------------------------------------------------------------------
+   ! Eigenvalues w(1..n), ascending, of the real symmetric matrix a(n,n)
+   ! (lower triangle used; a is destroyed): Householder reduction to
+   ! tridiagonal form and implicit QL iterations (eigenvalues only).
+   ! ier=1 if the QL iterations did not converge (100 per eigenvalue;
+   ! 30 until 9 Dec 2026, too few for large matrices with clustered
+   ! eigenvalues, DLA, IAEA).
+   ! Added (DLA, IAEA, 1 Dec 2026) for the
+   ! covariance checks of errorr and covr (positive semi-definiteness).
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,ier
+   real(kr)::a(n,n),w(n)
+   ! internals
+   integer::i,j,k,l,m,iter
+   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b
+   real(kr),dimension(:),allocatable::e
+   real(kr),parameter::zero=0,one=1,two=2
+
+   ier=0
+   allocate(e(n))
+   e=0
+   !--householder reduction
+   do i=n,2,-1
+      l=i-1
+      h=0
+      scale=0
+      if (l.gt.1) then
+         do k=1,l
+            scale=scale+abs(a(i,k))
+         enddo
+         if (scale.eq.zero) then
+            e(i)=a(i,l)
+         else
+            do k=1,l
+               a(i,k)=a(i,k)/scale
+               h=h+a(i,k)**2
+            enddo
+            f=a(i,l)
+            g=-sign(sqrt(h),f)
+            e(i)=scale*g
+            h=h-f*g
+            a(i,l)=f-g
+            f=0
+            do j=1,l
+               g=0
+               do k=1,j
+                  g=g+a(j,k)*a(i,k)
+               enddo
+               do k=j+1,l
+                  g=g+a(k,j)*a(i,k)
+               enddo
+               e(j)=g/h
+               f=f+e(j)*a(i,j)
+            enddo
+            hh=f/(h+h)
+            do j=1,l
+               f=a(i,j)
+               g=e(j)-hh*f
+               e(j)=g
+               do k=1,j
+                  a(j,k)=a(j,k)-(f*e(k)+g*a(i,k))
+               enddo
+            enddo
+         endif
+      else
+         e(i)=a(i,l)
+      endif
+   enddo
+   do i=1,n
+      w(i)=a(i,i)
+   enddo
+   !--implicit ql iterations on the tridiagonal (w, e)
+   do i=2,n
+      e(i-1)=e(i)
+   enddo
+   e(n)=0
+   do l=1,n
+      iter=0
+      do
+         m=n
+         do k=l,n-1
+            dd=abs(w(k))+abs(w(k+1))
+            if (abs(e(k)).le.epsilon(one)*dd) then
+               m=k
+               exit
+            endif
+         enddo
+         if (m.eq.l) exit
+         iter=iter+1
+         if (iter.gt.100) then
+            ier=1
+            exit
+         endif
+         g=(w(l+1)-w(l))/(two*e(l))
+         r=hypot(g,one)
+         g=w(m)-w(l)+e(l)/(g+sign(r,g))
+         s=1
+         c=1
+         p=0
+         do i=m-1,l,-1
+            f=s*e(i)
+            b=c*e(i)
+            r=hypot(f,g)
+            e(i+1)=r
+            if (r.eq.zero) then
+               w(i+1)=w(i+1)-p
+               e(m)=0
+               exit
+            endif
+            s=f/r
+            c=g/r
+            g=w(i+1)-p
+            r=(w(i)-g)*s+two*c*b
+            p=s*r
+            w(i+1)=g+p
+            g=c*r-b
+         enddo
+         if (r.eq.zero.and.i.ge.l) cycle
+         w(l)=w(l)-p
+         e(l)=g
+         e(m)=0
+      enddo
+   enddo
+   deallocate(e)
+   !--ascending order (insertion sort)
+   do i=2,n
+      p=w(i)
+      j=i-1
+      do while (j.ge.1)
+         if (w(j).le.p) exit
+         w(j+1)=w(j)
+         j=j-1
+      enddo
+      w(j+1)=p
+   enddo
+   return
+   end subroutine eigsym
+
+   subroutine eigsyv(n,a,w,ier)
+   !--------------------------------------------------------------------
+   ! Eigenvalues w(1..n), ascending, and eigenvectors of the real
+   ! symmetric matrix a(n,n): on output the column j of a is the
+   ! normalized eigenvector of w(j).  Householder reduction to
+   ! tridiagonal form with the transformation accumulated, and
+   ! implicit QL iterations with the rotations applied to the vectors
+   ! (as eigsym, with the vectors).  ier=1 if the QL iterations did not
+   ! converge (100 per eigenvalue; 30 until 9 Dec 2026, DLA, IAEA).
+   ! Added (DLA, IAEA, 8 Dec 2026) for the nearest correlation matrix
+   ! (ncmcor) of the errorr regularization ireg=2.
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,ier
+   real(kr)::a(n,n),w(n)
+   ! internals
+   integer::i,j,k,l,m,iter,kmin
+   real(kr)::h,scale,f,g,hh,dd,r,s,c,p,b,t,tnorm
+   real(kr),dimension(:),allocatable::e,d,gv
+   real(kr),parameter::zero=0,one=1,two=2
+
+   ier=0
+   allocate(e(n),d(n))
+   e=0
+   d=0
+   !--householder reduction, transformation kept.  The algorithm of
+   !--eigsym with the indices of a exchanged (a is symmetric): it works
+   !--on the upper triangle, by columns (contiguous in memory), and
+   !--gives the transposed transformation, transposed at the end.
+   do i=n,2,-1
+      l=i-1
+      h=0
+      scale=0
+      if (l.gt.1) then
+         do k=1,l
+            scale=scale+abs(a(k,i))
+         enddo
+         if (scale.eq.zero) then
+            e(i)=a(l,i)
+         else
+            do k=1,l
+               a(k,i)=a(k,i)/scale
+               h=h+a(k,i)**2
+            enddo
+            f=a(l,i)
+            g=-sign(sqrt(h),f)
+            e(i)=scale*g
+            h=h-f*g
+            a(l,i)=f-g
+            f=0
+            do j=1,l
+               ! stored for the eigenvectors
+               a(i,j)=a(j,i)/h
+               g=0
+               do k=1,j
+                  g=g+a(k,j)*a(k,i)
+               enddo
+               do k=j+1,l
+                  g=g+a(j,k)*a(k,i)
+               enddo
+               e(j)=g/h
+               f=f+e(j)*a(j,i)
+            enddo
+            hh=f/(h+h)
+            do j=1,l
+               f=a(j,i)
+               g=e(j)-hh*f
+               e(j)=g
+               do k=1,j
+                  a(k,j)=a(k,j)-(f*e(k)+g*a(k,i))
+               enddo
+            enddo
+         endif
+      else
+         e(i)=a(l,i)
+      endif
+      d(i)=h
+   enddo
+   d(1)=0
+   e(1)=0
+   !--accumulate the (transposed) transformation in a
+   allocate(gv(n))
+   do i=1,n
+      l=i-1
+      if (d(i).ne.zero) then
+         ! gv(j) = sum_k a(k,i)*a(j,k), by columns k
+         do j=1,l
+            gv(j)=0
+         enddo
+         do k=1,l
+            t=a(k,i)
+            do j=1,l
+               gv(j)=gv(j)+t*a(j,k)
+            enddo
+         enddo
+         ! a(j,k) = a(j,k) - gv(j)*a(i,k), by columns k
+         do k=1,l
+            t=a(i,k)
+            do j=1,l
+               a(j,k)=a(j,k)-gv(j)*t
+            enddo
+         enddo
+      endif
+      d(i)=a(i,i)
+      a(i,i)=1
+      do j=1,l
+         a(j,i)=0
+         a(i,j)=0
+      enddo
+   enddo
+   deallocate(gv)
+   ! transpose: the columns of a are the transformation vectors
+   do j=1,n
+      do i=j+1,n
+         t=a(i,j)
+         a(i,j)=a(j,i)
+         a(j,i)=t
+      enddo
+   enddo
+   do i=1,n
+      w(i)=d(i)
+   enddo
+   !--implicit ql iterations on the tridiagonal (w, e), vectors in a
+   do i=2,n
+      e(i-1)=e(i)
+   enddo
+   e(n)=0
+   ! norm of the tridiagonal matrix: an off-diagonal element below
+   ! epsilon*tnorm is negligible also between small eigenvalues (the
+   ! relative test alone may not be met there, e.g. many eigenvalues
+   ! near the floor of ncmcor; DLA, IAEA, 9 Dec 2026)
+   tnorm=0
+   do i=1,n
+      tnorm=max(tnorm,abs(w(i))+abs(e(i)))
+   enddo
+   do l=1,n
+      iter=0
+      do
+         m=n
+         do k=l,n-1
+            dd=abs(w(k))+abs(w(k+1))
+            if (abs(e(k)).le.epsilon(one)*max(dd,tnorm)) then
+               m=k
+               exit
+            endif
+         enddo
+         if (m.eq.l) exit
+         iter=iter+1
+         if (iter.gt.100) then
+            ier=1
+            exit
+         endif
+         g=(w(l+1)-w(l))/(two*e(l))
+         r=hypot(g,one)
+         g=w(m)-w(l)+e(l)/(g+sign(r,g))
+         s=1
+         c=1
+         p=0
+         do i=m-1,l,-1
+            f=s*e(i)
+            b=c*e(i)
+            r=hypot(f,g)
+            e(i+1)=r
+            if (r.eq.zero) then
+               w(i+1)=w(i+1)-p
+               e(m)=0
+               exit
+            endif
+            s=f/r
+            c=g/r
+            g=w(i+1)-p
+            r=(w(i)-g)*s+two*c*b
+            p=s*r
+            w(i+1)=g+p
+            g=c*r-b
+            ! the same rotation on the eigenvectors
+            do k=1,n
+               f=a(k,i+1)
+               a(k,i+1)=s*a(k,i)+c*f
+               a(k,i)=c*a(k,i)-s*f
+            enddo
+         enddo
+         if (r.eq.zero.and.i.ge.l) cycle
+         w(l)=w(l)-p
+         e(l)=g
+         e(m)=0
+      enddo
+   enddo
+   deallocate(e,d)
+   !--ascending order (selection sort, columns of a swapped)
+   do i=1,n-1
+      kmin=i
+      do j=i+1,n
+         if (w(j).lt.w(kmin)) kmin=j
+      enddo
+      if (kmin.ne.i) then
+         p=w(i)
+         w(i)=w(kmin)
+         w(kmin)=p
+         do k=1,n
+            p=a(k,i)
+            a(k,i)=a(k,kmin)
+            a(k,kmin)=p
+         enddo
+      endif
+   enddo
+   return
+   end subroutine eigsyv
+
+   subroutine ncmcor(n,a,eta,tol,maxit,nit,dist,dmx,dsh,ier,iun)
+   !--------------------------------------------------------------------
+   ! Nearest correlation matrix (N. J. Higham, IMA J. Numer. Anal. 22
+   ! (2002) 329) with the zero entries kept: a(n,n), a symmetric
+   ! matrix with unit diagonal (a correlation matrix that is not
+   ! positive semi-definite), is replaced by the correlation matrix
+   ! nearest to it in the Frobenius norm whose eigenvalues are not
+   ! below eta (0 < eta < 1) and whose off-diagonal entries are zero
+   ! where those of a are zero (no correlation is created where the
+   ! data give none; the identity matrix satisfies both conditions).
+   ! Alternating projections with Dykstra's correction, on the matrices
+   ! with eigenvalues >= eta (eigenvalues below eta set to eta) and on
+   ! the matrices with unit diagonal and the zeros of a, written as the
+   ! fixed-point iteration r -> r + Pu(Ps(r)) - Ps(r) (r = y - ds) and
+   ! accelerated with Anderson mixing of depth mand (N. J. Higham and
+   ! N. Strabic, Numer. Algorithms 72 (2016) 1021), until the relative
+   ! change of y = Pu(Ps(r)) between two iterations is below tol (at
+   ! most maxit iterations).  The result is the last y (unit diagonal,
+   ! zeros of a); if its lowest eigenvalue is below eta (not fully
+   ! converged) it is shifted, y'=(y+dsh*I)/(1+dsh) with the lowest
+   ! eigenvalue of y' equal to eta, so it is always a valid
+   ! correlation matrix.
+   ! nit: iterations done; dist: Frobenius norm of the change of a;
+   ! dmx: largest change of an element of a; dsh: final shift (0 when
+   ! not needed); ier=1: not converged in maxit iterations; ier=2:
+   ! eigenvalue iterations not converged (eigsyv, eigsym).
+   ! Memory: (5+2*(mand+1)) matrices n*n.  Time: an eigen-decomposition
+   ! per iteration (order n**3); iun>0, n>=500: the time of the first iteration
+   ! and an estimate of the total are written on unit iun.
+   ! Added (DLA, IAEA, 8 Dec 2026) for errorr, ireg=2.
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,maxit,nit,ier,iun
+   real(kr)::a(n,n),eta,tol,dist,dmx,dsh
+   ! internals
+   integer,parameter::mand=3
+   integer::i,j,k,it,iev,nh,ih,jh,i1,i2,j1,j2,kk
+   real(kr)::dy,ny,t,sm,tc0,tc1
+   real(kr),dimension(:),allocatable::w
+   real(kr),dimension(:,:),allocatable::r,x,y,z,yo
+   real(kr),dimension(:,:,:),allocatable::rh,fh
+   logical,dimension(:,:),allocatable::zer
+   real(kr)::gm(mand,mand),gv(mand),gam(mand)
+   integer::ord(mand+1)
+   real(kr),parameter::zero=0,one=1
+
+   ier=0
+   nit=0
+   dsh=0
+   allocate(w(n),r(n,n),x(n,n),y(n,n),z(n,n),yo(n,n),zer(n,n))
+   allocate(rh(n,n,mand+1),fh(n,n,mand+1))
+   ! a made exactly symmetric (the projections assume it), then its
+   ! zero entries (kept)
+   do j=1,n
+      do i=j+1,n
+         t=(a(i,j)+a(j,i))/2
+         a(i,j)=t
+         a(j,i)=t
+      enddo
+   enddo
+   do j=1,n
+      do i=1,n
+         zer(i,j)=(i.ne.j.and.a(i,j).eq.zero)
+      enddo
+   enddo
+   r=a
+   yo=a
+   nh=0
+   ih=0
+   call cpu_time(tc0)
+   do it=1,maxit
+      nit=it
+      if (it.eq.2.and.iun.gt.0.and.n.ge.500) then
+         ! time of the first iteration and of maxit iterations
+         call cpu_time(tc1)
+         write(iun,'(/'' ncmcor:'',i6,'' rows, first iteration'',f9.1,&
+           &'' s; at most'',i5,'' iterations ('',f7.1,'' min)'')')&
+           n,tc1-tc0,maxit,(tc1-tc0)*maxit/60
+         flush(iun)
+      endif
+      !--x = Ps(r): eigenvalues below eta set to eta
+      z=r
+      call eigsyv(n,z,w,iev)
+      if (iev.ne.0) then
+         ier=2
+         if (iun.gt.0) write(iun,'('' ncmcor: eigenvalue iterations not'',&
+           &'' converged in iteration'',i5)') it
+      endif
+      do k=1,n
+         w(k)=max(w(k),eta)
+      enddo
+      x=0
+      do k=1,n
+         do j=1,n
+            t=w(k)*z(j,k)
+            do i=j,n
+               x(i,j)=x(i,j)+z(i,k)*t
+            enddo
+         enddo
+      enddo
+      do j=1,n
+         do i=j+1,n
+            x(j,i)=x(i,j)
+         enddo
+      enddo
+      !--y = Pu(x): unit diagonal and the zeros of a
+      dy=0
+      ny=0
+      do j=1,n
+         do i=1,n
+            t=x(i,j)
+            if (i.eq.j) t=1
+            if (zer(i,j)) t=0
+            y(i,j)=t
+            dy=dy+(t-yo(i,j))**2
+            ny=ny+t**2
+         enddo
+      enddo
+      yo=y
+      ! progress every 25 iterations (modified DLA, IAEA, 9 Dec 2026)
+      if (mod(it,25).eq.0.and.iun.gt.0.and.n.ge.500) then
+         call cpu_time(tc1)
+         write(iun,'('' ncmcor: iteration'',i5,'', relative change'',&
+           &1p,e9.2,'' (tolerance'',e9.2,''),'',0p,f8.1,'' min'')')&
+           it,sqrt(dy/ny),tol,(tc1-tc0)/60
+         flush(iun)
+      endif
+      if (sqrt(dy/ny).lt.tol) exit
+      if (it.eq.maxit) then
+         ier=max(ier,1)
+         exit
+      endif
+      !--history: r and f = g - r = y - x (circular, last mand+1)
+      ih=mod(ih,mand+1)+1
+      nh=min(nh+1,mand+1)
+      rh(:,:,ih)=r
+      fh(:,:,ih)=y-x
+      ! order of the stored iterates, oldest first
+      do jh=1,nh
+         ord(jh)=mod(ih-nh+jh-1+mand+1,mand+1)+1
+      enddo
+      !--next r: g = r + f, Anderson mixing when history exists
+      r=r+fh(:,:,ih)
+      if (nh.gt.1) then
+         kk=nh-1
+         ! normal equations of min |f - dF gam|, dF_j = f_(j+1) - f_j
+         do i1=1,kk
+            j1=ord(i1)
+            j2=ord(i1+1)
+            do i2=1,i1
+               sm=0
+               do j=1,n
+                  do i=1,n
+                     sm=sm+(fh(i,j,j2)-fh(i,j,j1))*&
+                       (fh(i,j,ord(i2+1))-fh(i,j,ord(i2)))
+                  enddo
+               enddo
+               gm(i1,i2)=sm
+               gm(i2,i1)=sm
+            enddo
+            sm=0
+            do j=1,n
+               do i=1,n
+                  sm=sm+(fh(i,j,j2)-fh(i,j,j1))*fh(i,j,ih)
+               enddo
+            enddo
+            gv(i1)=sm
+         enddo
+         call ncmsol(kk,gm,gv,gam)
+         ! r = g - sum gam_j dG_j, dG_j = (r+f)_(j+1) - (r+f)_j
+         do i1=1,kk
+            j1=ord(i1)
+            j2=ord(i1+1)
+            r=r-gam(i1)*(rh(:,:,j2)+fh(:,:,j2)-rh(:,:,j1)-fh(:,:,j1))
+         enddo
+      endif
+   enddo
+   !--lowest eigenvalue of y; shift if below eta (eigsyv: faster than
+   !--eigsym by columns, same convergence test; DLA, IAEA, 9 Dec 2026)
+   z=y
+   call eigsyv(n,z,w,iev)
+   if (iev.ne.0) then
+      ier=2
+      if (iun.gt.0) write(iun,'('' ncmcor: eigenvalue iterations not'',&
+        &'' converged in the final check'')')
+   endif
+   if (w(1).lt.eta) dsh=(eta-w(1))/(one-eta)
+   !--result and change of a
+   dist=0
+   dmx=0
+   do j=1,n
+      do i=1,n
+         t=y(i,j)/(one+dsh)
+         if (i.eq.j) t=1
+         dist=dist+(t-a(i,j))**2
+         dmx=max(dmx,abs(t-a(i,j)))
+         a(i,j)=t
+      enddo
+   enddo
+   dist=sqrt(dist)
+   deallocate(w,r,x,y,z,yo,zer,rh,fh)
+   return
+
+   contains
+
+   subroutine ncmsol(m,g,v,c)
+   ! small symmetric system g c = v (gauss elimination with partial
+   ! pivoting; a relative 1e-12 added to the diagonal against a
+   ! singular g)
+   integer::m
+   real(kr)::g(mand,mand),v(mand),c(mand)
+   real(kr)::b(mand,mand+1),tt,dmax
+   integer::p,q,l,ip
+   dmax=0
+   do p=1,m
+      dmax=max(dmax,abs(g(p,p)))
+   enddo
+   do p=1,m
+      do q=1,m
+         b(p,q)=g(p,q)
+      enddo
+      b(p,p)=b(p,p)+1.e-12_kr*dmax
+      b(p,m+1)=v(p)
+   enddo
+   do p=1,m
+      ip=p
+      do l=p+1,m
+         if (abs(b(l,p)).gt.abs(b(ip,p))) ip=l
+      enddo
+      if (ip.ne.p) then
+         do q=1,m+1
+            tt=b(p,q)
+            b(p,q)=b(ip,q)
+            b(ip,q)=tt
+         enddo
+      endif
+      if (b(p,p).eq.zero) then
+         c(1:m)=0
+         return
+      endif
+      do l=p+1,m
+         tt=b(l,p)/b(p,p)
+         do q=p,m+1
+            b(l,q)=b(l,q)-tt*b(p,q)
+         enddo
+      enddo
+   enddo
+   do p=m,1,-1
+      tt=b(p,m+1)
+      do q=p+1,m
+         tt=tt-b(p,q)*c(q)
+      enddo
+      c(p)=tt/b(p,p)
+   enddo
+   end subroutine ncmsol
+
+   end subroutine ncmcor
 
 end module mathm
 

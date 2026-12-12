@@ -1,6 +1,446 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 20 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 20Dec26. UNRESR
+ETOX, LSSF=1: File 3 backgrounds as PURR (NJOY2016 issue).
+
+  - UNRESR iurm=0 (ETOX), LSSF=1: in NJOY2016 File 3 was not read and no background was used, so that the total
+    left out the other reactions of the nuclide (total - elastic - fission - capture, e.g. inelastic above its
+    threshold within the unresolved range), which ETOX includes with LSSF=0 (File 3 total as background). Now
+    ETOX takes the File 3 backgrounds as PURR and the Laplace method: elastic, fission and capture none, the other
+    reactions as background of the total where a competitive reaction is open, with the check of the File 3 total
+    against its components of vers 19Dec26. ENDF/B-VIII.1 U-238 at 150 keV: infinitely-dilute total in MT152
+    10.60 -> 11.42 b (PURR 11.42 b), factor of the total at 1 b 0.9790 -> 0.9827 (PURR 0.9799). Evaluations with
+    LSSF=1 and a competitive reaction open in the unresolved range: FENDL-3.2d 40, ENDF/B-VIII.1 136; below the
+    thresholds the results are unchanged. ETOX and the Laplace method now use the File 3 data in the same way.
+  - Test 47 (Pu-239, ETOX, LSSF=1, inelastic threshold within the unresolved range) reference tape 55 updated
+    (group values at sigma0 = 1 b, below 0.4 %); the other tests are unchanged.
+  - Manual: Section 4.5 (differences between ETOX and the Laplace method) updated.
+
+## NJOY2016.80+ (IAEA-NDS, 19 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 19Dec26. UNRESR
+Laplace method, LSSF=1: File 3 total checked against its components, as in PURR.
+
+  - UNRESR iurm=1, LSSF=1: the File 3 total is checked against its components (elastic, fission, capture) on the
+    unresolved grid as in PURR (rdf3un). Where no competitive reaction is open (no File 3 reaction other than 1, 2,
+    3, 18, 19, 102 with threshold below the top of the unresolved range, or below the first energy where the other
+    reactions are positive), a total above its components is set to their sum, as the total reconstructed by
+    RECONR in the PENDF tape to whose File 3 the self-shielding factors are applied, with the PURR message "total
+    xs greater than its components ... check evaluation file" (evaluation issue); a total below its components is
+    reported. Before, the excess was a background of the total. Evaluations concerned: ENDF/B-VIII.1 21,
+    FENDL-3.2d 4. ENDF/B-VIII.1 Pu-240 at 40 keV: total 0.4 b above its components below the inelastic threshold,
+    infinitely-dilute total 13.33 -> 12.90 b (PURR 12.90 b); Lu-176: MF3/MT2 1.9182 b at 200 eV (MT1 54.082 b =
+    19.18 + 34.90 b), infinitely-dilute total at 250 eV 58.4 -> 49.1 b (PURR 49.1 b). ETOX (iurm=0) is unchanged.
+  - Test 90 reference tape updated (Fe-58, ENDF/B-VIII.0, below the competition at 500-600 keV: last digits);
+    the other tests are unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 18 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 18Dec26. UNRESR
+Laplace method: floor of the total cross section, as in PURR.
+
+  - UNRESR: new optional entry `smin` (card 2, 6th value), used with iurm=1 only, default 0.02, with the
+    definition of PURR: >0 fraction of min(sigma_t,inf, sigma_pot) (at most 0.1), <0 |smin| barns (at most
+    min(sigma_t,inf, sigma_pot)/10), 0 no floor (the t integral is cut, as in vers 17Dec26). The part of the
+    distribution of the total below the floor is put at the floor and the difference is added to the elastic. It
+    is obtained from the saddle point ts of the transform (tilted mean of the total equal to the floor): the
+    transform is used only up to ts, where it is accurate; beyond ts the tilted distribution is taken as a gaussian
+    (closed form with the normal distribution function). No cost in computing time.
+  - Against a Monte Carlo ladder calculation with the same floor (ENDF/B-VIII.1 Nd-143, Nd-144, Sm-150, La-139,
+    U-238; ENDF/B-VIII.0 Fe-58), the factors of the total and capture at sigma0 = 1 and 0.1 b agree within 1-3 %,
+    where the cut differed by 10-60 % (Nd-144, 17 % of SLBW totals below zero at 12 keV: within 10 %). Against
+    PURR (64 ladders, 20 bins, smin=0.02), median differences of the factors of the total / capture at 1 b:
+    Nd-143 -1.0 / +0.1 %, Nd-144 +3.0 / +7.5 %, Sm-150 -4.0 / +3.1 %, Fe-58 -0.8 / -0.1 %.
+  - As in PURR, the floor also changes the infinitely-dilute values where SLBW totals below zero are present
+    (ENDF/B-VIII.0 Fe-58 at 350 keV: total 4.498 -> 4.554 b).
+  - Messages: energies where the floor acts, and where a barn value of smin was reduced.
+  - Test 90 reference tape updated (Laplace method with the default floor); the other tests are unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 17 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 17Dec26. UNRESR
+fixes found in the first library runs of the Laplace method (FENDL-3.2d and ENDF/B-VIII.1 neutrons).
+
+  - UNRESR iurm=1: the competitive width is part of the total width and fluctuates with its AMUX degrees of
+    freedom (Porter-Thomas nodes as for the fission width; 16 + 16 nodes when both are present); it is not used
+    when AMUX=0, as in PURR. The competitive cross section is not computed from the parameters and not added to
+    the total (ENDF-6: the competitive reaction is given in File 3; the File 3 background of the other reactions
+    is added as in ETOX). Before, the competitive width was fixed and its cross section was added. FENDL-3.2d
+    U-238 at 120 keV: infinitely-dilute capture 0.1233 -> 0.1569 b (PURR and ETOX 0.1569 b); at 80 keV the
+    factors of the total and capture agree with the Monte Carlo within 0.15 %. Materials with GX > 0 and AMUX > 0
+    are concerned. ETOX (iurm=0) is unchanged.
+  - UNRESR iurm=1, LSSF=1: File 3 is the entire dilute cross section and MT152 gives the self-shielding factors
+    with respect to it; the File 3 cross section of the other reactions (total - elastic - fission - capture, e.g.
+    inelastic) is now a background of the total, as in PURR (before, all backgrounds were zero, as in ETOX, and
+    the inelastic part was self-shielded with the resonances). FENDL-3.2d U-238 at 80 keV: infinitely-dilute total
+    12.775 b (PURR 12.775 b), factor of the total at 1 b 0.963 (PURR 0.966). ETOX (iurm=0) is unchanged.
+  - UNRESR iurm=1: GOE determinant every 8 points of the t grid, cubic in ln t in between, and at every point of
+    the intervals where that cubic departs from the straight line by more than 0.01 (factors within 0.05 % of the
+    determinant at every point); ENDF/B-VIII.1 Nd-143 2.1 times faster.
+  - UNRESR iurm=1: with a single sigma0 (1e10) the t grid could be empty and the run stopped (FENDL-3.2d Ne-21,
+    Ne-22); the grid now has at least 8 points.
+  - UNRESR (both methods): the last energy of the energy-dependent parameters may be below EH by the 7-digit
+    precision of the file (FENDL-3.2d La-138: 7.184429+4 eV, EH 7.184430+4 eV); it stopped with "energy dependent
+    data undefined" (also in NJOY2016); the end interval is used up to EH, as in PURR.
+  - UNRESR (both methods): the energy grid is densified (fixed grid of 78 energies where the evaluation spacing
+    exceeds a factor 1.26) up to 5 MeV, as PURR; it stopped at 1 MeV, so unresolved ranges above 1 MeV kept only
+    the energies of the evaluation (FENDL-3.2d Fe-58: 2 energies, now 13 as PURR). Evaluations with the
+    unresolved range above 1 MeV: FENDL-3.2d 4, ENDF/B-VIII.1 11, JEFF-4.0 11, JENDL-5 1.
+  - UNRESR (both methods): File 3 MT19 shares the fission background slot with MT18; when MT19 was absent the
+    MT18 values just read were set to zero (NJOY2016 issue). With LSSF=0 the fission background was lost (ETOX);
+    with LSSF=1 the Laplace "other" background of the total got the fission cross section (ENDF/B-VIII.1 Pu-241
+    at 300 eV: infinitely-dilute total 68.7 b instead of 44.9 b). Evaluations with an unresolved range, MT18 and
+    no MT19: FENDL-3.2d 3 (Th-232, U-235, U-238), ENDF/B-VIII.1 18 (Th, Pa, U, Np, Pu, Am).
+  - Test 90 reference tape updated; the other tests are unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 16 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 16Dec26. UNRESR
+Laplace method for the self-shielded cross sections.
+
+  - UNRESR: new optional entry `iurm` (card 2, 5th value). 0 (default): ETOX, as NJOY2016. 1: Laplace method: the
+    Bondarenko cross sections of MF2/MT152 (same quantities and layout) are computed from the exponential moments
+    <exp(-t sigma_t)> and <sigma_x exp(-t sigma_t)>, integrated over t with the weight exp(-sigma0 t), for the
+    ensemble of SLBW ladders defined by the average parameters (Doppler-broadened profiles, Porter-Thomas widths,
+    GOE level positions in each (l,J) sequence through the Fredholm determinant of the GOE kernel), without
+    sampling. 2, 3, 4: reserved for the Laplace method with probability bands (error, not yet implemented).
+  - Against a Monte Carlo ladder calculation of the same SLBW model (ENDF/B-VIII.1 U-235, U-238, Pu-239, Ta-181,
+    La-139, Nd-143, Tc-98; 17 energies, 293.6 and 1200 K), mean deviation of the self-shielding factors at sigma0
+    = 10, 1, 0.1 b: Laplace 0.25, 0.82, 1.9 %; PURR (smin=0.02) 0.33, 1.06, 1.7 %; ETOX 3.4, 6.9, 8.2 %.
+  - Where SLBW totals below zero dominate the t integral of a sigma0, the integral is cut at the minimum of its
+    integrand (equivalent floor); where they are present but do not dominate, they stay in the averages (no
+    floor, unlike PURR with smin). Messages give both kinds of points.
+  - Cost: 2-5 s per energy and temperature (U-238 1.8 s, U-235 3.3 s), two to six times more than PURR with 64
+    ladders.
+  - UNRESR, PURR: card 2 is read as one line closed with a slash, so that the new optional values (iurm, smin) are
+    read also from cards without a slash; before, such a card read the next card (test 76).
+  - Test 90 (Fe-58, ENDF/B-VIII.0 beta4): ETOX and the Laplace method. The other tests are unchanged.
+  - Manual: new chapter 4 (UNRESR); the following chapters are renumbered.
+
+## NJOY2016.80+ (IAEA-NDS, 15 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 15Dec26. UNRESR and
+PURR unresolved l=3 sequences.
+
+  - UNRESR, PURR: for l=3 (f-wave) sequences UNRESR used the l=2 penetrability and phase shift and PURR kept the
+    values of the previous sequence; the l=3 formulas of the ENDF-6 manual (Appendix D, eqs. D.12 and D.13) are now
+    used, and l above 3 stops with an error.  Only Fe-58 has l=3 unresolved sequences in the libraries scanned
+    (ENDF/B-VIII.0, ENDF/B-VIII.1, FENDL-3.2d, JEFF-4.0): ENDF/B-VIII.1 Fe-58 infinitely-dilute capture at 350 keV
+    0.0066 b instead of 0.0113 b (file 3: 0.0078 b), total 4.50 b instead of 4.57 b.
+  - Test 21 (Fe-58): MF2/MT152 and MT153 change; reference tape updated.  The other tests are unchanged.
+  - UNRESR, PURR (no change of results, same version): l=4 (g-wave) sequences are accepted, with the penetrability
+    and phase shift of the ENDF-6 manual, Appendix D (R-matrix formulas); the error is now given for l above 4.
+    No evaluated file with l=4 unresolved sequences is known; checked with a U-238 file whose l=2 sequence was
+    set to l=4 (UNRESR and PURR give the same change of the infinitely-dilute total as an independent ladder
+    calculation).
+
+## NJOY2016.80+ (IAEA-NDS, 14 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 14Dec26. UNRESR
+parameter interpolation and validity messages.
+
+  - UNRESR: the energy-dependent parameters (LRF=2) were always interpolated linearly (INT forced to 2); the INT
+    law of the evaluation is now used, as in PURR.  Only the energies added between the tabulated ones change: from
+    1e-6 (ENDF/B-VIII.1 Os-184) to 16% (ENDF/B-VIII.1 Hf-182 capture at 125-170 keV, Cs-134 9% at 12.5-17 keV);
+    UNRESR and PURR now give the same infinitely-dilute values there.  INT=5 is used by 179 files of ENDF/B-VIII.1,
+    163 of ENDF/B-VIII.0, 64 of FENDL-3.2d, 42 of JEFF-4.0 and 293 of JENDL-5.  (The 14Dec26 release note gave
+    only the Os-184 change; corrected in vers 15Dec26.)
+  - UNRESR: outside their tabulated grid the parameters kept the values of the previous call; the end interval is
+    now used, as in PURR, with a message (ENDF/B-VIII.0 Pt-192: grid from 34802.9 eV, range from 34793.6 eV).
+  - UNRESR, PURR: degrees of freedom above 4 (ENDF-6: 1 to 4) indexed the fluctuation tables out of bounds; now an
+    error (no such file in the libraries scanned).  UNRESR: more than 150 energies overwrote the energy list; now
+    an error (largest number found: 138, JEFF-4.0 Eu-152).
+  - UNRESR messages, values unchanged: sigma0 plus the effective background <= 0 (ENDF/B-VIII.1 Na-22), 1-yj or
+    1-yk <= 0.001, overlapping resonances ((<Gamma>+Delta)/D > 0.3 for a sequence with at least 5% of the largest
+    strength; the ETOX method assumes isolated resonances and is not reliable at small sigma0 there, so PURR
+    should be used), parameters outside their grid, negative or NaN values.
+
+## NJOY2016.80+ (IAEA-NDS, 13 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 13Dec26. PURR
+self-shielding factors for LSSF=1 evaluations; 0 K and sigma0=0.
+
+  - PURR: with LSSF=1, file 3 is the entire dilute cross section and file 2 is used solely to compute the
+    self-shielding factors (ENDF-6 manual, Sections 2.3.1 and 2.4.17).  The IAEA version rescaled every sample to the
+    file-3 value of its reaction before the Bondarenko averaging and the binning; this also scaled the fluctuations
+    and changed the factors wherever the file-2 average and file 3 differ (ENDF/B-VIII.1 Tc-98 at 8.5 keV: capture
+    factor at sigma0=1 b 0.42 instead of 0.73).  The rescaling is removed: samples, tables and Bondarenko values come
+    from file 2 only, as in NJOY2016 (identical PENDF output to the NJOY2016 PURR for ENDF/B-VIII.1 Tc-98, U-238 and
+    Pu-239 with smin=0).  LSSF=0 results do not change.  A message gives the number of energies where the
+    infinitely-dilute file-2 average and file 3 differ by more than 5% (total, capture, fission), an evaluation
+    issue.  LSSF=1 materials with a median file-2/file-3 difference above 5%: FENDL-3.2d 34, ENDF/B-VIII.1 121,
+    JEFF-4.0 437, JENDL-5 90.
+  - PURR: a temperature of 0 K and sigma0=0 gave NaN (division by zero); they are computed with 1e-6 K and 1e-3 b
+    (note after the input listing).  1e-6 K gives the 0 K result (ENDF/B-VIII.1 U-238 at 27 keV, capture at
+    sigma0=10 b 0.2375 b, independent Monte Carlo at 0 K 0.2376 b); 1 K would not (Doppler width 0.2 eV, larger
+    than the resonance widths).
+  - Tests 21, 31, 39, 40, 41, 42 and 87 (LSSF=1 materials): only MF2/MT152 and MT153 of the PENDF tapes and the
+    probability tables of the ACE files change; reference tapes updated.  The other tests are unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 12 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 12Dec26. ERRORR
+subsections with MAT1 equal to the material's own MAT number.
+
+  - ERRORR: ENDF-6 (Sections 33.3.1 and 40.3) says that MAT1=0 shall be used for MAT1=MAT.  Some evaluations give
+    their own MAT number instead.  ERRORR took them as covariances with another material and dropped them without a
+    message (with iread=0), so the cross-reaction covariances of these materials were lost.  MAT1 equal to the
+    material's own MAT is now taken as MAT1=0, with a message giving the number of such subsections.  Found in
+    ENDF/B-VIII.0 (H-1, Li-6, B-10, Np-237), ENDF/B-VIII.1 (H-1, B-10, Np-237), JEFF-4.0 (H-1, Li-6, Be-9, Np-237,
+    U-235 MF40), JENDL-5 (H-1) and FENDL-3.2 (O-17, S-32, S-33, Lu-175, Lu-176, Re-185, Re-187, Pt-190, Pt-192,
+    Pt-194, Pt-195, Pt-196, Pt-198).  LANL 30 groups: ENDF/B-VIII.1 Np-237 21 non-zero cross-reaction blocks (none
+    before), FENDL-3.2 O-17 45 (3 before), JEFF-4.0 Be-9 127 (21 before); for JEFF-4.0 Be-9 the elastic (MT2,
+    derived from MT1 and the partial reactions) now has negative variances above 3.7 MeV and the joint matrix is
+    invalid (evaluation issue).
+  - All tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 11 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 11Dec26. ERRORR
+ireg=2 (nearest correlation matrix): eigenvalue floor, tolerance and iterations; ireg=0 and 1 do not change.
+
+  - ERRORR (ireg=2): the eigenvalue floor was epsreg*largest; for large matrices it forced most eigenvalues up to
+    a large value (ENDF/B-VIII.0 U-235 on the evaluator grid, 3117 rows, largest 831: floor 0.83), so the iterations
+    converged slowly (more than 550 iterations, about 8 hours, without convergence) and most correlation was
+    removed.  The floor is now 1e-3, 1e-3 times the mean eigenvalue of a correlation matrix.  Tolerance 1e-4 on the
+    relative change per iteration (was 1e-6), at most 100 iterations (was 2000).  If eigenvalues below the floor
+    remain, the last iterate is shifted as in ireg=1 (zeros kept); when not converged a message says that the matrix
+    is to be used with caution.  Progress on the terminal every 25 iterations for 500 rows or more.
+    ENDF/B-VIII.0 U-235, LANL 30 groups: 28 iterations (183 before), median ratio of the regularized to the evaluated
+    correlations 0.785 (0.78 before).
+  - All tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 10 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 10Dec26. ERRORR
+regularization options redefined; the default results (ireg=0) do not change.
+
+  - ERRORR (ireg=1): the former ireg=1 regularized each reaction alone (its block with itself); the joint matrix of
+    several reactions stayed invalid, a shrunk diagonal block could make the cross blocks worse, and the derived
+    reactions (MT1, MT4, MT452) were no longer the sums of their parts.  ireg=1 is now the eigenvalue shift of the
+    joint matrix of the independent reactions, with the derived ones rebuilt (the former ireg=2, same results).
+    mfcov=34: the joint matrix of the Legendre orders l>=1 of the reaction, as before.
+  - ERRORR (ireg=2, new): nearest correlation matrix (N. J. Higham, IMA J. Numer. Anal. 22 (2002) 329) of the same
+    joint matrix, with eigenvalues not below epsreg*largest and the zero correlations kept; mfcov=31, 33, 40 and 34.
+    The shift divides every correlation by 1+delta; here the correlations change mostly where the matrix is invalid
+    (ENDF/B-VIII.0 U-235, LANL 30 groups, correlations |r|>0.1 of the evaluation: median ratio of the regularized
+    to the evaluated value 0.04 with ireg=1, correlations divided by 23.06; 0.78 with ireg=2).  Alternating
+    projections with Anderson acceleration (at most 2000 iterations; at most 5000 rows, else ireg=1 with a message;
+    the time of the first iteration and an estimate of the total are printed); when not converged, the last iterate
+    shifted to a valid matrix, with a warning.  ENDF/B-VIII.0 on the evaluator grid (ign=-1): U-238 644 rows,
+    U-235 3117 rows.
+  - ERRORR: ireg is ignored for the intermediate tape of mfcov=33 with il0=2 (regularized in the mfcov=34 run).
+  - MATHM: new eigsyv (eigenvalues and eigenvectors of a symmetric matrix) and ncmcor (nearest correlation matrix).
+  - All tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 9 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 09Dec26. ERRORR
+joint regularization (ireg=2) of the independent reactions only; the default results (ireg=0) do not change.
+
+  - ERRORR (jntcov, ireg=2, mfcov=31 and 33): the derived reactions (sums of other reactions: NC sub-subsections with
+    LTY=0, e.g. MT1 and MT4, or MT1 added by addmt1) were in the joint matrix with their parts, so the same defect was
+    counted several times, delta was over-estimated (ENDF/B-VIII.0 on the evaluator grid: correlations divided by
+    20.98 instead of 15.15 for U-238, 442.7 instead of 297.2 for U-235) and the derived reactions were no longer the
+    sums of their parts.  Now only the independent reactions form the joint matrix and the derived ones are rebuilt
+    from the regularized independent ones (C_D = T C_I T^T), so they stay the sums of their parts.  In the joint
+    check the |r| > 1 of the blocks of derived reactions are listed as inherited; the evaluation-issue message counts
+    the independent reactions.  A derived reaction whose covariance is not the sum of its parts is reported and left
+    unchanged; a user group across a boundary of the NC energy ranges takes the formula of its mid-point (message).
+    mfcov=40 unchanged (all reactions independent).
+  - ERRORR (gridd): non-zero NI data of a derived reaction in the energy range of its NC formula (LTY=0) are not used
+    (the covariance is that of the sum of its parts); this was silent, now a message (evaluation issue).
+
+## NJOY2016.80+ (IAEA-NDS, 8 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 08Dec26. Two fixes
+of W. Haeck (LANL NJOY2016 branch fix/sammy-derivatives) taken into the IAEA version; the third fix of that branch
+(transposition of the resolved-range covariance in covcal) was already in the IAEA version.
+
+This update fixes the following issues (also in LANL NJOY2016.80):
+  - ERRORR (rpxsamm, MF32 LRF=7 LCOMP=2): the standard deviations of each spin group were read over NX (N2H)
+    instead of the number of resonances NRSA (L2H); the two agree in files where NX = NRSA (FENDL-3.2d W-182,
+    W-184: results unchanged).  An error stop is added when the number of resonance parameters is not the order of
+    the correlation matrix.
+  - SAMM (setr, setqri): psmall was initialised to 0 and the small-penetrability regime was detected by
+    psmall /= 0, so it was missed when the penetrability factor is zero.  psmall is now initialised to -1.  It is
+    used only for the partial derivatives (ERRORR); RECONR cross sections do not change.
+
+ERRORR MF32 LRF=7 read as in the ENDF-6 manual and the endf-parserpy recipe mf32.  No real files with these cases are
+known (ENDF/B-VIII.0, VIII.1, JEFF-4.0, JENDL-5, FENDL-3.2d); results of all real files unchanged:
+  - ERRORR (rpxsamm, LCOMP=2): the uncertainties of a resonance follow its values padded to full lines of 6 words;
+    the stride was 12 words, right only for NCH <= 5.
+  - ERRORR (resprx, ISR > 0): the LIST of the scattering-radius uncertainties DAP (LCOMP=1 and 2) was not read and the
+    following records were misread; it is now skipped (DAP not used for LRF=7).
+  - ERRORR (rpxsamm, LCOMP=1): only the first of the NSRS short-range subsections was read; now all, each covariance
+    block after those of the previous subsections.
+
+## NJOY2016.80+ (IAEA-NDS, 7 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 07Dec26. ERRORR
+review: MF35 with a GENDF tape, MF40 flux, joint check of the covariance matrices, PENDF and GENDF together.  New
+value ireg=2 (card 7); the default results change only in the cases listed.
+
+This update fixes the following issues (also in LANL NJOY2016.80):
+  - ERRORR (colaps, fssigc; mfcov=35 with a GENDF tape): every union group got the chi of the whole GROUPR group
+    and the user-group chi was their flux-weighted average (chi treated as a cross section); right only when the
+    user groups are the GENDF groups (U-235 ENDF/B-VIII.0 on the MF35 grid: chi summed 20.6).  A union group
+    spanning several GROUPR groups counted only the first (GENDF VITAMIN-J 175, output LANL 30: chi summed 0.16).
+    Now the union chi is the probability of the union group and the user-group chi their sum; the MF35 covariance
+    is collapsed with the union widths (exact; was the incident flux).  Same groups in GROUPR and ERRORR:
+    unchanged.
+  - ERRORR (rdgout): the union flux was read from the MF3/MT1 records only, written by GROUPR only where the cross
+    section is not zero; for a file without MF3 (IRDFF-II Zn-nat) the MF40 productions came out zero.  The groups
+    without an MT1 record now take the flux of the other MF3 sections (message).
+  - ERRORR (covout): only the block of each reaction with itself was checked.  Now, for every pair of reactions,
+    the correlations |r|>1 in the user groups are listed (U-235 ENDF/B-VIII.0 MF33: 19 pairs, up to 22.6, already
+    in the evaluated file).  New ireg=2 (mfcov=31, 33, 40): the joint matrix of all the reactions (up to 15000
+    rows) is regularized (negative variances in absolute value, |r| clipped to 1, eigenvalue shift); the output
+    tape is rewritten.
+  - ERRORR (colaps): with a GENDF tape the union-group values are constant in each GENDF group and the flux is
+    proportional to the width, an approximation because the union grid holds the covariance energies of the
+    evaluation inside the user groups (U-238 JENDL-3.3, LANL 30: standard deviations up to 39 % off for MT102 and
+    90 % for threshold reactions against the PENDF path).  Now, when npend and ngout are both given (mfcov=33, 34,
+    not iread=2), the PENDF shape within each GENDF group is used, normalized to the GENDF averages (PENDF path
+    within 7e-7, GENDF averages kept); with ngout only, a message.
+  - All tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 6 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 06Dec26. GROUPR
+weighting flux on a union grid.  Bug fix, no new options.
+
+This update fixes the following issue (also in LANL NJOY2016.80):
+  - GROUPR (genflx): the weighting flux table is taken linear between its points, but its grid missed points
+    where the flux is not linear.  The flux calculator (iwt<0, felo-fehi) used the total cross-section grid only
+    (the elastic grid, the steps of the weight function and the group bounds were missing): with VITAMIN-E the
+    Maxwellian/1-E breakpoint at 0.414 eV fell between two PENDF points and the infinite-dilution group fluxes
+    were up to 1 % high (0.1 % in the 1/E region), with MT252/MT253 and the elastic matrix of that group off by
+    up to 12 % (FENDL-3.2d W-184, U-238).  The narrow-resonance (Bondarenko) table (iwt>0 with nsigz>1, and above
+    fehi with iwt<0) did not contain the group bounds.  Now the grid is the union of the total and elastic
+    grids, the weight-function steps and the neutron group bounds (computed flux), and of the total grid, the
+    weight-function steps, the unresolved points and the group bounds (narrow-resonance table).  With the flux
+    calculator the infinite-dilution values now agree with iwt>0 to about 3e-5 (FENDL-3.2d, 162 materials, all
+    MF3 reactions and MF6 P0 matrices).  Without the flux calculator the changes are small: MF3 <= 6e-5 for
+    FENDL-3.2d (MT252/MT253 up to 4e-3 at 40-50 MeV), MF6 row sums <= 2e-5.
+  - Reference tapes of tests 02 (tape29), 11 (tape27, tape28) and 47 (tape55) updated (numbers changed, GROUPR
+    with nsigz>1); all other tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 5 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 05Dec26. Multigroup
+branch GROUPR, GAMINR and MATXSR; RECONR and BROADR review.  Bug fixes, no new options.
+
+This update fixes the following issues (all of them are also in LANL NJOY2016.80):
+  - GROUPR (panel, getwtf): the weighting flux is evaluated at the quadrature points with its own law (TAB1
+    interpolation law, analytic weights directly) instead of linear between the panel ends; Bondarenko
+    self-shielded fluxes rebuilt from W(E) and the flux ratios, linear in E between the PENDF points; group flux
+    and reaction rate with the same quadrature (at least Simpson); analytic weights stepped so that the weight is
+    linear within 1e-4 over a panel.  Shielded groups up to 1.3e-3, P1 fluxes at sigma0=0.1 up to 2.8 % and
+    fluxes on the flanks of the VITAMIN-E fusion peak up to 10 % were off; now ~1e-6 of exact group integrals.
+  - GROUPR: getmf6 panel search read one entry past the subsection; getsig first TAB1 point with nonzero cross
+    section flagged as a discontinuity; cm2lab LAB distribution renormalized to the CM sum.
+  - GAMINR (gpanel, gtflx): weight at the quadrature points with its TAB1 law, steps limited, the same quadrature
+    for flux and reaction rate, integration from the panel bounds; iwt=3 weight extended from 1 keV-30 MeV to
+    10 eV-60 MeV (zero outside before).
+  - MATXSR: constant sub-block (10d) of the non-reference submaterials stored as differences from the reference
+    (MATXS format); no empty 7d/9d record before a first vector or band of maxw words or more; nbmax 2000 -> 20000
+    (up to 9999 groups) with a length check in lst1io; triton continuum MT749/759 named 'tcn' (was 'tcd').
+  - RECONR: double read at a buffer start in emerge and in the SAMMY MF4 output (section shifted or end of file);
+    lunion end flag when the last grid point is dropped; csmlbw2 g/h update energy per section.  UTIL loada/finda:
+    error if a record does not fit in the buffer.
+  - BROADR: bsigma panel search also downward (broadened cross sections were off by up to 1 % at single points,
+    U-238 MT102 12-17 keV; now within ~1e-6 of the exact Doppler integral); tt1old reset only at the first output
+    point (was every page); thinb keeps the last point written across pages.
+  - Reference tapes of tests 02, 03, 04, 07, 10, 11, 15, 16, 17, 20, 21, 24, 26, 30, 31, 32, 35, 40, 42, 46, 47,
+    55, 63, 65, 69, 73, 75 and 86 updated (numbers changed); all other tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 3 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 03Dec26. ERRORR
+MF32 sensitivities, Doppler option and MF34 il0=2; MODER and COVR for the new ERRORR tapes.
+
+This update fixes the following issues and adds the following options:
+  - ERRORR covariance sections taken from the tape, not from the MF1/MT451 dictionary (warnings for the
+    differences); SLBW (LRF=1) cross sections in rpendf for LCOMP=1/2.
+  - ERRORR MF32 sensitivities: group averages of the ERRORJ derivatives (first point lost, end weights exchanged,
+    groups without points), step and grid of the resonance-energy derivative, integration of the SAMMY derivatives,
+    scattering radius (NLS from MF2, APL restored, only AP perturbed for LRF=1/2, no division by DAP, reset per
+    range).  The issues are also in LANL NJOY2016.80.
+  - ERRORR new card 3 entries ndop, npg (default 0 = previous results): MF32 sensitivities Doppler broadened to
+    tempin with the broadr kernel up to the top of the resolved range.
+  - ERRORR MF34 il0=2 (card 7, 10th entry): covariance of sigma*a_l (MF33, MF32 and the MF34 (0,l) and (l,l1)
+    blocks combined on the union grid), MF3/MF34 MT295 (MT2) or MT296 (MT51); two chained runs (mfcov=33, then
+    mfcov=34 with the first tape on nin).  With il0=2 MT291/292 also carry l=0.  il0=0 and il0=1 unchanged.
+  - ERRORR union-group averages from the PENDF with Gauss-Legendre panels (the trapezoid was ~1 % high on the iwt=6
+    tail above 14 MeV) and the flux below the threshold of the first reaction from the weight function.  Also in
+    LANL NJOY2016.80.
+  - MODER: ERRORR MF34 sections with several blocks and MF3 MT291-298 with several lists; ERRORR MF40 tapes in the
+    current and the MF10/MF40 layouts, both directions.
+  - COVR: ERRORR il0=2 tapes (MT291-294 with l=0, MT295-298 sigma*a_l).
+  - Reference tapes of tests 04, 05, 15, 16, 17 and 20 updated (numbers changed); all other tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 1 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 01Dec26. ERRORR
+covariance processing (MF31, MF32+MF33, MF34, MF35, MF40), COVR, GROUPR angular distributions, SAMM, new MATHM
+routine eigsym, and two LANL pull requests (W. Zywiec).
+
+LANL pull requests taken unchanged (author W. Zywiec, njoy/NJOY2016):
+  - [#429](https://github.com/njoy/NJOY2016/pull/429) THERMR (rdelas): the nearest coherent elastic temperature is
+    used; every MF7/MT2 table within temp/1000+5 K was accepted and the last one read was kept; error when the
+    nearest one is outside that tolerance.
+  - [#430](https://github.com/njoy/NJOY2016/pull/430) GROUPR (getaed): coherent elastic angular data integrated
+    across the Bragg edges inside a group (10-point Lobatto rule); the group mean cosine was off by up to 1.5e-2.
+
+This update fixes the following issues and adds the following options:
+  - GROUPR (getdis, getco, getfle): Gauss points of the elastic/discrete feed functions not reduced with the width
+    of the cosine sub-intervals; tabulated angular distributions converted panel by panel (new routine tableg) and
+    normalized; stale Legendre coefficients when their number decreases with energy.  MT251 at 34-55 MeV was up to
+    2.7 % low (FENDL-3.2d), elastic matrix P1-P6 up to 3.4e-2.  The three issues are also in LANL NJOY2016.80.
+  - ERRORR MF34: MT251 covariance with the mean from MF4 and the PENDF (sigma_el*phi weighting) or the GENDF; new
+    card 7 entries ireg (8th), mt34 (9th, MF34/MT51 -> MT254) and il0 (10th, L=0 blocks; il0=2 not coded yet);
+    legord (4th) > 1 adds the lab Legendre moments a_l and their joint covariance (MF3 and MF34 MT291, MT292 for
+    MT51).  Defaults give the previous results.
+  - ERRORR covariance checks for every mfcov: negative variances, |r|>1 and eigenvalues of the correlation matrix
+    (MATHM eigsym; invalid below -1e-3 of the largest eigenvalue), reported; with ireg=1 an invalid diagonal block is
+    regularized, R' = (R + delta I)/(1 + delta), a valid matrix but not a corrected evaluation.
+  - ERRORR MF31: nu-bar weighted with sigma_f*phi (it was phi); no GENDF tape required (nu-bar from MF1 and the
+    PENDF); spontaneous fission printed only.
+  - ERRORR MF32+MF33: total/partial terms of MT1, SAMMY cross-reaction matrices, explicit MT1, MT1 derived from the
+    MF33 partials when missing; relative covariances divided by sigma*sigma' without the 1e-20 clamp.  At tempin
+    the MF32 relative covariances are the 0 K ones in both resonance methods (errorj: 0 K sensitivities were
+    divided by the cross sections at tempin; sammy: the MF3 background was missing from the denominator, also at
+    0 K, and the groups at the range limits used an approximation); message where Doppler broadening matters.
+  - ERRORR MF35: no 1e-20 clamp, chi at efmean, zero-sum test, spectra from MF6 (LAW=1, LAW=7), absolute values
+    written down to 1e-38.  MF40: several subsections and products per MT.
+  - COVR: MF40 products, MF34 MT254 and MT291-299, eigenvalue checks and warnings, mean of mu-bar and a_l on a
+    linear scale.
+  - SAMM: bigeta precision (LANL fix #415 used a single-precision literal); background R-matrix (LRF=7, KBK>0).
+  - Reference tapes of tests 02, 04, 11, 15, 16, 17, 18, 20, 27, 30, 34, 46, 47, 65 and 88 updated (numbers changed);
+    all other tests unchanged.
+
+## NJOY2016.80+ (IAEA-NDS, 28 November 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 28Nov26. ACER changes
+(acefc: products given with MF6 LAW=6, mean laboratory energies of LEP=1 data; acer: new input option no61).
+
+This update fixes the following issues:
+  - ACER (acefc, acelcp, heating of MF6 LAW=6 products): the mean laboratory energy of a phase-space product was
+    integrated over the laboratory cosine with 11 points. When the product goes into a forward cone this integration
+    fails, and the heating jumps when the edge of the cone crosses a grid point (d+H-3 MT51 triton: heating number times
+    total cross section 1.072 -> 0.924 MeV-b between 8.6 and 9 MeV). It is now the exact value, <E_lab> = E_cm + <E'>
+    (isotropic emission in the centre of mass), with <E'> from the x-table written to the ACE file. The same code is in
+    LANL NJOY2016.80. A message is given when NPSX is outside 3-5, the range for which ENDF-102 (Section 6.2.8) defines
+    the phase-space law.
+  - ACER (acefc, acelf6 and acelcp, MF6 LAW=6 two-step reactions): every LAW=6 product was written as ACE law 66, with
+    the maximum energy from the whole available energy. For a two-step reaction (APSX < AWR+AWI) ENDF-102 (Section 6.2.8)
+    gives the phase-space particles only the fraction (M-APSX)/M of it (M = AWR+AWI), which ACE law 66 cannot carry (the
+    transport code computes the maximum energy with its own formula). Such products, and those with NPSX outside 3-5
+    (n=2 as a delta at the maximum energy), are now written as law 67 in the laboratory system (isotropic phase space in
+    the centre of mass, Newtonian transformation with the incident and product masses), with an angular-distribution
+    entry for the product, and their heating uses the same energy. ENDF/B-VIII.1 and JEFF-4.0 d+H-3 MT51: mean proton
+    energy 0.691 MeV at 6 MeV instead of 1.381 MeV; mean energy of the tables within 1.2e-5 of the exact value. One-step
+    reactions with NPSX = 3-5 (n+H-2 MT16, p+H-2 MT28, p+He-3) keep law 66.
+  - ACER (acefc, aveep, ef0int, IAEA routine): for LEP=1 (histogram in the outgoing energy) the upper end of each energy
+    interval used the cosine of the next point; the ENDF-6 rule for INT=1 (y = y(i) for x(i) <= x < x(i+1)) gives the
+    value of the lower point. Production heating of MF6 LAW=1, LEP=1 data in the centre of mass changes by 1e-6 to 1e-4
+    (tests 14, 55 and 71: largest change 1.6e-4 in test 14; their reference tapes are updated, all other tests are
+    unchanged).
+
+New input option:
+  - ACER card 6, no61 (sixth entry after newfor, iopp, ismooth, no7, icpel; default 0 = as NJOY2016): MF6 LAW=1 data in
+    the centre of mass with Legendre (LANG=1) or tabulated (LANG>=11) angular distributions, written as ACE law 61 by
+    default, are written as law 67 in the laboratory system. no61=1: for incident charged particles (production blocks
+    and the outgoing particle of the incident type); no61=2: also the charged products of incident neutrons. Outgoing
+    neutrons are never converted. The mean energy of the tables agrees with the exact value within 1e-6 to 6e-4. The
+    option is echoed only when it is not 0; with no61=0 the ACE files are identical to those of vers 14Nov26 except for
+    the changes above.
+
 ## NJOY2016.80+ (IAEA-NDS, 14 November 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 14Nov26. ACER
 changes (acepa, photo-atomic data; acefc, incident charged particles and generalized yields); BROADR change (MT4 of
