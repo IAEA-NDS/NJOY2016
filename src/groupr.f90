@@ -94,6 +94,11 @@ module groupm
    ! smallest incident-energy step between the mf6 panel cuts of
    ! getmf6 (group width/50) (DLA, IAEA, 16 Dec 2026)
    real(kr)::demf6=0
+   ! discrete lines of two mf6 incident energies matched by energy
+   ! (pair6): lo and hi line indices of each pair (0: line absent),
+   ! for the subsection positions jlo6,jhi6 (DLA, IAEA, 16 Dec 2026)
+   integer::npair6=0,jlo6=-1,jhi6=-1,iwpair6=0
+   integer,dimension(:),allocatable::lpair6,hpair6
 
 contains
 
@@ -7895,6 +7900,7 @@ contains
    integer::llo,lhi,iz,l,iy,max,nc,lf
    real(kr)::zad,elo,ehi,apsx,enow,eihi,ep,epnext,en
    real(kr)::pspmax,yldd,el,eh,e0,g0,e1,e2,test,pe,disc102
+   real(kr)::g1,g2
    real(kr)::val,fx,ex,cx,cxx,rn,dx
    integer::nx,ncyc,n,ix
    integer,parameter::mxlg=65
@@ -7924,6 +7930,9 @@ contains
    !--initialize
    if (ed.gt.zero) go to 200
    idis=0
+   jlo6=-1
+   jhi6=-1
+   iwpair6=0
    allocate(tmp(ntmp))
    max=ntmp
    mfn=6
@@ -8417,16 +8426,31 @@ contains
          nclo=nint(ddmf6(jlo+4))/nplo
          nphi=nint(ddmf6(jhi+5))
          nchi=nint(ddmf6(jhi+4))/nphi
-         if (ndlo.gt.0) then
-            do i=1,ndlo
-               llo=jlo+6+nclo*(i-1)
-               lhi=jhi+6+nchi*(i-1)
+         ndx=nint(ddmf6(jhi+2))
+         ! lines of the two incident energies matched by energy, not
+         ! by their position in the list: where the number of lines
+         ! changes (FENDL-3.2d Zn-64 mt16 photons: 40 lines at 14 MeV,
+         ! 69 at 16 MeV), lanl interpolated the energy of a line towards
+         ! that of another line, and dropped the extra lines.  a line
+         ! given at one incident energy only is interpolated to zero
+         ! intensity at the other (DLA, IAEA, 16 Dec 2026)
+         if (ndlo.gt.0.or.ndx.gt.0) then
+            call pair6(jlo,jhi,nclo,nchi,ndlo,ndx,mtd)
+            do i=1,npair6
+               llo=jlo+6+nclo*(lpair6(i)-1)
+               lhi=jhi+6+nchi*(hpair6(i)-1)
+               if (lpair6(i).eq.0) llo=lhi
+               if (hpair6(i).eq.0) lhi=llo
                el=ddmf6(llo)
                eh=ddmf6(lhi)
                if (el.lt.zero) el=ed*awr/(awr+1)-el
                if (eh.lt.zero) eh=ed*awr/(awr+1)-eh
                call terp1(elo,el,ehi,eh,ed,e0,2)
-               call terp1(elo,ddmf6(llo+1),ehi,ddmf6(lhi+1),ed,g0,2)
+               g1=0
+               if (lpair6(i).gt.0) g1=ddmf6(llo+1)
+               g2=0
+               if (hpair6(i).gt.0) g2=ddmf6(lhi+1)
+               call terp1(elo,g1,ehi,g2,ed,g0,2)
                do j=1,ng
                   e1=eg(j)
                   if (j.eq.1) e1=0
@@ -8494,10 +8518,16 @@ contains
          endif
       endif
       ! discrete energies in the lab
-      if (lct.ne.2.and.(lct.ne.3.or.awp.ge.alight)) then
-         do i=1,min(ndlo,ndx)
-            el=ddmf6(jlo+6+nclo*(i-1))
-            eh=ddmf6(jhi+6+nchi*(i-1))
+      if (lct.ne.2.and.(lct.ne.3.or.awp.ge.alight).and.&
+        (ndlo.gt.0.or.ndx.gt.0)) then
+         call pair6(jlo,jhi,nclo,nchi,ndlo,ndx,mtd)
+         do i=1,npair6
+            llo=jlo+6+nclo*(lpair6(i)-1)
+            lhi=jhi+6+nchi*(hpair6(i)-1)
+            if (lpair6(i).eq.0) llo=lhi
+            if (hpair6(i).eq.0) lhi=llo
+            el=ddmf6(llo)
+            eh=ddmf6(lhi)
             if (el.lt.zero) el=elo*awr/(awr+1)-el
             if (eh.lt.zero) eh=ehi*awr/(awr+1)-eh
             call mf6cut(el,eh,elo,ehi,ed,eg,ng,enext)
@@ -8609,6 +8639,96 @@ contains
    if (ex.ge.en*(1-small).and.ex.lt.enext*(1-small)) enext=ex
    return
    end subroutine mf6cut
+
+   subroutine pair6(jlo,jhi,nclo,nchi,ndlo,ndhi,mtd)
+   !-------------------------------------------------------------------
+   ! Match the discrete lines of two incident energies of a File 6
+   ! law-1 subsection (positions jlo and jhi in ddmf6) by energy:
+   ! secondary lines (E' > 0) with the same energy within 4e-6 (as
+   ! the union list of acer), primary photons (E' < 0, binding
+   ! energy) in their order.  Pair i is (lpair6(i),hpair6(i)); 0
+   ! where the line is absent at that incident energy.  Computed once
+   ! per pair of incident energies (DLA, IAEA, 16 Dec 2026).
+   !-------------------------------------------------------------------
+   use util ! provides mess
+   ! externals
+   integer::jlo,jhi,nclo,nchi,ndlo,ndhi,mtd
+   ! internals
+   integer::i,j,jm,klo,khi,nun
+   real(kr)::el,eh
+   logical,dimension(:),allocatable::used
+   character(60)::strng
+   real(kr),parameter::eps6=4.e-6_kr
+   real(kr),parameter::zero=0
+
+   if (jlo.eq.jlo6.and.jhi.eq.jhi6) return
+   jlo6=jlo
+   jhi6=jhi
+   if (allocated(lpair6)) deallocate(lpair6)
+   if (allocated(hpair6)) deallocate(hpair6)
+   allocate(lpair6(ndlo+ndhi+1))
+   allocate(hpair6(ndlo+ndhi+1))
+   allocate(used(ndhi+1))
+   used=.false.
+   npair6=0
+   nun=0
+   klo=0
+   do i=1,ndlo
+      el=ddmf6(jlo+6+nclo*(i-1))
+      jm=0
+      if (el.ge.zero) then
+         do j=1,ndhi
+            if (used(j)) cycle
+            eh=ddmf6(jhi+6+nchi*(j-1))
+            if (eh.ge.zero.and.&
+              abs(eh-el).le.eps6*max(abs(el),abs(eh))) then
+               jm=j
+               exit
+            endif
+         enddo
+      else
+         ! primary photons in their order
+         klo=klo+1
+         khi=0
+         do j=1,ndhi
+            eh=ddmf6(jhi+6+nchi*(j-1))
+            if (eh.lt.zero) then
+               khi=khi+1
+               if (khi.eq.klo) then
+                  jm=j
+                  exit
+               endif
+            endif
+         enddo
+      endif
+      npair6=npair6+1
+      lpair6(npair6)=i
+      hpair6(npair6)=jm
+      if (jm.gt.0) then
+         used(jm)=.true.
+      else
+         nun=nun+1
+      endif
+   enddo
+   do j=1,ndhi
+      if (.not.used(j)) then
+         npair6=npair6+1
+         lpair6(npair6)=0
+         hpair6(npair6)=j
+         nun=nun+1
+      endif
+   enddo
+   deallocate(used)
+   ! message once per section
+   if (nun.gt.0.and.iwpair6.eq.0) then
+      iwpair6=1
+      write(strng,'(''mt'',i3,'': discrete lines differ between'',&
+        &'' incident energies'')') mtd
+      call mess('getmf6',strng,&
+        'matched by energy; missing lines get zero intensity')
+   endif
+   return
+   end subroutine pair6
 
    subroutine cm2lab(inow,jnow,lnow,c,nl,lang,lep,max)
    !-------------------------------------------------------------------

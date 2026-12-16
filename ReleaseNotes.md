@@ -1,6 +1,22 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 25 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 25Dec26. GROUPR:
+discrete lines of File 6 matched by energy between incident energies (NJOY2016 issue).
+
+  - getmf6 paired the discrete lines (ND>0) of two incident energies of a LAW=1 spectrum by their position
+    in the list: where the lines differ (common at thresholds, where the first incident energy has no line),
+    the energy of a line was interpolated towards that of another line and the lines beyond the shorter list
+    were lost. Now (new subroutine pair6) the lines are matched by energy within 4e-6 (as the union list of
+    ACER; primary photons, E'<0, in their order); each line keeps its energy, its intensity is interpolated,
+    and a line given at one incident energy only has zero intensity at the other (message once per section).
+    ACER already used such a union list; HEATR integrates each incident energy separately.
+  - FENDL-3.2d: 194 photon sections of 31 materials (B-11, Ti-46 to 50, V-50/51, Zn-64 to 70, Sn-112 to 124,
+    Cs-133, Gd-152 to 160); photon matrices changed by up to 94 % of the row sum (Ti-48 MT16; V-51 MT28 97 %,
+    Zn-64 MT44 92 %, Gd-156 MT17 62 %), now within 0.02 % of references with 300-1000 sub-intervals.
+  - No test changes (no test has changing lines). Manual: Chapter 7 updated.
+
 ## NJOY2016.80+ (IAEA-NDS, 24 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 24Dec26. GROUPR:
 incident-energy integration of the transfer matrices (NJOY2016 issue).
@@ -19,8 +35,6 @@ incident-energy integration of the transfer matrices (NJOY2016 issue).
   - Largest element difference against references with 300-1000 sub-intervals per group: Zn-64 MT16 30 % ->
     0.1 %, Pb-208 MT16 29 % -> 0.6 %, MT17 12 % -> 0.2 %, Li-7 MT52 4 % -> 0.13 %, Zn-64 MT32 photons 19 % ->
     0.8 %, Be-9 MT5 photons 10 % -> 0.3 % (FENDL-3.2d, VITAMIN-J 211). GROUPR run time +0 to +55 %.
-    Remaining photon differences of 1-2 % (Zn-64 MT16, Fe-56 MT5) come from the interpolation of discrete
-    photon lines whose number changes between incident energies (separate change).
   - Tests 2, 7, 11 and 47: reference tapes updated (transfer matrices of the threshold groups; MF6 matrices of
     test 47 changed by less than 0.04 % of the row sum).
   - Manual: Chapter 7 updated.
