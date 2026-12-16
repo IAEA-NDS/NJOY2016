@@ -1,6 +1,57 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
+cross section at the panel ends (NJOY2016 issue).
+
+  - panel took the cross section 2e-6*E above the start and 5e-6*E below the end of a panel that starts or
+    ends at a group bound or a cut (limits on the right side of a discontinuity), and put these values at the
+    panel ends: a bias of the slope times 2e-6*E and 5e-6*E at every group bound. FENDL-3.2d (VITAMIN-J 211)
+    threshold groups: V-51 MT63 (threshold 50 eV below a group bound) -33 %, Li-7 MT25 -11 %, Pb-208 MT60
+    and Zn-64 MT88 -1.9 %, U-238 MT65 -0.6 %; elsewhere up to 0.1 %.
+  - The cross section (and the flux where it is taken linear) is now linear through the two energies where
+    it was evaluated, exact for the linearized cross section inside a panel; in narrow panels the evaluation
+    points stay at most a quarter of the panel width from its ends. Panels of at most 2e-6*E keep the former
+    points: RECONR gives a discontinuity as two points one unit of the 7th digit apart, taken as a step.
+  - Against exact integrals of the PENDF cross sections with the weight function (V-51, Li-7, Fe-56, Zn-64,
+    Gd-156, Pb-208, U-238): within 0.03 % in every group (except the 10 eV RECONR step at 20 MeV, taken as a
+    step). Threshold-group transfer matrices within 0.03 % of the row sum of references with 300 panels per
+    group (V-51 MT63 18 % before, Zn-64 MT88 photons 0.8 %).
+  - Tests 2, 4, 7, 11, 15, 17, 18, 20, 29, 30, 46, 47, 60, 65 and 73: reference tapes updated (mostly the
+    last digit; up to 9e-4 relative in threshold groups). Manual: Chapter 7 updated.
+
+## NJOY2016.80+ (IAEA-NDS, 26 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 26Dec26. GROUPR:
+6-point Lobatto rule for the File 6 photon matrices; narrowest panel of the transfer matrices (NJOY2016 issue).
+
+  - getmf6: between the panel cuts the unit-base feed is a rational function of the incident energy, and the
+    wide photon groups give few cuts and long panels. The photon matrices of File 6 now use a 6-point Lobatto
+    rule instead of 3 points: FENDL-3.2d Fe-56 MT5 photons (6.0-6.3 MeV, spectrum growing from zero width)
+    2.05 % -> 0.31 % of the row sum, MT111 0.30 % -> 0.04 % (references with 300-1000 sub-intervals). The
+    neutron matrices (fine final groups, short panels; within 0.15 %) keep 3 points. GROUPR run time +0 to
+    +50 % (Ti-48, Gd-156), +9 % over the ten test materials.
+  - No panel of the threshold group and no File 6 cut narrower than 1e-5 of the energy: panel evaluates the
+    cross section and the flux 2e-6 and 5e-6 of the energy inside its ends, outside such panels (threshold
+    group of FENDL-3.2d V-51 MT63, threshold 50 eV below a VITAMIN-J bound; MT5 starting at 20 MeV).
+  - No test changes. Manual: Chapter 7 updated.
+
+## NJOY2016.80+ (IAEA-NDS, 25 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 25Dec26. GROUPR:
+discrete lines of File 6 matched by energy between incident energies (NJOY2016 issue).
+
+  - getmf6 paired the discrete lines (ND>0) of two incident energies of a LAW=1 spectrum by their position
+    in the list: where the lines differ (common at thresholds, where the first incident energy has no line),
+    the energy of a line was interpolated towards that of another line and the lines beyond the shorter list
+    were lost. Now (new subroutine pair6) the lines are matched by energy within 4e-6 (as the union list of
+    ACER; primary photons, E'<0, in their order); each line keeps its energy, its intensity is interpolated,
+    and a line given at one incident energy only has zero intensity at the other (message once per section).
+    ACER already used such a union list; HEATR integrates each incident energy separately.
+  - FENDL-3.2d: 194 photon sections of 31 materials (B-11, Ti-46 to 50, V-50/51, Zn-64 to 70, Sn-112 to 124,
+    Cs-133, Gd-152 to 160); photon matrices changed by up to 94 % of the row sum (Ti-48 MT16; V-51 MT28 97 %,
+    Zn-64 MT44 92 %, Gd-156 MT17 62 %), now within 0.02 % of references with 300-1000 sub-intervals.
+  - No test changes (no test has changing lines). Manual: Chapter 7 updated.
+
 ## NJOY2016.80+ (IAEA-NDS, 24 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 24Dec26. GROUPR:
 incident-energy integration of the transfer matrices (NJOY2016 issue).
@@ -19,8 +70,6 @@ incident-energy integration of the transfer matrices (NJOY2016 issue).
   - Largest element difference against references with 300-1000 sub-intervals per group: Zn-64 MT16 30 % ->
     0.1 %, Pb-208 MT16 29 % -> 0.6 %, MT17 12 % -> 0.2 %, Li-7 MT52 4 % -> 0.13 %, Zn-64 MT32 photons 19 % ->
     0.8 %, Be-9 MT5 photons 10 % -> 0.3 % (FENDL-3.2d, VITAMIN-J 211). GROUPR run time +0 to +55 %.
-    Remaining photon differences of 1-2 % (Zn-64 MT16, Fe-56 MT5) come from the interpolation of discrete
-    photon lines whose number changes between incident energies (separate change).
   - Tests 2, 7, 11 and 47: reference tapes updated (transfer matrices of the threshold groups; MF6 matrices of
     test 47 changed by less than 0.04 % of the row sum).
   - Manual: Chapter 7 updated.

@@ -94,6 +94,14 @@ module groupm
    ! smallest incident-energy step between the mf6 panel cuts of
    ! getmf6 (group width/50) (DLA, IAEA, 16 Dec 2026)
    real(kr)::demf6=0
+   ! narrowest panel of the threshold group and of the mf6 cuts, as a
+   ! fraction of the group upper bound (DLA, IAEA, 16 Dec 2026)
+   real(kr),parameter::wpmin=1.e-5_kr
+   ! discrete lines of two mf6 incident energies matched by energy
+   ! (pair6): lo and hi line indices of each pair (0: line absent),
+   ! for the subsection positions jlo6,jhi6 (DLA, IAEA, 16 Dec 2026)
+   integer::npair6=0,jlo6=-1,jhi6=-1,iwpair6=0
+   integer,dimension(:),allocatable::lpair6,hpair6
 
 contains
 
@@ -820,6 +828,11 @@ contains
    ! 16 Dec 2026)
    demf6=(ehi-max(elo,first))/50
    if (mfd.eq.18) demf6=(ehi-max(elo,first))/100
+   ! no panel narrower than wpmin*ehi: panel takes the cross section
+   ! and the flux 2e-6*e and 5e-6*e inside the panel ends, which fall
+   ! outside narrower panels (threshold 50 ev below the group bound,
+   ! FENDL-3.2d V-51 mt63 group 139 of vitamin-j)
+   demf6=max(demf6,wpmin*ehi)
    if (ehi.le.first) go to 580
    if (elo.ge.emaxx.and.ig.ne.ngi) go to 580
    enext=ehi
@@ -832,7 +845,8 @@ contains
    if ((mfd.eq.6.or.mfd.eq.8.or.(mfd.ge.16.and.mfd.le.18)&
      .or.(mfd.ge.21.and.mfd.le.26).or.(mfd.ge.31.and.mfd.le.36))&
      .and.first.gt.elo*(1+1.e-9_kr).and.first.lt.ehi*(1-1.e-9_kr))&
-     nthr=50
+     nthr=min(50,int((ehi-first)/(wpmin*ehi)))
+   if (nthr.lt.2) nthr=0
    if (nthr.gt.0) enext=first
    do it=1,ng2g
       do iz=1,nz
@@ -6106,7 +6120,7 @@ contains
    real(kr)::eqw,wq,t1
    integer::nsub,isub,izm,ilm
    real(kr)::efl,wlo,whi,plo,phi,r,rkm,tsl,tsh,dtr,ew,tr,wq0
-   logical::linall,lwx
+   logical::linall,lwx,lwide
    logical::lr(nz,nl)
    real(kr)::rl(nz,nl),rh(nz,nl),fq(nz,nl)
    real(kr),parameter::rsub=1.1e0_kr
@@ -6133,6 +6147,7 @@ contains
      .0222222222e0_kr/)
    real(kr),parameter::rndoff=1.000002e0_kr
    real(kr),parameter::delta=0.999995e0_kr
+   real(kr),parameter::wdis=2.e-6_kr
    real(kr),parameter::emax=1.e10_kr
    real(kr),parameter::small=1.e-10_kr
    real(kr),parameter::zero=0.e0_kr
@@ -6175,7 +6190,9 @@ contains
    elow=elo
    if (elo.gt.ehi*(1+small)) call error('panel','elo.gt.ehi.',' ')
    if (abs(elo-elast).ge.elast*small) then
-      if (elo*rndoff.lt.ehi) elo=elo*rndoff
+      ! right limit 2e-6*e above the panel start, but not beyond a
+      ! quarter of a narrow panel (DLA, IAEA, 16 Dec 2026)
+      if (elo*rndoff.lt.ehi) elo=min(elo*rndoff,elo+(ehi-elo)/4)
       elast=elo
       call getflx(elo,en,idiscf,flst,nl,nz)
       call getsig(elo,enext,idisc,slst,nl,nz)
@@ -6197,12 +6214,21 @@ contains
    endif
 
    !--retrieve cross section and flux at upper boundary
+   ! left limit 5e-6*e below the panel end, but not below three
+   ! quarters of a narrow panel.  panels of at most wdis*e keep the
+   ! lanl points: reconr gives a discontinuity as two points one unit
+   ! of the 7th digit apart, which the 5e-6*e shift takes as a step
+   ! (DLA, IAEA, 16 Dec 2026)
    if (enext.lt.delta*ehi) then
       ehi=enext
       ehigh=ehi
+      lwide=ehi-elow.gt.wdis*ehi
       if (idisc.gt.0.and.ehi*delta.gt.elo) ehigh=ehi*delta
+      if (idisc.gt.0.and.lwide) ehigh=max(ehi*delta,elo+(ehi-elo)*3/4)
    else
+      lwide=ehi-elow.gt.wdis*ehi
       ehigh=delta*ehi
+      if (lwide) ehigh=max(delta*ehi,elo+(ehi-elo)*3/4)
    endif
    call getflx(ehigh,en,idiscf,ftmp,nl,nz)
    call getsig(ehigh,enext,idisc,stmp,nl,nz)
@@ -6323,6 +6349,13 @@ contains
       endif
       eq=sigfig(eq,9,0)
       t1=(eq-elow)/(ehi-elow)
+      ! the cross section (and the linear flux) are taken linear through
+      ! the energies where they were evaluated, efl and ehigh, which lie
+      ! 2e-6*e and 5e-6*e inside the panel ends.  lanl put these values
+      ! at the panel ends: a bias of the slope times 5e-6*e at each group
+      ! bound, 33 % in a threshold group 50 ev wide (FENDL-3.2d V-51
+      ! mt63, vitamin-j group 139) (DLA, IAEA, 16 Dec 2026)
+      if (lwide.and.dtr.gt.zero) t1=(eq-efl)*dtr
 
       !--weighting flux at the quadrature point
       ew=eq
@@ -7895,6 +7928,7 @@ contains
    integer::llo,lhi,iz,l,iy,max,nc,lf
    real(kr)::zad,elo,ehi,apsx,enow,eihi,ep,epnext,en
    real(kr)::pspmax,yldd,el,eh,e0,g0,e1,e2,test,pe,disc102
+   real(kr)::g1,g2
    real(kr)::val,fx,ex,cx,cxx,rn,dx
    integer::nx,ncyc,n,ix
    integer,parameter::mxlg=65
@@ -7924,6 +7958,9 @@ contains
    !--initialize
    if (ed.gt.zero) go to 200
    idis=0
+   jlo6=-1
+   jhi6=-1
+   iwpair6=0
    allocate(tmp(ntmp))
    max=ntmp
    mfn=6
@@ -8417,16 +8454,31 @@ contains
          nclo=nint(ddmf6(jlo+4))/nplo
          nphi=nint(ddmf6(jhi+5))
          nchi=nint(ddmf6(jhi+4))/nphi
-         if (ndlo.gt.0) then
-            do i=1,ndlo
-               llo=jlo+6+nclo*(i-1)
-               lhi=jhi+6+nchi*(i-1)
+         ndx=nint(ddmf6(jhi+2))
+         ! lines of the two incident energies matched by energy, not
+         ! by their position in the list: where the number of lines
+         ! changes (FENDL-3.2d Zn-64 mt16 photons: 40 lines at 14 MeV,
+         ! 69 at 16 MeV), lanl interpolated the energy of a line towards
+         ! that of another line, and dropped the extra lines.  a line
+         ! given at one incident energy only is interpolated to zero
+         ! intensity at the other (DLA, IAEA, 16 Dec 2026)
+         if (ndlo.gt.0.or.ndx.gt.0) then
+            call pair6(jlo,jhi,nclo,nchi,ndlo,ndx,mtd)
+            do i=1,npair6
+               llo=jlo+6+nclo*(lpair6(i)-1)
+               lhi=jhi+6+nchi*(hpair6(i)-1)
+               if (lpair6(i).eq.0) llo=lhi
+               if (hpair6(i).eq.0) lhi=llo
                el=ddmf6(llo)
                eh=ddmf6(lhi)
                if (el.lt.zero) el=ed*awr/(awr+1)-el
                if (eh.lt.zero) eh=ed*awr/(awr+1)-eh
                call terp1(elo,el,ehi,eh,ed,e0,2)
-               call terp1(elo,ddmf6(llo+1),ehi,ddmf6(lhi+1),ed,g0,2)
+               g1=0
+               if (lpair6(i).gt.0) g1=ddmf6(llo+1)
+               g2=0
+               if (hpair6(i).gt.0) g2=ddmf6(lhi+1)
+               call terp1(elo,g1,ehi,g2,ed,g0,2)
                do j=1,ng
                   e1=eg(j)
                   if (j.eq.1) e1=0
@@ -8494,10 +8546,16 @@ contains
          endif
       endif
       ! discrete energies in the lab
-      if (lct.ne.2.and.(lct.ne.3.or.awp.ge.alight)) then
-         do i=1,min(ndlo,ndx)
-            el=ddmf6(jlo+6+nclo*(i-1))
-            eh=ddmf6(jhi+6+nchi*(i-1))
+      if (lct.ne.2.and.(lct.ne.3.or.awp.ge.alight).and.&
+        (ndlo.gt.0.or.ndx.gt.0)) then
+         call pair6(jlo,jhi,nclo,nchi,ndlo,ndx,mtd)
+         do i=1,npair6
+            llo=jlo+6+nclo*(lpair6(i)-1)
+            lhi=jhi+6+nchi*(hpair6(i)-1)
+            if (lpair6(i).eq.0) llo=lhi
+            if (hpair6(i).eq.0) lhi=llo
+            el=ddmf6(llo)
+            eh=ddmf6(lhi)
             if (el.lt.zero) el=elo*awr/(awr+1)-el
             if (eh.lt.zero) eh=ehi*awr/(awr+1)-eh
             call mf6cut(el,eh,elo,ehi,ed,eg,ng,enext)
@@ -8510,6 +8568,13 @@ contains
    iglo=1
    ng2=ng
    nq=0
+   ! photons: panel quadrature of 6 lobatto points (nq+2).  between
+   ! the cuts the unit-base feed is a rational function of e; the wide
+   ! photon groups give few cuts and long panels, on which the 3-point
+   ! rule left errors of 2 % of the row (FENDL-3.2d Fe-56 mt5, 0.3 %
+   ! now).  neutron panels are short (fine groups): 3 points kept
+   ! (DLA, IAEA, 16 Dec 2026)
+   if (mfd.eq.18) nq=4
    if (ed.lt.ehi*(1-small).and.ehi.lt.enext*(1-small)) enext=ehi
 
    !--loop back to process additional particles, if any.
@@ -8609,6 +8674,96 @@ contains
    if (ex.ge.en*(1-small).and.ex.lt.enext*(1-small)) enext=ex
    return
    end subroutine mf6cut
+
+   subroutine pair6(jlo,jhi,nclo,nchi,ndlo,ndhi,mtd)
+   !-------------------------------------------------------------------
+   ! Match the discrete lines of two incident energies of a File 6
+   ! law-1 subsection (positions jlo and jhi in ddmf6) by energy:
+   ! secondary lines (E' > 0) with the same energy within 4e-6 (as
+   ! the union list of acer), primary photons (E' < 0, binding
+   ! energy) in their order.  Pair i is (lpair6(i),hpair6(i)); 0
+   ! where the line is absent at that incident energy.  Computed once
+   ! per pair of incident energies (DLA, IAEA, 16 Dec 2026).
+   !-------------------------------------------------------------------
+   use util ! provides mess
+   ! externals
+   integer::jlo,jhi,nclo,nchi,ndlo,ndhi,mtd
+   ! internals
+   integer::i,j,jm,klo,khi,nun
+   real(kr)::el,eh
+   logical,dimension(:),allocatable::used
+   character(60)::strng
+   real(kr),parameter::eps6=4.e-6_kr
+   real(kr),parameter::zero=0
+
+   if (jlo.eq.jlo6.and.jhi.eq.jhi6) return
+   jlo6=jlo
+   jhi6=jhi
+   if (allocated(lpair6)) deallocate(lpair6)
+   if (allocated(hpair6)) deallocate(hpair6)
+   allocate(lpair6(ndlo+ndhi+1))
+   allocate(hpair6(ndlo+ndhi+1))
+   allocate(used(ndhi+1))
+   used=.false.
+   npair6=0
+   nun=0
+   klo=0
+   do i=1,ndlo
+      el=ddmf6(jlo+6+nclo*(i-1))
+      jm=0
+      if (el.ge.zero) then
+         do j=1,ndhi
+            if (used(j)) cycle
+            eh=ddmf6(jhi+6+nchi*(j-1))
+            if (eh.ge.zero.and.&
+              abs(eh-el).le.eps6*max(abs(el),abs(eh))) then
+               jm=j
+               exit
+            endif
+         enddo
+      else
+         ! primary photons in their order
+         klo=klo+1
+         khi=0
+         do j=1,ndhi
+            eh=ddmf6(jhi+6+nchi*(j-1))
+            if (eh.lt.zero) then
+               khi=khi+1
+               if (khi.eq.klo) then
+                  jm=j
+                  exit
+               endif
+            endif
+         enddo
+      endif
+      npair6=npair6+1
+      lpair6(npair6)=i
+      hpair6(npair6)=jm
+      if (jm.gt.0) then
+         used(jm)=.true.
+      else
+         nun=nun+1
+      endif
+   enddo
+   do j=1,ndhi
+      if (.not.used(j)) then
+         npair6=npair6+1
+         lpair6(npair6)=0
+         hpair6(npair6)=j
+         nun=nun+1
+      endif
+   enddo
+   deallocate(used)
+   ! message once per section
+   if (nun.gt.0.and.iwpair6.eq.0) then
+      iwpair6=1
+      write(strng,'(''mt'',i3,'': discrete lines differ between'',&
+        &'' incident energies'')') mtd
+      call mess('getmf6',strng,&
+        'matched by energy; missing lines get zero intensity')
+   endif
+   return
+   end subroutine pair6
 
    subroutine cm2lab(inow,jnow,lnow,c,nl,lang,lep,max)
    !-------------------------------------------------------------------
