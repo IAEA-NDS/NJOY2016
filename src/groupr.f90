@@ -6120,7 +6120,7 @@ contains
    real(kr)::eqw,wq,t1
    integer::nsub,isub,izm,ilm
    real(kr)::efl,wlo,whi,plo,phi,r,rkm,tsl,tsh,dtr,ew,tr,wq0
-   logical::linall,lwx
+   logical::linall,lwx,lwide
    logical::lr(nz,nl)
    real(kr)::rl(nz,nl),rh(nz,nl),fq(nz,nl)
    real(kr),parameter::rsub=1.1e0_kr
@@ -6147,6 +6147,7 @@ contains
      .0222222222e0_kr/)
    real(kr),parameter::rndoff=1.000002e0_kr
    real(kr),parameter::delta=0.999995e0_kr
+   real(kr),parameter::wdis=2.e-6_kr
    real(kr),parameter::emax=1.e10_kr
    real(kr),parameter::small=1.e-10_kr
    real(kr),parameter::zero=0.e0_kr
@@ -6189,7 +6190,9 @@ contains
    elow=elo
    if (elo.gt.ehi*(1+small)) call error('panel','elo.gt.ehi.',' ')
    if (abs(elo-elast).ge.elast*small) then
-      if (elo*rndoff.lt.ehi) elo=elo*rndoff
+      ! right limit 2e-6*e above the panel start, but not beyond a
+      ! quarter of a narrow panel (DLA, IAEA, 16 Dec 2026)
+      if (elo*rndoff.lt.ehi) elo=min(elo*rndoff,elo+(ehi-elo)/4)
       elast=elo
       call getflx(elo,en,idiscf,flst,nl,nz)
       call getsig(elo,enext,idisc,slst,nl,nz)
@@ -6211,12 +6214,21 @@ contains
    endif
 
    !--retrieve cross section and flux at upper boundary
+   ! left limit 5e-6*e below the panel end, but not below three
+   ! quarters of a narrow panel.  panels of at most wdis*e keep the
+   ! lanl points: reconr gives a discontinuity as two points one unit
+   ! of the 7th digit apart, which the 5e-6*e shift takes as a step
+   ! (DLA, IAEA, 16 Dec 2026)
    if (enext.lt.delta*ehi) then
       ehi=enext
       ehigh=ehi
+      lwide=ehi-elow.gt.wdis*ehi
       if (idisc.gt.0.and.ehi*delta.gt.elo) ehigh=ehi*delta
+      if (idisc.gt.0.and.lwide) ehigh=max(ehi*delta,elo+(ehi-elo)*3/4)
    else
+      lwide=ehi-elow.gt.wdis*ehi
       ehigh=delta*ehi
+      if (lwide) ehigh=max(delta*ehi,elo+(ehi-elo)*3/4)
    endif
    call getflx(ehigh,en,idiscf,ftmp,nl,nz)
    call getsig(ehigh,enext,idisc,stmp,nl,nz)
@@ -6337,6 +6349,13 @@ contains
       endif
       eq=sigfig(eq,9,0)
       t1=(eq-elow)/(ehi-elow)
+      ! the cross section (and the linear flux) are taken linear through
+      ! the energies where they were evaluated, efl and ehigh, which lie
+      ! 2e-6*e and 5e-6*e inside the panel ends.  lanl put these values
+      ! at the panel ends: a bias of the slope times 5e-6*e at each group
+      ! bound, 33 % in a threshold group 50 ev wide (FENDL-3.2d V-51
+      ! mt63, vitamin-j group 139) (DLA, IAEA, 16 Dec 2026)
+      if (lwide.and.dtr.gt.zero) t1=(eq-efl)*dtr
 
       !--weighting flux at the quadrature point
       ew=eq
