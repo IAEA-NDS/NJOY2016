@@ -19,8 +19,11 @@ module unresm
    ! background <= 0 (nsgm), with 1-yj or 1-yk <= 0.001 (the isolated
    ! resonance sum exceeds the level spacing, nyjk) and with negative
    ! cross sections (nneg); first and last energy of each kind
-   integer::nsgm,nyjk,nneg
+   integer::nsgm,nyjk,nneg,nsgr
    real(kr)::esgm(2),eyjk(2),eneg(2)
+   ! energies with no sigma0 of card 4 in [sigma_t,inf/50, 10
+   ! sigma_t,inf] (DLA, IAEA, 14 Dec 2026)
+   real(kr)::esgr(2)
    ! parameters required outside their tabulated energy grid (ngrd),
    ! first and last energy (DLA, IAEA, 10 Dec 2026)
    integer::ngrd
@@ -38,6 +41,14 @@ module unresm
    ! IAEA, 10 Dec 2026): 0 etox (LANL), 1 Laplace (exponential
    ! moments with GOE level statistics, no ladder sampling)
    integer::iurm
+   ! probability tables (DLA, IAEA, 14 Dec 2026): nbnd bands (0 none,
+   ! 2-6, one more with a floor band), fitted at the sigma0 of card 4
+   ! (itab=0) or at internal points relative to <sigt> (itab=1)
+   integer::nbnd,itab
+   logical::ltab
+   integer,parameter::nzin=10
+   real(kr)::zint(nzin)
+   real(kr),dimension(:,:),allocatable::szi
    ! Laplace method: points (energy, sigma0) where the t integral was
    ! cut at the minimum of its integrand (single-level totals below
    ! zero), first and last energy
@@ -56,8 +67,42 @@ module unresm
    ! and last energy
    real(kr)::smin
    real(kr),parameter::fmaxr=0.1e0_kr
-   integer::nflr,nsmr
-   real(kr)::eflr(2),esmr(2)
+   integer::nflr,nsmr,nflb
+   real(kr)::eflr(2),esmr(2),eflb(2)
+   ! probability tables of the Laplace method, nbnd=2-6 bands
+   ! (DLA, IAEA, 12 Dec 2026): moments of each sigma0 and of the dilute
+   ! limit sdil (umom), table of the current energy (utab: probability,
+   ! total, elastic, fission, capture of each band), competition flags
+   ! of mt153 (iinel, iabso, as purr) and counters of the messages
+   ! (bands reduced, bands split to keep nbin, negative partials,
+   ! bondarenko of the table off mt152 by more than tptab)
+   integer,parameter::mxbnd=7
+   real(kr),parameter::sdil=1.e10_kr
+   real(kr),parameter::tptab=1.e-3_kr
+   real(kr),dimension(:,:),allocatable::umom
+   real(kr)::utab(5,mxbnd),ubmin
+   ! floor band (DLA, IAEA, 13 Dec 2026): ufl = probability, total,
+   ! elastic, fission, capture, other of the part below the floor
+   logical::lufl
+   real(kr)::ufl(6)
+   ! moments, floor and floor band of each energy, stored for the
+   ! tables built once all the energies are done (DLA, IAEA,
+   ! 13 Dec 2026)
+   integer::ieu
+   real(kr),dimension(:,:,:),allocatable::smom
+   real(kr),dimension(:,:),allocatable::sfl
+   real(kr),dimension(:),allocatable::sbm
+   logical,dimension(:),allocatable::slfl
+   integer::nflz,nbfl
+   real(kr)::eflz(2),ebfl(2)
+   real(kr),parameter::elmin=1.e-6_kr
+   ! probability of the floor above which the material has one band
+   ! more (iurm+1) for it (DLA, IAEA, 13 Dec 2026)
+   real(kr),parameter::fmore=1.e-2_kr
+   integer::iinel,iabso,ncomp
+   real(kr)::ecomp
+   integer::nbred,nbsp,nbneg,nbchk,nb2
+   real(kr)::ebred(2),ebsp(2),ebneg(2),ebchk(2),dbchk,eb2(2)
    ! Laplace method, numerical parameters (convergence study of the
    ! prototype: factors within 0.2% of a tight reference where no cut
    ! is needed; Porter-Thomas nodes: averages within 0.03%):
@@ -87,8 +132,13 @@ module unresm
    integer,parameter::lfst=8
    ! tfre  largest departure of that cubic from the straight line at
    !       mid interval (ln det or a Palm factor); beyond it the
-   !       determinant is computed at every point of the interval
-   real(kr),parameter::tfre=1.e-2_kr
+   !       determinant is computed at every point of the interval:
+   !       1e-2 for the bondarenko values (iurm=1), 1e-4 with the
+   !       probability tables (nbnd>=2), whose moments need the
+   !       transform consistent with its derivative (the tilted
+   !       means) to ~1e-5 (with 1e-2, ~1e-3: spurious bands)
+   !       (DLA, IAEA, 12 Dec 2026)
+   real(kr)::tfre=1.e-2_kr
    real(kr),parameter::wfd=6.e0_kr
    real(kr),parameter::rmxl=8.e0_kr
 
@@ -124,22 +174,61 @@ contains
    !           1 = Laplace: exponential moments of the cross
    !               sections, GOE level statistics in each (l,J)
    !               sequence (Fredholm determinant), no sampling
-   !           2, 3, 4 = Laplace plus 2, 3, 4 probability bands
-   !               (not yet implemented)
    !           iurm=1 messages: energies where single-level totals
    !           below zero are present in the model and, with smin=0,
    !           points (energy, sigma0) where the t integral is cut at
    !           the minimum of its integrand (equivalent floor)
    !   smin    minimum total cross section, iurm=1 only (default=0.02)
-   !           (DLA, IAEA, 11 Dec 2026), as purr smin: the part of the
-   !           distribution of the total below smin is put at smin, the
-   !           difference is added to the elastic.
+   !           (DLA, IAEA, 11-13 Dec 2026), as purr smin, with the
+   !           purr (LANL) rule that the elastic of each sample is not
+   !           below 1e-6 b: the floor is raised to the total where
+   !           the conditional mean of the elastic falls to 1e-6 b, and
+   !           the part of the distribution of the total below it is
+   !           put at the floor or at its mean non-elastic cross
+   !           section (elastic >= 1e-6 b).
    !           smin > 0: fraction of min(sigma_t,inf, sigma_pot),
    !                     smin <= 0.1 (larger values reset to 0.1)
    !           smin < 0: value |smin| in barns, reduced at each
    !                     energy to min(sigma_t,inf, sigma_pot)/10
    !                     if larger
    !           smin = 0: no floor (t integral cut, see above)
+   !   nbnd    probability tables in mt153 (format of purr), iurm=1
+   !           only (default=0) (DLA, IAEA, 12-14 Dec 2026)
+   !           0 = no tables
+   !           2-6 = number of bands; one band more (nbnd+1, at most
+   !               7) for the materials where the part of the total at
+   !               the floor exceeds 1% at some energy: the floor has a
+   !               band of its own, as the first bin of purr.  Rational
+   !               gauss quadrature of <1/(sigt+s0)>: exact at
+   !               infinite dilution (sum p = 1, <sigx>) and at 2n-2
+   !               conditions (values and derivatives) at sigma0 points
+   !               in [sigma_t,inf/50, max(1e4,10 sigma_t,inf)]: first
+   !               sigma_t,inf/50 and sigma_t,inf, then the others by
+   !               the largest gap.  Bands not valid: fewer bands, the
+   !               band of largest probability split to keep n
+   !               (message), never less than two; no negative
+   !               probabilities or partials (non-negative least
+   !               squares).  Heating of each band from the partial
+   !               kermas (mt301, 302, 318, 402) of the pendf, as purr.
+   !   itab    sigma0 points of the fit of the tables (default=1)
+   !           (DLA, IAEA, 14 Dec 2026)
+   !           0 = the sigma0 of card 4 (the table reproduces them)
+   !           1 = internal points relative to sigma_t,inf (1/50,
+   !               1/15, 1/5, 1/2, 1, 2, 5, 10 times sigma_t,inf and
+   !               max(1e4, 20 sigma_t,inf)), and 0.1 b as an extra
+   !               point where sigma_t,inf/50 is above 0.13 b and the
+   !               table has 5 bands or more (DLA, IAEA, 15 Dec 2026),
+   !               not written in mt152, with priority for the sigma0 of
+   !               card 4 inside the range (and near 0.1 b): tables
+   !               good for Monte Carlo codes whatever the sigma0 of
+   !               card 4.
+   !           A dense grid of sigma0 is recommended, with at least 3-4
+   !           values in [sigma_t,inf/50, 10 sigma_t,inf] (typically
+   !           near sigma_t,inf and a few between) and 1e10 for the
+   !           infinite dilution; a message gives the energies with no
+   !           sigma0 of card 4 in that range.  No more than 10 sigma0
+   !           values are recommended (the limit of many application
+   !           codes); at most 30 with probability tables.
    !       card 2 is read as one line: the values after matd are
    !       optional also without a closing slash
    ! card 3
@@ -187,6 +276,14 @@ contains
    real(kr),dimension(:),allocatable::temp
    real(kr),dimension(:),allocatable::sigz
    real(kr),dimension(:,:),allocatable::sigu
+   ! probability tables (nbnd>=2) of the current temperature, and the
+   ! total and partial heating on the unresolved grid (DLA, IAEA,
+   ! 12 Dec 2026)
+   real(kr),dimension(:),allocatable::t153
+   real(kr),dimension(:,:,:),allocatable::uheat
+   integer::nbin,nw153,new153,ihave,k0,nc153,nf1,nf2
+   real(kr)::pfmx,efmx,s0all(40)
+   logical::lw153
    integer,parameter::maxscr=1000
    integer,parameter::maxarry=10000
 
@@ -233,23 +330,33 @@ contains
    nsigz=1
    iurm=0
    smin=0.02e0_kr
+   nbnd=0
+   itab=1
    ! card 2 read as a line and closed with a slash, so that the new
    ! fifth value is optional also on cards without a slash
    ! (DLA, IAEA, 10 Dec 2026)
    read(nsysi,'(a)') card2
    i=len_trim(card2)
    card2(i+2:i+2)='/'
-   read(card2,*) matd,ntemp,nsigz,iprint,iurm,smin
+   read(card2,*) matd,ntemp,nsigz,iprint,iurm,smin,nbnd,itab
    if (matd.eq.0) go to 400
    if (iurm.ge.1.and.smin.gt.fmaxr) then
       write(strng1,'(''smin='',1p,e10.3,'' above 0.1'')') smin
       call mess('unresr',strng1,'reset to 0.1 (fraction of sigma_ref)')
       smin=fmaxr
    endif
-   if (iurm.lt.0.or.iurm.gt.4) call error('unresr',&
-     'illegal iurm',' ')
-   if (iurm.ge.2) call error('unresr',&
-     'iurm=2-4 (probability bands) not yet implemented',' ')
+   if (iurm.lt.0.or.iurm.gt.1) call error('unresr',&
+     'illegal iurm (0 etox, 1 Laplace)',' ')
+   ! probability tables (DLA, IAEA, 14 Dec 2026)
+   if (nbnd.eq.1.or.nbnd.lt.0.or.nbnd.gt.mxbnd-1) call error('unresr',&
+     'illegal nbnd (0 no tables, 2-6 bands)',' ')
+   if (nbnd.ge.2.and.iurm.ne.1) call error('unresr',&
+     'probability tables (nbnd>=2) need iurm=1',' ')
+   if (itab.lt.0.or.itab.gt.1) call error('unresr',&
+     'illegal itab (0 sigma0 of card 4, 1 internal points)',' ')
+   ltab=nbnd.ge.2
+   if (ltab.and.nsigz.gt.30) call error('unresr',&
+     'at most 30 sigma0 with probability tables',' ')
    if (allocated(temp)) then
       deallocate(temp)
       deallocate(sigz)
@@ -258,6 +365,11 @@ contains
    allocate(temp(ntemp))
    allocate(sigz(nsigz))
    allocate(sigu(5,nsigz))
+   ! moments for the probability tables (DLA, IAEA, 12 Dec 2026)
+   if (allocated(umom)) deallocate(umom)
+   if (ltab) allocate(umom(10,nsigz+1+nzin))
+   tfre=1.e-2_kr
+   if (ltab) tfre=1.e-4_kr
    read(nsysi,*) (temp(i),i=1,ntemp)
    read(nsysi,*) (sigz(i),i=1,nsigz)
    write(nsyso,'(/&
@@ -272,6 +384,9 @@ contains
      &'' method (0 etox, 1 Laplace) ........... '',i10)') iurm
    if (iurm.ge.1) write(nsyso,'(&
      &'' minimum total (smin) ................. '',1p,e10.3)') smin
+   if (iurm.ge.1) write(nsyso,'(&
+     &'' probability table bands (0 none, 2-6)  '',i10/&
+     &'' table fit (0 card 4 sigma0, 1 intern.) '',i10)') nbnd,itab
    ! meaning of iurm, printed after the input listing
    ! (DLA, IAEA, 10 Dec 2026)
    if (iurm.eq.0) then
@@ -288,15 +403,19 @@ contains
         &''   determinant of the GOE kernel); no ladder sampling.'')')
       if (smin.ne.0) then
          write(nsyso,'(&
-           &''   smin: floor of the total cross section, as purr. The''/&
-           &''   part of the distribution of the total below the floor''/&
-           &''   is put at the floor and the difference is added to the''/&
-           &''   elastic. It is found from the saddle point ts of the''/&
-           &''   transform (tilted mean of the total equal to the floor,''/&
-           &''   gaussian tilted distribution around it), so that only''/&
-           &''   t<=ts is used; beyond ts the transform is dominated by''/&
-           &''   the single-level totals below zero (interference''/&
-           &''   minima). A message gives the energies concerned.'')')
+           &''   smin: floor of the total cross section, as purr. It''/&
+           &''   is found from the saddle point ts of the transform''/&
+           &''   (tilted mean of the total equal to the floor, gaussian''/&
+           &''   tilted distribution around it), so that only t<=ts is''/&
+           &''   used; beyond ts the transform is dominated by the''/&
+           &''   single-level totals below zero (interference minima).''/&
+           &''   As purr (LANL rule), the elastic of each sample is not''/&
+           &''   below 1e-6 b: the floor is raised to the total where''/&
+           &''   the conditional mean of the elastic falls to 1e-6 b,''/&
+           &''   and the part of the distribution below it is put at''/&
+           &''   the floor or at its mean non-elastic cross section,''/&
+           &''   with the elastic the rest. Messages give the energies''/&
+           &''   concerned.'')')
          if (smin.gt.0) then
             write(nsyso,'(&
               &''   smin>0: total not below smin*min(sigma_t,inf,''/&
@@ -316,6 +435,49 @@ contains
            &''   the range needed for a sigma0), they are kept in the''/&
            &''   averages; a message gives the energies concerned.'')')
       endif
+      if (ltab) then
+         write(nsyso,'(&
+           &''   nbnd='',i1,'': probability tables of '',i1,'' bands in''/&
+           &''   mt153 (format of purr; '',i1,'' bands for the materials''/&
+           &''   where the part of the total at the floor exceeds 1% at''/&
+           &''   some energy: the floor has a band of its own, as the''/&
+           &''   first bin of purr). Rational gauss quadrature of''/&
+           &''   <1/(sigt+s0)>: exact at infinite dilution and at 2n-2''/&
+           &''   conditions (values and derivatives) at sigma0 points''/&
+           &''   in [sigma_t,inf/50, max(1e4,10 sigma_t,inf)], first''/&
+           &''   sigma_t,inf/50 and sigma_t,inf. No negative''/&
+           &''   probabilities or partials; never less than two bands.''/&
+           &''   Heating of each band from the partial kermas of the''/&
+           &''   pendf, as purr. Messages where fewer bands are''/&
+           &''   possible (the band of largest probability is split),''/&
+           &''   where the partials follow from non-negative least''/&
+           &''   squares, or where the table differs from mt152 at the''/&
+           &''   sigma0 of card 4 by more than 0.1%.'')')&
+           nbnd,nbnd,min(nbnd+1,mxbnd)
+         if (itab.eq.1) then
+            write(nsyso,'(&
+              &''   itab=1: the tables are fitted at internal sigma0''/&
+              &''   points relative to sigma_t,inf (1/50, 1/15, 1/5,''/&
+              &''   1/2, 1, 2, 5, 10 times, and max(1e4, 20 times)),''/&
+              &''   and 0.1 b as an extra point where sigma_t,inf/50''/&
+              &''   is above 0.13 b and the table has 5 bands or more''/&
+              &''   (not the floor band), not written in mt152, with''/&
+              &''   priority for the sigma0 of card 4 inside the range''/&
+              &''   (and near 0.1 b): good for Monte Carlo codes''/&
+              &''   whatever the sigma0 of card 4.'')')
+         else
+            write(nsyso,'(&
+              &''   itab=0: the tables are fitted at the sigma0 of''/&
+              &''   card 4 (reproduced where they are in the range);''/&
+              &''   elsewhere they are extrapolated.'')')
+         endif
+      endif
+      write(nsyso,'(&
+        &''   sigma0: a dense grid is recommended, with at least''/&
+        &''   3-4 values in [sigma_t,inf/50, 10 sigma_t,inf] and 1e10''/&
+        &''   for the infinite dilution (message for the energies''/&
+        &''   with none); no more than 10 values are recommended''/&
+        &''   (limit of many application codes).'')')
    endif
 
    !--loop over requested temperatures
@@ -364,6 +526,9 @@ contains
    call rdunf3(eunr,sb,nunr,scr)
    ! lssf=1: file 3 total against its components, as purr, for both
    ! methods (DLA, IAEA, 12 Dec 2026)
+   ! competitive reactions and flags of mt153, as purr (DLA, IAEA,
+   ! 12 Dec 2026)
+   call ucomp(eunr,sb,nunr,scr)
    if (lssf.gt.0) call ulssf1(eunr,sb,nunr,scr)
   130 continue
    nb=12+nsigz+nunr*(1+5*nsigz)
@@ -388,11 +553,42 @@ contains
       b(l)=sigz(i)
    enddo
 
+   !--probability tables (nbnd>=2): heating of the pendf tape for all
+   !--temperatures, read once (DLA, IAEA, 12 Dec 2026)
+   nbin=0
+   lw153=.false.
+   if (ltab.and.nin.ne.0.and.nout.ne.0) then
+      lw153=.true.
+      nbin=nbnd
+      if (it.eq.1) then
+         if (allocated(uheat)) deallocate(uheat)
+         allocate(uheat(4,nunr,ntemp))
+         uheat=0
+         call urdheat(scr,uheat,eunr,ntemp,nunr,ihave)
+         if (ihave.eq.0) call mess('unresr',&
+           'no heating found on pendf','ur heating set to zero')
+         if (ihave.eq.1) call mess('unresr',&
+           'no partial heating xsecs found on pendf',&
+           'ur heating will not selfshield')
+      endif
+      if (allocated(smom)) deallocate(smom,sfl,sbm,slfl,szi)
+      allocate(smom(10,nsigz+1+nzin,nunr),sfl(6,nunr),sbm(nunr),&
+        slfl(nunr),szi(nzin,nunr))
+      nbred=0
+      nbsp=0
+      nbneg=0
+      nb2=0
+      nbfl=0
+      nbchk=0
+      dbchk=0
+   endif
+
    !--compute unresolved resonance cross-sections
    !--for all grid points and values of sigma zero.
    nsgm=0
    nyjk=0
    nneg=0
+   nsgr=0
    ngrd=0
    nrov=0
    rovg=0
@@ -400,6 +596,8 @@ contains
    nnsl=0
    nflr=0
    nsmr=0
+   nflb=0
+   nflz=0
    do ie=1,nunr
       ez=eunr(ie)
       l=l+1
@@ -423,6 +621,8 @@ contains
       endif
       if (iprint.eq.1) write(nsyso,&
         '('' energy ='',1p,e12.4)') ez
+      ieu=0
+      if (lw153) ieu=ie
       call unresl(ez,temz,sigz,nsigz,bkgz,sigu,arry)
       do ix=1,5
          do is=1,nsigz
@@ -435,17 +635,83 @@ contains
            (sigu(ix,j),j=1,nsigz)
       enddo
    enddo
+   ! probability tables (cross sections; heating and factors with
+   ! lssf=1 at output): one band more for the whole material (at most
+   ! mxbnd) where the floor has a band of its own at some energy, as
+   ! purr (floor above 0.1%), so that the other bands keep the number
+   ! requested (DLA, IAEA, 12-13 Dec 2026)
+   if (lw153) then
+      ! largest probability of the floor, energies above 0.1% (floor
+      ! band possible) and above 1% (one band more)
+      pfmx=0
+      efmx=0
+      nf1=0
+      nf2=0
+      do ie=1,nunr
+         if (slfl(ie)) then
+            if (sfl(1,ie).gt.pfmx) then
+               pfmx=sfl(1,ie)
+               efmx=eunr(ie)
+            endif
+            if (sfl(1,ie).gt.1.e-3_kr) nf1=nf1+1
+            if (sfl(1,ie).gt.fmore) nf2=nf2+1
+         endif
+      enddo
+      if (nf1.gt.0) then
+         write(strng1,'(''floor: max probability'',1p,e10.3,&
+           &'' at e='',e10.3)') pfmx,efmx
+         write(strng2,'(i4,'' e above 0.1% (floor band),'',i4,&
+           &'' above 1%'')') nf1,nf2
+         call mess('unresr',strng1,strng2)
+      endif
+      if (nf2.gt.0) then
+         nbin=min(nbnd+1,mxbnd)
+         write(strng1,'(i2,'' bands (nbnd+1): floor band, as purr'')')&
+           nbin
+         call mess('unresr',strng1,'floor above 1% at some energy')
+      endif
+      nw153=(1+6*nbin)*nunr
+      if (allocated(t153)) deallocate(t153)
+      allocate(t153(nw153))
+      t153=0
+      do ie=1,nunr
+         umom=smom(:,:,ie)
+         ufl=sfl(:,ie)
+         lufl=slfl(ie)
+         ! sigma0 of card 4, sdil and the internal points of this energy
+         s0all(1:nsigz)=sigz(1:nsigz)
+         s0all(nsigz+1)=sdil
+         s0all(nsigz+2:nsigz+1+nzin)=szi(:,ie)
+         call ulptab(eunr(ie),nbin,s0all,nsigz+1+nzin,nsigz,sbm(ie))
+         k0=(ie-1)*(1+6*nbin)
+         t153(k0+1)=eunr(ie)
+         do i=1,5
+            do j=1,nbin
+               t153(k0+1+j+(i-1)*nbin)=utab(i,j)
+            enddo
+         enddo
+      enddo
+   endif
    ! etox validity messages (DLA, IAEA, 9 Dec 2026)
    call uchk(temz)
+   if (lw153) call uptchk(temz)
    if (nin.eq.0) go to 310
    if (nout.eq.0) go to 310
 
-   !--check for previous mt152
+   !--check for previous mt152 and, with the probability tables,
+   !--mt153 (DLA, IAEA, 12 Dec 2026)
    new=1
+   new153=1
    call findf(matd,2,151,nin)
    call tosend(nin,0,0,scr)
    call contio(nin,0,0,scr,nb,nw)
-   if (mth.eq.152) new=0
+   if (mth.eq.152) then
+      new=0
+      call tosend(nin,0,0,scr)
+      call contio(nin,0,0,scr,nb,nw)
+   endif
+   if (mth.eq.153) new153=0
+   if (.not.lw153) new153=0
    call findf(matd,1,451,nin)
 
    !--write new pendf tape
@@ -453,6 +719,7 @@ contains
    if (iverf.lt.5) then
       nx=n2h
       if (nx.gt.0.and.new.gt.0) scr(6)=scr(6)+1
+      if (nx.gt.0.and.new153.gt.0) scr(6)=scr(6)+1
    endif
    call contio(0,nout,0,scr,nb,nw)
    if (iverf.ge.5) call contio(nin,nout,0,scr,nb,nw)
@@ -462,6 +729,7 @@ contains
    if (iverf.ge.5) then
       nx=n2h
       if (nx.gt.0.and.new.gt.0) scr(6)=scr(6)+1
+      if (nx.gt.0.and.new153.gt.0) scr(6)=scr(6)+1
    endif
    call hdatio(0,nout,0,scr,nb,nw)
    do while (nb.ne.0)
@@ -469,7 +737,7 @@ contains
    enddo
    nw=nx
    if (nw.ne.0) then
-      nc=6*nx+6
+      nc=6*nx+12
       allocate(c(nc))
       nd=6*nx
       allocate(d(nd))
@@ -498,6 +766,26 @@ contains
          enddo
          j=j+6
       enddo
+      ! new mt153 after mt152 (DLA, IAEA, 12 Dec 2026)
+      if (new153.gt.0) then
+         nc153=(1+6*nbin)*nunr
+         nc153=2+(nc153-1)/6
+         do i=1,j,6
+            if (nint(c(i+2)).eq.2.and.nint(c(i+3)).eq.152) then
+               do k=j,i+6,-1
+                  c(k+6)=c(k)
+               enddo
+               c(i+6)=0
+               c(i+7)=0
+               c(i+8)=2
+               c(i+9)=153
+               c(i+10)=nc153
+               c(i+11)=0
+               j=j+6
+               exit
+            endif
+         enddo
+      endif
       nwd=j/6
       call dictio(0,nout,0,c,nb,nwd)
       deallocate(d)
@@ -507,6 +795,8 @@ contains
    call tofend(nin,nout,0,scr)
    call tosend(nin,nout,0,scr)
    if (new.eq.0) call tosend(nin,0,0,scr)
+   ! previous mt153 replaced by the new one (DLA, IAEA, 12 Dec 2026)
+   if (lw153.and.new153.eq.0) call tosend(nin,0,0,scr)
    ! write new mt on output tape
    math=matd
    mfh=2
@@ -527,6 +817,8 @@ contains
    go to 210
   220 continue
    call asend(nout,0)
+   ! new mt153: probability tables (DLA, IAEA, 12 Dec 2026)
+   if (lw153) call wr153(t153,nbin,nunr,uheat(:,:,it),ihave,temz,za,awr)
    ! copy file end card and rest of material
    call tomend(nin,nout,0,scr)
 
@@ -1069,38 +1361,35 @@ contains
    return
    end subroutine rdunf3
 
-   subroutine ulssf1(eunr,sb,nunr,scr)
+   subroutine ucomp(eunr,sb,nunr,scr)
    !--------------------------------------------------------------------
-   ! LSSF=1, both methods: check of the file-3 total against its
-   ! components on the unresolved grid, as purr (rdf3un) (DLA, IAEA,
-   ! 12 Dec 2026).  The other reactions (total - elastic - fission -
-   ! capture) are a background of the total only where a competitive
-   ! reaction is open: a reaction of file 3 other than 1, 2, 3, 18, 19,
-   ! 102 with threshold below the top of the unresolved range, and
-   ! from the first energy where the other reactions are positive.
-   ! Elsewhere the total is set to the sum of its components (as the
-   ! total reconstructed by reconr in the pendf tape, to whose file 3
-   ! the self-shielding factors are applied) and a message is given
-   ! (evaluation issue: e.g. ENDF/B-VIII.1 Pu-240 at 30-40 keV, below
-   ! the inelastic threshold, total above its components by 0.4 b).
-   ! A total below its components is also reported.
+   ! Competitive reactions in the unresolved range, as purr (rdf3un)
+   ! (DLA, IAEA, 12 Dec 2026; from ulssf1): number of reactions of
+   ! file 3 other than 1, 2, 3, 18, 19, 102 (not the redundant sums)
+   ! with threshold below the top of the unresolved range (ncomp),
+   ! first energy where the other reactions of file 3 are positive
+   ! (ecomp), and the competition flags of mt153 (iinel, iabso): -1 no
+   ! competition, the mt if only one reaction, 4 (inelastic) or 0
+   ! (absorption) if more than one.
    !--------------------------------------------------------------------
-   use util ! provides mess
+   use mainio ! provides nsyso
    use endf ! provides contio,gety1,findf
    ! externals
    integer::nunr
    real(kr)::eunr(nunr),sb(nunr,4),scr(*)
    ! internals
-   integer::nb,nw,idis,ie,icx,ncomp
-   real(kr)::e,enext,y,sigx,total,ecomp
-   character(60)::strng1,strng2
+   integer::nb,nw,idis,ie,icx,k,nthr
+   real(kr)::e,enext,y,sigx
+   integer,parameter::mxthr=200
+   integer::mthr(mxthr)
+   real(kr)::ethr(mxthr)
    real(kr),parameter::up=1.00001e0_kr
    real(kr),parameter::small=1.e-5_kr
-   real(kr),parameter::tol=1.e-6_kr
 
    !--competitive reactions: thresholds of file 3 (same reactions as
    !--purr: not the redundant sums, not 18, 19, 102)
    ncomp=0
+   nthr=0
    call findf(matd,3,1,nendf)
    call contio(nendf,0,0,scr,nb,nw)
    do while (mfh.eq.3.and.mth.le.891)
@@ -1113,7 +1402,14 @@ contains
          ! threshold: first energy of the reaction
          e=0
          call gety1(e,enext,idis,y,nendf,scr)
-         if (up*enext.lt.eunr(nunr)) ncomp=ncomp+1
+         if (up*enext.lt.eunr(nunr)) then
+            ncomp=ncomp+1
+            if (nthr.lt.mxthr) then
+               nthr=nthr+1
+               mthr(nthr)=mth
+               ethr(nthr)=enext
+            endif
+         endif
       endif
       call tosend(nendf,0,0,scr)
       call contio(nendf,0,0,scr,nb,nw)
@@ -1127,6 +1423,60 @@ contains
    enddo
    ecomp=eunr(nunr)*2
    if (icx.gt.0) ecomp=eunr(icx)
+
+   !--competition flags of mt153, as purr
+   iinel=-1
+   iabso=-1
+   if (icx.gt.0) then
+      do k=1,nthr
+         if (mthr(k).gt.4) then
+            if (mthr(k).ge.51.and.mthr(k).le.91) then
+               if (iinel.lt.0) then
+                  iinel=mthr(k)
+               else
+                  iinel=4
+               endif
+            else
+               if (iabso.lt.0) then
+                  iabso=mthr(k)
+               else
+                  iabso=0
+               endif
+            endif
+         endif
+      enddo
+      if (ltab) write(nsyso,'(/'' competition starts at'',1p,e12.4/&
+        &'' inelastic competition flag set to '',i3/&
+        &'' absorption competition flag set to '',i3)') ecomp,iinel,iabso
+   endif
+   return
+   end subroutine ucomp
+
+   subroutine ulssf1(eunr,sb,nunr,scr)
+   !--------------------------------------------------------------------
+   ! LSSF=1, both methods: check of the file-3 total against its
+   ! components on the unresolved grid, as purr (rdf3un) (DLA, IAEA,
+   ! 12 Dec 2026).  The other reactions (total - elastic - fission -
+   ! capture) are a background of the total only where a competitive
+   ! reaction is open (ucomp): a reaction of file 3 other than 1, 2, 3,
+   ! 18, 19, 102 with threshold below the top of the unresolved range,
+   ! and from the first energy where the other reactions are positive.
+   ! Elsewhere the total is set to the sum of its components (as the
+   ! total reconstructed by reconr in the pendf tape, to whose file 3
+   ! the self-shielding factors are applied) and a message is given
+   ! (evaluation issue: e.g. ENDF/B-VIII.1 Pu-240 at 30-40 keV, below
+   ! the inelastic threshold, total above its components by 0.4 b).
+   ! A total below its components is also reported.
+   !--------------------------------------------------------------------
+   use util ! provides mess
+   ! externals
+   integer::nunr
+   real(kr)::eunr(nunr),sb(nunr,4),scr(*)
+   ! internals
+   integer::ie
+   real(kr)::sigx,total
+   character(60)::strng1,strng2
+   real(kr),parameter::tol=1.e-6_kr
 
    !--total against its components
    do ie=1,nunr
@@ -1180,7 +1530,7 @@ contains
    integer::ntempu,ispot,is,ks,i,isect,mode,inow,nls,lfw
    integer::ne,iest,itp,l,njs,ll,j,ifst,intl,int,is0,kx
    integer::mu,nu,lu,nqf,nqn,nqx,kf,kn,kl,iro,ip,ir,idx
-   integer::kkx,ns,knm1,ksp
+   integer::kkx,ns,knm1,ksp,ix,im
    real(kr)::k,cwaven,c2,ac,e,spot,sint,abn,awri,ay,spi
    real(kr)::rat,aw,aa,e2,ab,rho,rhoc,vl,ps,aaa
    real(kr)::amux,gxx,amuf,dx,aj,amun,gnox,ggx,gfx,gj,gnx,d
@@ -1227,6 +1577,8 @@ contains
    real(kr),parameter::zero=0
    real(kr),parameter::one=1.e0_kr
    real(kr),parameter::small=1.e-8_kr
+   real(kr),parameter::sgmn6=1.e-6_kr
+   logical::lneg
    real(kr),parameter::tyjk=1.e-3_kr
    logical::noissue=.true.
    character(60)::strng1,strng2
@@ -1511,10 +1863,16 @@ contains
    !--Laplace method (DLA, IAEA, 10 Dec 2026)
    if (iurm.ge.1) then
       call ulapl(e,ks,sqp,sigbkg,spot,sig0,nsig0,sigu)
-      do is=1,nsig0
-         if (minval(sigu(1:5,is)).lt.zero.or.&
-           any(sigu(1:5,is).ne.sigu(1:5,is))) call uflag(nneg,eneg,e)
-      enddo
+      ! probability table (DLA, IAEA, 12 Dec 2026)
+      ! moments of the probability table stored: the tables follow
+      ! once all the energies are done (DLA, IAEA, 13 Dec 2026)
+      if (ltab.and.ieu.gt.0) then
+         smom(:,:,ieu)=umom
+         szi(:,ieu)=zint
+         sfl(:,ieu)=ufl
+         slfl(ieu)=lufl
+         sbm(ieu)=ubmin
+      endif
       go to 260
    endif
 
@@ -1569,11 +1927,37 @@ contains
       sigu(3,is)=sigf(1,is,1)+sigbkg(3)
       sigu(4,is)=sigf(1,is,2)+sigbkg(4)
       sigu(5,is)=sigf(1,is,5)
-      ! negative or undefined values (DLA, IAEA, 9 Dec 2026)
-      if (minval(sigu(1:5,is)).lt.zero.or.&
-        any(sigu(1:5,is).ne.sigu(1:5,is))) call uflag(nneg,eneg,e)
    enddo
   260 continue
+   ! negative partials (e.g. a negative file 3 background, lssf=0,
+   ! added to a shielded resonance part) raised to 1e-6 b, as purr
+   ! does with each sample, the total with them; undefined values
+   ! counted (message at the end) (DLA, IAEA, 9 and 13 Dec 2026)
+   do is=1,nsig0
+      lneg=.false.
+      do ix=2,4
+         if (sigu(ix,is).lt.zero) then
+            lneg=.true.
+            sigu(1,is)=sigu(1,is)+(sgmn6-sigu(ix,is))
+            sigu(ix,is)=sgmn6
+         endif
+      enddo
+      if (sigu(1,is).lt.zero) lneg=.true.
+      if (any(sigu(1:5,is).ne.sigu(1:5,is))) lneg=.true.
+      if (lneg) call uflag(nneg,eneg,e)
+   enddo
+   ! sigma0 of card 4 in [sigma_t,inf/50, 10 sigma_t,inf]: the dilute
+   ! total at the largest sigma0 (DLA, IAEA, 14 Dec 2026)
+   im=1
+   do is=2,nsig0
+      if (sig0(is).gt.sig0(im)) im=is
+   enddo
+   lneg=.true.
+   do is=1,nsig0
+      if (is.ne.im.and.sig0(is).ge.sigu(1,im)/50.and.&
+        sig0(is).le.10*sigu(1,im)) lneg=.false.
+   enddo
+   if (lneg) call uflag(nsgr,esgr,e)
    ! overlapping resonances: largest indicator of the sequences with
    ! at least 5% of the largest strength (DLA, IAEA, 10 Dec 2026)
    smx=maxval(sks(1:ks))
@@ -1622,7 +2006,8 @@ contains
    integer::i,is,kc
    logical::cut
    real(kr)::bel,bfi,bca,btot,sbar,smn,t1,tmax,s,h,h2,gmx
-   real(kr)::f,fel,ffi,fca,fcx,f2,ft2,srmin,sm
+   real(kr)::f,f2,srmin,sm,fx(4),f2x(4)
+   integer::ix,nsx
    real(kr)::tend,ya,yb,yc,den,u,w
    integer::j0
    real(kr)::tg(lnt),lt(lnt),pel(lnt),pfi(lnt),pca(lnt),pcx(lnt)
@@ -1654,6 +2039,9 @@ contains
       if (sig0(is).ge.zero) smn=min(smn,sig0(is))
    enddo
    if (smn.eq.huge(smn)) smn=0
+   ! tables fitted at the internal points (down to <sigt>/50): the t
+   ! grid of the smallest sigma0 (DLA, IAEA, 14 Dec 2026)
+   if (ltab.and.itab.eq.1) smn=0
    tmax=200/(smn+0.2e0_kr*max(spot,0.1e0_kr))
    ! geometric grid with lpo points per octave, from tmax down to
    ! tsml/sbar (at most lnt points): t(i+lpo) = 2 t(i), so that
@@ -1706,6 +2094,34 @@ contains
             call uflag(nsmr,esmr,e)
          endif
       endif
+      ! the total is not below its non-elastic background (fission,
+      ! capture and other reactions of file 3), as purr, which keeps
+      ! the elastic of each sample >= 0 (LANL limit) before the floor:
+      ! with an open competitive reaction (e.g. inelastic) above smin,
+      ! the elastic of the lowest totals would be negative (DLA, IAEA,
+      ! 12 Dec 2026)
+      if (btot-bel.gt.bmin) then
+         bmin=btot-bel
+         call uflag(nflb,eflb,e)
+      endif
+      ! the elastic of each sample >= 1e-6 b, as purr (LANL rule)
+      ! before the floor: the floor is raised to the total where the
+      ! tilted mean of the elastic (its conditional mean given the
+      ! total, saddle point) falls to elmin; below it the samples have
+      ! a negative elastic and their total is their non-elastic
+      ! (DLA, IAEA, 13 Dec 2026)
+      do i=1,ntl-1
+         if (ptot(i).le.bmin) exit
+         if (pel(i).ge.elmin.and.pel(i+1).lt.elmin) then
+            u=(pel(i)-elmin)/(pel(i)-pel(i+1))
+            w=ptot(i)+u*(ptot(i+1)-ptot(i))
+            if (w.gt.bmin) then
+               bmin=w
+               call uflag(nflz,eflz,e)
+            endif
+            exit
+         endif
+      enddo
       do i=1,ntl
          px(i,1)=pel(i)
          px(i,2)=pfi(i)
@@ -1714,6 +2130,26 @@ contains
       enddo
       call ulflr(bmin,tg,lt,px,ptot,lflr,lts,pmu,pfl)
       if (lflr) call uflag(nflr,eflr,e)
+   endif
+   ! floor for the check of the bands (DLA, IAEA, 12 Dec 2026)
+   ubmin=0
+   if (lflr) ubmin=bmin
+   ! part below the floor: total max(bmin, <non-elastic>+elmin), the
+   ! elastic the rest (>= elmin) (DLA, IAEA, 13 Dec 2026)
+   lufl=.false.
+   ufl=0
+   if (lflr) then
+      if (pfl(1).gt.zero) then
+         lufl=.true.
+         ufl(1)=pfl(1)
+         ! partials >= 0 (their linear extrapolation below the floor
+         ! can give small negative means, Na-22 ENDF/B-VIII.1)
+         ufl(4)=max(pfl(3)/pfl(1),zero)
+         ufl(5)=max(pfl(4)/pfl(1),zero)
+         ufl(6)=max(pfl(5)/pfl(1),zero)
+         ufl(2)=max(bmin,ufl(4)+ufl(5)+ufl(6)+elmin)
+         ufl(3)=ufl(2)-ufl(4)-ufl(5)-ufl(6)
+      endif
    endif
 
    !--single-level totals below zero present in the model at this
@@ -1727,9 +2163,48 @@ contains
       endif
    enddo
 
-   !--t integrals for each sigma0
-   do is=1,nsig0
-      s=sig0(is)
+   !--t integrals for each sigma0; with the probability tables
+   !--(nbnd>=2) one more at sigma0=sdil for the dilute values and nzin
+   !--internal points (14 Dec 2026), and the
+   !--moments of each sigma0 are kept in umom (DLA, IAEA, 12 Dec 2026):
+   !--  umom(1)=<1/(sigt+s0)>, umom(2)=<1/(sigt+s0)^2>,
+   !--  umom(3:6)=<sigx/(sigt+s0)>, umom(7:10)=<sigx/(sigt+s0)^2>,
+   !--  x = elastic, fission, capture, other (background, competition)
+   do i=1,ntl
+      px(i,1)=pel(i)
+      px(i,2)=pfi(i)
+      px(i,3)=pca(i)
+      px(i,4)=pcx(i)
+   enddo
+   nsx=nsig0
+   if (ltab) nsx=nsig0+1+nzin
+   do is=1,nsx
+      if (is.le.nsig0) then
+         s=sig0(is)
+      else if (is.eq.nsig0+1) then
+         s=sdil
+      else
+         ! internal points of the tables, relative to the dilute total
+         ! (just computed at sdil): <sigt> times 1/50, 1/15, 1/5, 1/2,
+         ! 1, 2, 5, 10 and max(1e4, 20 <sigt>), and 0.1 b
+         ! (DLA, IAEA, 14 Dec 2026)
+         if (is.eq.nsig0+2) then
+            w=(umom(3,nsig0+1)+umom(4,nsig0+1)+umom(5,nsig0+1)&
+              +umom(6,nsig0+1))/umom(1,nsig0+1)
+            zint(1)=w/50
+            zint(2)=w/15
+            zint(3)=w/5
+            zint(4)=w/2
+            zint(5)=w
+            zint(6)=2*w
+            zint(7)=5*w
+            zint(8)=10*w
+            zint(9)=max(1.e4_kr,20*w)
+            ! and 0.1 b, used only below <sigt>/50 (DLA, IAEA, 14 Dec 2026)
+            zint(10)=0.1e0_kr
+         endif
+         s=zint(is-nsig0-1)
+      endif
       ! first interval [0,t1]: integrand at t=0 times exp(-s0 t)
       if (s*tg(1).gt.tsml) then
          h=(1-exp(-s*tg(1)))/s
@@ -1755,118 +2230,1395 @@ contains
          gt2=g0(ntl)*(tg(ntl)/rate+1/rate**2)
          f=h*r0+gt
          f2=h2*r0+gt2
-         fel=h*r0*pmu(1,1)+gt*pmu(1,ntl)
-         ffi=h*r0*pmu(2,1)+gt*pmu(2,ntl)
-         fca=h*r0*pmu(3,1)+gt*pmu(3,ntl)
-         fcx=h*r0*pmu(4,1)+gt*pmu(4,ntl)
-         ft2=h2*r0*sum(pmu(1:4,1))+gt2*sum(pmu(1:4,ntl))
-         do i=2,ntl
-            h=(tg(i)-tg(i-1))/2
-            f=f+h*(g0(i)+g0(i-1))
-            fel=fel+h*(pmu(1,i)*g0(i)+pmu(1,i-1)*g0(i-1))
-            ffi=ffi+h*(pmu(2,i)*g0(i)+pmu(2,i-1)*g0(i-1))
-            fca=fca+h*(pmu(3,i)*g0(i)+pmu(3,i-1)*g0(i-1))
-            fcx=fcx+h*(pmu(4,i)*g0(i)+pmu(4,i-1)*g0(i-1))
-            f2=f2+h*(tg(i)*g0(i)+tg(i-1)*g0(i-1))
-            ft2=ft2+h*(tg(i)*sum(pmu(1:4,i))*g0(i)&
-              +tg(i-1)*sum(pmu(1:4,i-1))*g0(i-1))
+         do ix=1,4
+            fx(ix)=h*r0*pmu(ix,1)+gt*pmu(ix,ntl)
+            f2x(ix)=h2*r0*pmu(ix,1)+gt2*pmu(ix,ntl)
          enddo
-         ! part below bmin: probability pfl(1), means of the partials
-         ! pfl(2:5) and of the total pfl(6) there
-         w=1/(bmin+s)
+         ! trapezoidal rule in ln t: integrands times t on the uniform
+         ! ln t grid (DLA, IAEA, 12 Dec 2026: the rule in t had relative
+         ! errors ~1e-3 on the geometric grid, which cancel in the
+         ! Bondarenko ratios but not in the moments of the probability
+         ! tables)
+         do i=2,ntl
+            h=log(tg(i)/tg(i-1))/2
+            f=f+h*(tg(i)*g0(i)+tg(i-1)*g0(i-1))
+            f2=f2+h*(tg(i)**2*g0(i)+tg(i-1)**2*g0(i-1))
+            do ix=1,4
+               fx(ix)=fx(ix)+h*(tg(i)*pmu(ix,i)*g0(i)&
+                 +tg(i-1)*pmu(ix,i-1)*g0(i-1))
+               f2x(ix)=f2x(ix)+h*(tg(i)**2*pmu(ix,i)*g0(i)&
+                 +tg(i-1)**2*pmu(ix,i-1)*g0(i-1))
+            enddo
+         enddo
+         ! part below bmin: probability pfl(1), means times it of the
+         ! partials pfl(2:5) and of the total pfl(6); the elastic takes
+         ! bmin-sigt
+         ! (total ufl(2) >= bmin, elastic ufl(3) >= elmin; DLA, IAEA,
+         ! 13 Dec 2026)
+         w=1/(ufl(2)+s)
          f=f+pfl(1)*w
          f2=f2+pfl(1)*w*w
-         fel=fel+(pfl(2)+bmin*pfl(1)-pfl(6))*w
-         ffi=ffi+pfl(3)*w
-         fca=fca+pfl(4)*w
-         fcx=fcx+pfl(5)*w
-         ft2=ft2+bmin*pfl(1)*w*w
-         sigu(1,is)=(fel+ffi+fca+fcx)/f
-         sigu(2,is)=fel/f
-         sigu(3,is)=ffi/f
-         sigu(4,is)=fca/f
-         sigu(5,is)=ft2/f2
-         cycle
-      endif
-      do i=1,ntl
-         g0(i)=exp(min(-lt(i)-s*tg(i),700.e0_kr))
-      enddo
-      ! range: up to a negligible integrand, or up to its minimum if
-      ! it grows again before
-      gmx=g0(1)
-      kc=ntl
-      cut=.false.
-      do i=2,ntl
-         gmx=max(gmx,g0(i))
-         if (g0(i).lt.1.e-12_kr*gmx) then
-            kc=i
-            exit
+         fx(1)=fx(1)+pfl(1)*ufl(3)*w
+         f2x(1)=f2x(1)+pfl(1)*ufl(3)*w*w
+         do ix=2,4
+            fx(ix)=fx(ix)+pfl(1+ix)*w
+            f2x(ix)=f2x(ix)+pfl(1+ix)*w*w
+         enddo
+      else
+         do i=1,ntl
+            g0(i)=exp(min(-lt(i)-s*tg(i),700.e0_kr))
+         enddo
+         ! range: up to a negligible integrand, or up to its minimum if
+         ! it grows again before
+         gmx=g0(1)
+         kc=ntl
+         cut=.false.
+         do i=2,ntl
+            gmx=max(gmx,g0(i))
+            if (g0(i).lt.1.e-12_kr*gmx) then
+               kc=i
+               exit
+            endif
+            if (g0(i).gt.g0(i-1).and.g0(i-1).lt.0.5e0_kr*gmx) then
+               kc=i-1
+               cut=.true.
+               exit
+            endif
+         enddo
+         f=h
+         f2=h2
+         do ix=1,4
+            fx(ix)=h*px(1,ix)
+            f2x(ix)=h2*px(1,ix)
+         enddo
+         ! end of the integration: tg(kc), or at a cut the minimum of
+         ! ln(integrand) located by a parabola through the three points
+         ! around it (uniform in ln t), so that the result does not
+         ! depend on where the grid points fall
+         j0=kc
+         tend=tg(kc)
+         if (cut.and.kc.ge.2.and.kc.lt.ntl) then
+            ya=log(max(g0(kc-1),tiny(ya)))
+            yb=log(max(g0(kc),tiny(yb)))
+            yc=log(max(g0(kc+1),tiny(yc)))
+            den=ya-2*yb+yc
+            u=0
+            if (den.gt.zero) u=min(max((ya-yc)/(2*den),-0.5e0_kr),0.5e0_kr)
+            tend=tg(kc)*(tg(kc+1)/tg(kc))**u
+            if (u.lt.zero) j0=kc-1
          endif
-         if (g0(i).gt.g0(i-1).and.g0(i-1).lt.0.5e0_kr*gmx) then
-            kc=i-1
-            cut=.true.
-            exit
+         ! trapezoidal rule in ln t up to tg(j0): integrands times t on
+         ! the uniform ln t grid (DLA, IAEA, 12 Dec 2026, see above)
+         do i=2,j0
+            h=log(tg(i)/tg(i-1))/2
+            f=f+h*(tg(i)*g0(i)+tg(i-1)*g0(i-1))
+            f2=f2+h*(tg(i)**2*g0(i)+tg(i-1)**2*g0(i-1))
+            do ix=1,4
+               fx(ix)=fx(ix)+h*(tg(i)*px(i,ix)*g0(i)&
+                 +tg(i-1)*px(i-1,ix)*g0(i-1))
+               f2x(ix)=f2x(ix)+h*(tg(i)**2*px(i,ix)*g0(i)&
+                 +tg(i-1)**2*px(i-1,ix)*g0(i-1))
+            enddo
+         enddo
+         ! and from tg(j0) to tend, the integrands times t linear in
+         ! ln t
+         if (tend.gt.tg(j0).and.j0.lt.ntl) then
+            i=j0+1
+            w=log(tend/tg(j0))/log(tg(i)/tg(j0))
+            h=log(tend/tg(j0))/2
+            f=f+h*(2*tg(j0)*g0(j0)+w*(tg(i)*g0(i)-tg(j0)*g0(j0)))
+            f2=f2+h*(2*tg(j0)**2*g0(j0)&
+              +w*(tg(i)**2*g0(i)-tg(j0)**2*g0(j0)))
+            do ix=1,4
+               fx(ix)=fx(ix)+h*(2*tg(j0)*px(j0,ix)*g0(j0)&
+                 +w*(tg(i)*px(i,ix)*g0(i)-tg(j0)*px(j0,ix)*g0(j0)))
+               f2x(ix)=f2x(ix)+h*(2*tg(j0)**2*px(j0,ix)*g0(j0)&
+                 +w*(tg(i)**2*px(i,ix)*g0(i)-tg(j0)**2*px(j0,ix)*g0(j0)))
+            enddo
          endif
-      enddo
-      f=h
-      fel=h*pel(1)
-      ffi=h*pfi(1)
-      fca=h*pca(1)
-      fcx=h*pcx(1)
-      f2=h2
-      ft2=h2*ptot(1)
-      ! end of the integration: tg(kc), or at a cut the minimum of
-      ! ln(integrand) located by a parabola through the three points
-      ! around it (uniform in ln t), so that the result does not depend
-      ! on where the grid points fall
-      j0=kc
-      tend=tg(kc)
-      if (cut.and.kc.ge.2.and.kc.lt.ntl) then
-         ya=log(max(g0(kc-1),tiny(ya)))
-         yb=log(max(g0(kc),tiny(yb)))
-         yc=log(max(g0(kc+1),tiny(yc)))
-         den=ya-2*yb+yc
-         u=0
-         if (den.gt.zero) u=min(max((ya-yc)/(2*den),-0.5e0_kr),0.5e0_kr)
-         tend=tg(kc)*(tg(kc+1)/tg(kc))**u
-         if (u.lt.zero) j0=kc-1
+         ! counted when the integrand at the minimum is not negligible
+         if (is.le.nsig0.and.cut.and.g0(kc).gt.tcut*gmx)&
+           call uflag(ncut,ecut,e)
       endif
-      ! trapezoidal rule on the t grid up to tg(j0)
-      do i=2,j0
-         h=(tg(i)-tg(i-1))/2
-         f=f+h*(g0(i)+g0(i-1))
-         fel=fel+h*(pel(i)*g0(i)+pel(i-1)*g0(i-1))
-         ffi=ffi+h*(pfi(i)*g0(i)+pfi(i-1)*g0(i-1))
-         fca=fca+h*(pca(i)*g0(i)+pca(i-1)*g0(i-1))
-         fcx=fcx+h*(pcx(i)*g0(i)+pcx(i-1)*g0(i-1))
-         f2=f2+h*(tg(i)*g0(i)+tg(i-1)*g0(i-1))
-         ft2=ft2+h*(tg(i)*ptot(i)*g0(i)+tg(i-1)*ptot(i-1)*g0(i-1))
-      enddo
-      ! and from tg(j0) to tend, the integrands linear in t
-      if (tend.gt.tg(j0).and.j0.lt.ntl) then
-         i=j0+1
-         w=(tend-tg(j0))/(tg(i)-tg(j0))
-         h=(tend-tg(j0))/2
-         f=f+h*(2*g0(j0)+w*(g0(i)-g0(j0)))
-         fel=fel+h*(2*pel(j0)*g0(j0)+w*(pel(i)*g0(i)-pel(j0)*g0(j0)))
-         ffi=ffi+h*(2*pfi(j0)*g0(j0)+w*(pfi(i)*g0(i)-pfi(j0)*g0(j0)))
-         fca=fca+h*(2*pca(j0)*g0(j0)+w*(pca(i)*g0(i)-pca(j0)*g0(j0)))
-         fcx=fcx+h*(2*pcx(j0)*g0(j0)+w*(pcx(i)*g0(i)-pcx(j0)*g0(j0)))
-         f2=f2+h*(2*tg(j0)*g0(j0)+w*(tg(i)*g0(i)-tg(j0)*g0(j0)))
-         ft2=ft2+h*(2*tg(j0)*ptot(j0)*g0(j0)&
-           +w*(tg(i)*ptot(i)*g0(i)-tg(j0)*ptot(j0)*g0(j0)))
+      ! total as the sum of the partials; current weighting with the
+      ! second moments
+      if (is.le.nsig0) then
+         sigu(1,is)=(fx(1)+fx(2)+fx(3)+fx(4))/f
+         sigu(2,is)=fx(1)/f
+         sigu(3,is)=fx(2)/f
+         sigu(4,is)=fx(3)/f
+         sigu(5,is)=(f2x(1)+f2x(2)+f2x(3)+f2x(4))/f2
       endif
-      ! counted when the integrand at the minimum is not negligible
-      if (cut.and.g0(kc).gt.tcut*gmx) call uflag(ncut,ecut,e)
-      ! total as the sum of the partials
-      sigu(1,is)=(fel+ffi+fca+fcx)/f
-      sigu(2,is)=fel/f
-      sigu(3,is)=ffi/f
-      sigu(4,is)=fca/f
-      sigu(5,is)=ft2/f2
+      if (ltab) then
+         umom(1,is)=f
+         umom(2,is)=f2
+         do ix=1,4
+            umom(2+ix,is)=fx(ix)
+            umom(6+ix,is)=f2x(ix)
+         enddo
+      endif
    enddo
    return
    end subroutine ulapl
+
+   subroutine urdheat(a,heat,eunr,ntemp,nunr,ihave)
+   !-------------------------------------------------------------------
+   ! Total (mt301) and partial heating of elastic (302), fission (318)
+   ! and capture (402) of the pendf tape on the unresolved grid, for
+   ! all temperatures, as purr (rdheat) (DLA, IAEA, 12 Dec 2026).
+   ! ihave: 0 none, 1 mt301 only, 2 partials.
+   !-------------------------------------------------------------------
+   use util ! provides repoz
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::ntemp,nunr,ihave
+   real(kr)::a(*),heat(4,nunr,ntemp),eunr(nunr)
+   ! internals
+   integer::nb,nw,itemp,idis,ix,ie
+   real(kr)::e,enext,h
+
+   call repoz(nin)
+   call tpidio(nin,0,0,a,nb,nw)
+   itemp=0
+   ihave=0
+   do while (itemp.lt.ntemp)
+      itemp=itemp+1
+      call findf(matd,3,1,nin)
+      mth=1
+      do while (mth.ne.0)
+         call contio(nin,0,0,a,nb,nw)
+         if (mth.ne.0) then
+            ix=0
+            if (mth.eq.301) ix=1
+            if (mth.eq.302) ix=2
+            if (mth.eq.318) ix=3
+            if (mth.eq.402) ix=4
+            if (ix.gt.0) then
+               e=0
+               call gety1(e,enext,idis,h,nin,a)
+               if (ix.eq.1.and.ihave.eq.0) ihave=1
+               if (ix.gt.1) ihave=2
+               do ie=1,nunr
+                  e=abs(eunr(ie))
+                  call gety1(e,enext,idis,h,nin,a)
+                  heat(ix,ie,itemp)=h
+               enddo
+            endif
+            call tosend(nin,0,0,a)
+         endif
+      enddo
+      call tomend(nin,0,0,a)
+   enddo
+   call repoz(nin)
+   return
+   end subroutine urdheat
+
+   subroutine wr153(t153,nbin,nunr,heat,ihave,temz,za,awr)
+   !-------------------------------------------------------------------
+   ! Write mt153 (probability tables) on the output pendf tape, in the
+   ! format of purr (DLA, IAEA, 12 Dec 2026).  For each energy: the
+   ! probability, total, elastic, fission, capture and heating of each
+   ! band; with lssf=1 the cross sections are factors (ratios to the
+   ! dilute values of the table, sum p_i sigx_i) and the heating a
+   ! factor of mt301/sigma_t,inf.  Heating of band j as purr:
+   !   h_j = [h_other + h_el sel_j/sel + h_fi sfi_j/sfi + h_ca sca_j/sca]
+   !         / st_j,  h_other = h301-h302-h318-h402,
+   ! which keeps sum p_j st_j h_j = h301 exactly; mt301 only: h301/st
+   ! in all bands; never negative (1e-6 where mt301<=0, unshielded
+   ! heating where a band is negative), as purr.
+   !-------------------------------------------------------------------
+   use util ! provides mess,sigfig
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nbin,nunr,ihave
+   real(kr)::t153(*),heat(4,nunr),temz,za,awr
+   ! internals
+   integer::ie,j,i,k0,nw,nb,lstart,nwds,nghz,nghfb
+   real(kr)::sx(4),hh,hun
+   logical::lhneg
+   character(60)::strng1,strng2
+   real(kr),dimension(:),allocatable::a
+   real(kr),parameter::hmin6=1.e-6_kr
+   real(kr),parameter::zero=0
+
+   nw=12+(1+6*nbin)*nunr
+   allocate(a(nw))
+   a(1)=za
+   a(2)=awr
+   a(3)=iinel
+   a(4)=iabso
+   a(5)=intunr
+   a(6)=nbin
+   a(7)=temz
+   a(8)=0
+   a(9)=lssf
+   a(10)=0
+   a(11)=(1+6*nbin)*nunr
+   a(12)=nunr
+   nghz=0
+   nghfb=0
+   do ie=1,nunr
+      k0=(ie-1)*(1+6*nbin)
+      a(12+k0+1)=sigfig(t153(k0+1),7,0)
+      ! dilute values of the table
+      do i=1,4
+         sx(i)=0
+         do j=1,nbin
+            sx(i)=sx(i)+t153(k0+1+j)*t153(k0+1+j+i*nbin)
+         enddo
+      enddo
+      ! heating of each band, from the cross sections
+      do j=1,nbin
+         hh=0
+         if (ihave.eq.1) then
+            if (sx(1).ne.zero) hh=heat(1,ie)/sx(1)
+         else if (ihave.eq.2) then
+            hh=heat(1,ie)-heat(2,ie)-heat(3,ie)-heat(4,ie)
+            ! partial kerma times the factor of the band (1 when the
+            ! table has no such reaction, as purr)
+            do i=2,4
+               if (sx(i).ne.zero) then
+                  hh=hh+heat(i,ie)*t153(k0+1+j+i*nbin)/sx(i)
+               else
+                  hh=hh+heat(i,ie)
+               endif
+            enddo
+            if (t153(k0+1+j+nbin).ne.zero) hh=hh/t153(k0+1+j+nbin)
+         endif
+         t153(k0+1+j+5*nbin)=hh
+      enddo
+      ! never negative, as purr
+      if (ihave.ge.1) then
+         hun=0
+         if (sx(1).ne.zero) hun=heat(1,ie)/sx(1)
+         lhneg=.false.
+         do j=1,nbin
+            if (t153(k0+1+j+5*nbin).lt.zero) lhneg=.true.
+         enddo
+         if (heat(1,ie).le.zero) then
+            if (heat(1,ie).lt.zero) nghz=nghz+1
+            do j=1,nbin
+               t153(k0+1+j+5*nbin)=hmin6
+            enddo
+         else if (lhneg) then
+            nghfb=nghfb+1
+            do j=1,nbin
+               t153(k0+1+j+5*nbin)=hun
+            enddo
+         endif
+      endif
+      ! factors with lssf=1
+      if (lssf.eq.1) then
+         do i=1,4
+            do j=1,nbin
+               if (sx(i).ne.zero) then
+                  t153(k0+1+j+i*nbin)=t153(k0+1+j+i*nbin)/sx(i)
+               else
+                  t153(k0+1+j+i*nbin)=1
+               endif
+            enddo
+         enddo
+         do j=1,nbin
+            if (ihave.ge.1.and.heat(1,ie).gt.zero) then
+               t153(k0+1+j+5*nbin)=t153(k0+1+j+5*nbin)*sx(1)/heat(1,ie)
+            else if (ihave.eq.1) then
+               t153(k0+1+j+5*nbin)=1
+            endif
+         enddo
+      endif
+      do j=2,1+6*nbin
+         a(12+k0+j)=sigfig(t153(k0+j),7,0)
+      enddo
+   enddo
+   if (nghz.gt.0) then
+      write(strng1,'(i6,'' e with mt301<=0'')') nghz
+      write(strng2,'(''ur heating set to 1e-6 there'')')
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nghfb.gt.0) then
+      write(strng1,'(i6,'' e with negative heating bands'')') nghfb
+      write(strng2,'(''partial kermas inconsistent: unshielded heating'')')
+      call mess('unresr',strng1,strng2)
+   endif
+
+   !--write the section
+   math=matd
+   mfh=2
+   mth=153
+   call contio(0,nout,0,a,nb,nw)
+   lstart=7
+   nwds=(1+6*nbin)*nunr+6
+   nw=nwds
+   if (nw.gt.npage+6) nw=npage+6
+   call listio(0,nout,0,a(lstart),nb,nw)
+   do while (nb.ne.0)
+      lstart=lstart+nw
+      nwds=nwds-nw
+      nw=nwds
+      if (nw.gt.npage) nw=npage
+      call moreio(0,nout,0,a(lstart),nb,nw)
+   enddo
+   call asend(nout,0)
+   deallocate(a)
+   return
+   end subroutine wr153
+
+   subroutine uptchk(temz)
+   !-------------------------------------------------------------------
+   ! Messages of the probability tables (nbnd>=2) for one temperature
+   ! (DLA, IAEA, 12 Dec 2026).
+   !-------------------------------------------------------------------
+   use util ! provides mess
+   ! externals
+   real(kr)::temz
+   ! internals
+   character(60)::strng1,strng2
+
+   if (nbred.gt.0) then
+      write(strng1,'(i6,'' e with fewer bands possible, T='',1p,e9.2)')&
+        nbred,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') ebred(1),ebred(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nbsp.gt.0) then
+      write(strng1,'(i6,'' e with bands split to keep nbin, T='',&
+        &1p,e9.2)') nbsp,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') ebsp(1),ebsp(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nbneg.gt.0) then
+      write(strng1,'(i6,'' e with partials by nonneg. lsq, T='',&
+        &1p,e9.2)') nbneg,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') ebneg(1),ebneg(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nbfl.gt.0) then
+      write(strng1,'(i6,'' e with a floor band (as purr), T='',&
+        &1p,e9.2)') nbfl,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') ebfl(1),ebfl(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nb2.gt.0) then
+      write(strng1,'(i6,'' e with 2 bands, other conditions, T='',&
+        &1p,e9.2)') nb2,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') eb2(1),eb2(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nbchk.gt.0) then
+      write(strng1,'(i6,'' e with table off mt152 > 0.1%, T='',&
+        &1p,e9.2)') nbchk,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' max'',0p,f7.3,&
+        &''%'')') ebchk(1),ebchk(2),100*dbchk
+      call mess('unresr',strng1,strng2)
+   endif
+   return
+   end subroutine uptchk
+
+   subroutine ulptab(e,nbin,sig0,nsig0,nus,bmin)
+   !-------------------------------------------------------------------
+   ! Probability table of nbin bands of the current energy (utab), from
+   ! the moments umom of the Laplace method (DLA, IAEA, 12-13 Dec 2026).
+   ! Where the floor holds more than 0.1% of the distribution, the
+   ! tables with a band of its own for the floor (as purr) and without
+   ! it are both built (ulpcore) and the one closest to the moments
+   ! (total and capture, sigma0 in [<sigt>/50, max(1e4,10 <sigt>)]) is
+   ! kept.  Fewer bands than nbin: the band of largest probability is
+   ! split in two equal halves until nbin (message).  The bondarenko
+   ! totals of the table are compared with those of the moments at all
+   ! the sigma0 of the input (message above tptab).  sig0(1:nsig0): the
+   ! nus sigma0 of card 4, sdil and the internal points (DLA, IAEA,
+   ! 14 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nbin,nsig0,nus
+   real(kr)::e,sig0(*),bmin
+   ! internals
+   integer::nb,nb0,i,k,is,jmax
+   logical::lfl(4),lfl0(4)
+   real(kr)::tb(5,mxbnd),tb0(5,mxbnd),dtc,dtc0,dev,z,wsum,tsum,dd,pm
+   real(kr),parameter::zero=0
+   real(kr),parameter::ffl=1.e-3_kr
+
+   call ulpcore(e,nbin,sig0,nsig0,nus,bmin,0,tb,nb,lfl,dtc)
+   if (lufl) then
+      if (ufl(1).gt.ffl) then
+         call ulpcore(e,nbin,sig0,nsig0,nus,bmin,1,tb0,nb0,lfl0,dtc0)
+         if (dtc0.lt.dtc) then
+            tb=tb0
+            nb=nb0
+            lfl=lfl0
+         endif
+      endif
+   endif
+   if (lfl(1)) call uflag(nbred,ebred,e)
+   if (lfl(2)) call uflag(nb2,eb2,e)
+   if (lfl(3)) call uflag(nbneg,ebneg,e)
+   if (lfl(4)) call uflag(nbfl,ebfl,e)
+
+   !--bondarenko of the table against the moments at all sigma0
+   if (nb.ge.2) then
+      dev=0
+      do is=1,nus
+         z=sig0(is)
+         wsum=0
+         tsum=0
+         do i=1,nb
+            wsum=wsum+tb(1,i)/(tb(2,i)+z)
+            tsum=tsum+tb(1,i)*tb(2,i)/(tb(2,i)+z)
+         enddo
+         dd=(umom(3,is)+umom(4,is)+umom(5,is)+umom(6,is))/umom(1,is)
+         if (dd.gt.zero) dev=max(dev,abs(tsum/wsum/dd-1))
+      enddo
+      if (dev.gt.tptab) then
+         call uflag(nbchk,ebchk,e)
+         dbchk=max(dbchk,dev)
+      endif
+   endif
+
+   !--fewer bands than nbin: split the band of largest probability
+   if (nb.lt.nbin) call uflag(nbsp,ebsp,e)
+   do while (nb.lt.nbin)
+      jmax=1
+      pm=tb(1,1)
+      do i=2,nb
+         if (tb(1,i).gt.pm) then
+            pm=tb(1,i)
+            jmax=i
+         endif
+      enddo
+      tb(1,jmax)=tb(1,jmax)/2
+      do i=nb,jmax,-1
+         do k=1,5
+            tb(k,i+1)=tb(k,i)
+         enddo
+      enddo
+      nb=nb+1
+   enddo
+   do i=1,nbin
+      do k=1,5
+         utab(k,i)=tb(k,i)
+      enddo
+   enddo
+   return
+   end subroutine ulptab
+
+   subroutine ulpcore(e,nbin,sig0,nsig0,nus,bmin,ifb,tb,nb,lfl,dtc)
+   !-------------------------------------------------------------------
+   ! Core of ulptab (DLA, IAEA, 13 Dec 2026): table of at most nbin
+   ! bands, with (ifb=1, where the floor is above 0.1%) or without
+   ! (ifb=0) a band of its own for the floor; output tb(1:5,1:nb) in
+   ! increasing total, flags lfl (fewer bands, two bands from other
+   ! conditions, partials by non-negative least squares, floor band)
+   ! and dtc, the largest relative difference of the total and of the
+   ! capture of the table from those of the moments for the sigma0 in
+   ! [<sigt>/50, max(1e4,10 <sigt>)].
+   ! sig0(1:nsig0): the nus sigma0 of card 4, sdil (dilute) at nus+1 and
+   ! the internal points after it (itab=1; DLA, IAEA, 14 Dec 2026).
+   ! Probability table of nbin bands (nbnd=2-6) from the moments of the
+   ! Laplace method (umom), by rational Gauss quadrature (multipoint
+   ! Pade approximation) of the Stieltjes function
+   !   D(s0) = <1/(sigt+s0)>  (DLA, IAEA, 12 Dec 2026).
+   ! A table (p_i, sigt_i) gives D_n(s0) = sum p_i/(sigt_i+s0); it is
+   ! fixed by 2n conditions, satisfied exactly:
+   !   - s0=infinity twice: sum p_i = 1 and the dilute total <sigt>;
+   !   - 2n-2 conditions at the sigma0 of the input, in this order:
+   !     the smallest sigma0, the one closest to <sigt>, the others in
+   !     [<sigt>/50, 10 <sigt>] by the largest gap in ln s0, those below
+   !     <sigt>/50 downwards, and then the derivatives
+   !     dD/ds0=-<1/(sigt+s0)^2> at the same points.  Above 10 <sigt>,
+   !     D differs from the dilute form only by the variance of sigt,
+   !     at the level of the numerical precision: such points would
+   !     give spurious bands (they are checked, not used).
+   ! In x=c/(s0+c), c=<sigt>: 1/(sigt+s0)=x/(c+(sigt-c)x), D=x R(x),
+   ! R=P/Q, deg P=n-1, P(0)=1/c, deg Q=n, Q(0)=1; the conditions are
+   ! linear in the coefficients of P and Q.  The bands follow from the
+   ! roots of Q and the residues of R.  The theory of the Stieltjes
+   ! functions ensures real roots, p_i>0 and sigt_i within the support
+   ! of the distribution (sigt_i>=bmin with the floor) for exact
+   ! moments; otherwise (numerical noise) the table has one band less
+   ! (message).  The partials of each band follow from <sigx> and n-1
+   ! of the same conditions for <sigx/(sigt+s0)> (and the derivatives)
+   ! (linear system); the elastic closes the total.  Fewer bands than
+   ! nbin (not enough conditions, or bands rejected): the band of
+   ! largest probability is split in two equal halves until nbin
+   ! (message).  The bondarenko values of the table are compared with
+   ! those of the moments at all the sigma0 of the input (message
+   ! above tptab).
+   ! Output: utab(1:5,1:nbin) = probability, total, elastic, fission,
+   ! capture of each band, in increasing order of the total.
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nbin,nsig0,nus,ifb,nb
+   real(kr)::e,sig0(*),bmin,tb(5,mxbnd),dtc
+   logical::lfl(4)
+   ! internals
+   integer::nd,i,j,k,no,nc,ix,iz,iord(40),icd(2,80),jlow
+   integer::is,iex,ic2(2,2),iv,nhi,nbb,iexb
+   logical::ok,used(40),lred,l2,okb,lredb,l2b,lex(40)
+   real(kr)::dx(4),stinf,c,z,gap,gmn,dd,tt,dev
+   real(kr)::st(mxbnd),pr(mxbnd)
+   real(kr)::wsum,tsum,tbb(5,mxbnd),devb,wc,cs
+   real(kr),parameter::zero=0
+   real(kr),parameter::zinf=1.e9_kr
+   real(kr),parameter::sup=1.e4_kr,tsh=1.e-2_kr
+   real(kr)::ft,q,w
+   integer::nbt
+   logical::lfb
+   real(kr),dimension(:,:),allocatable::um0
+   ! probability of the floor above which it has its own band, as purr
+   real(kr),parameter::ffl=1.e-3_kr
+
+   !--dilute values (moments at sdil)
+   nd=nus+1
+   do ix=1,4
+      dx(ix)=umom(2+ix,nd)/umom(1,nd)
+   enddo
+   stinf=dx(1)+dx(2)+dx(3)+dx(4)
+   c=stinf
+
+   !--sigma0 points of the fit (DLA, IAEA, 14 Dec 2026): itab=0 those of
+   !--card 4; itab=1 the internal points (relative to <sigt>) and those
+   !--of card 4 in [<sigt>/50, max(1e4,10 <sigt>)], which have priority
+   !--(an internal point within a factor 1.3 of one of them is not used)
+   do i=1,nsig0
+      lex(i)=.false.
+      if (i.eq.nd.or.sig0(i).le.zero) lex(i)=.true.
+      if (i.gt.nd.and.itab.eq.0) lex(i)=.true.
+      if (i.lt.nd.and.itab.eq.1) then
+         if (sig0(i).lt.stinf/50.or.sig0(i).gt.max(sup,10*stinf))&
+           lex(i)=.true.
+      endif
+   enddo
+   if (itab.eq.1) then
+      do i=nd+1,nsig0
+         do k=1,nus
+            if (.not.lex(k)) then
+               if (abs(log(sig0(i)/sig0(k))).lt.0.25e0_kr) lex(i)=.true.
+            endif
+         enddo
+      enddo
+      ! the internal point at 0.1 b (DLA, IAEA, 14 Dec 2026): an extra
+      ! point below the range, used only when stinf/50 is more than a
+      ! factor 1.3 above it; a sigma0 of card 4 within a factor 1.3 of
+      ! it has priority and is used instead
+      i=nd+nzin
+      if (sig0(i).lt.stinf/65) then
+         do k=1,nus
+            if (sig0(k).gt.zero.and.&
+              abs(log(sig0(i)/sig0(k))).lt.0.25e0_kr) then
+               lex(k)=.false.
+               lex(i)=.true.
+            endif
+         enddo
+      else
+         lex(i)=.true.
+      endif
+   endif
+
+   !--floor band, as purr (first bin reserved for the floored samples
+   !--when they are more than 0.1%): probability ufl(1), total ufl(2),
+   !--partials ufl(3:6) (elastic >= 1e-6 b).  The other nbin-1 bands
+   !--follow from the moments of the rest of the distribution (above
+   !--the floor), normalized (DLA, IAEA, 13 Dec 2026)
+   lfb=.false.
+   nbt=nbin
+   q=1
+   if (ifb.eq.1.and.lufl.and.nbin.ge.2) then
+      if (ufl(1).gt.ffl) lfb=.true.
+   endif
+   if (lfb) then
+      nbt=nbin-1
+      q=1-ufl(1)
+      allocate(um0(10,nsig0))
+      do iz=1,nsig0
+         do k=1,10
+            um0(k,iz)=umom(k,iz)
+         enddo
+         z=sig0(iz)
+         w=1/(ufl(2)+z)
+         umom(1,iz)=(umom(1,iz)-ufl(1)*w)/q
+         umom(2,iz)=(umom(2,iz)-ufl(1)*w*w)/q
+         do ix=1,4
+            umom(2+ix,iz)=(umom(2+ix,iz)-ufl(1)*ufl(2+ix)*w)/q
+            umom(6+ix,iz)=(umom(6+ix,iz)-ufl(1)*ufl(2+ix)*w*w)/q
+         enddo
+      enddo
+      do ix=1,4
+         dx(ix)=umom(2+ix,nd)/umom(1,nd)
+      enddo
+      stinf=dx(1)+dx(2)+dx(3)+dx(4)
+      c=stinf
+   endif
+
+   !--two sets of conditions (DLA, IAEA, 13 Dec 2026): iv=1 sigma0 up
+   !--to 10 stinf; iv=2 also those up to max(1e4,10 stinf) with a
+   !--shielding 1-f_t >= tsh (above it, the moments are not precise
+   !--enough).  The table closest to the moments in [stinf/50,
+   !--max(1e4,10 stinf)] is kept.
+   nbb=0
+   devb=huge(devb)
+   okb=.false.
+   lredb=.false.
+   l2b=.false.
+   iexb=0
+   do iv=1,2
+   if (nbt.lt.2) exit
+   nhi=0
+      !--order of the sigma0 points
+      no=0
+      do i=1,nsig0
+         used(i)=.false.
+         if (sig0(i).ge.zinf.or.sig0(i).le.zero.or.lex(i)) used(i)=.true.
+      enddo
+      ! the sigma0 closest to <sigt>/50 (the smallest one when all are
+      ! above): smaller sigma0 are not imposed (DLA, IAEA, 13 Dec 2026)
+      j=0
+      do i=1,nsig0
+         if (.not.used(i)) then
+            if (j.eq.0) then
+               j=i
+            else if (abs(log(50*sig0(i)/stinf)).lt.&
+              abs(log(50*sig0(j)/stinf))) then
+               j=i
+            endif
+         endif
+      enddo
+      if (j.gt.0) then
+         no=no+1
+         iord(no)=j
+         used(j)=.true.
+      endif
+      ! closest to the dilute total
+      j=0
+      do i=1,nsig0
+         if (.not.used(i)) then
+            if (j.eq.0) then
+               j=i
+            else if (abs(log(sig0(i)/stinf)).lt.abs(log(sig0(j)/stinf))) then
+               j=i
+            endif
+         endif
+      enddo
+      if (j.gt.0) then
+         if (no.eq.0) then
+            no=no+1
+            iord(no)=j
+            used(j)=.true.
+         else if (abs(log(sig0(j)/stinf)).lt.abs(log(sig0(iord(1))/stinf)))&
+           then
+            no=no+1
+            iord(no)=j
+            used(j)=.true.
+         endif
+      endif
+      ! itab=1: the point near 0.1 b below stinf/50, fourth, after the
+      ! first point of the range, and only with 5 bands or more from
+      ! the quadrature (without the floor band): with 4 bands (6
+      ! conditions of the total, 3 of the partials) it takes the place
+      ! of a point of the range and the capture of the range gets
+      ! worse (DLA, IAEA, 15 Dec 2026)
+      jlow=0
+      if (itab.eq.1.and.nbt.ge.5) then
+         j=0
+         do i=1,nsig0
+            if (.not.used(i).and.sig0(i).lt.stinf/50) then
+               if (j.eq.0) then
+                  j=i
+               else if (sig0(i).gt.sig0(j)) then
+                  j=i
+               endif
+            endif
+         enddo
+         if (j.gt.0) then
+            jlow=j
+            used(j)=.true.
+         endif
+      endif
+      ! the others in [stinf/50,10 stinf], by the largest gap in ln s0
+      do
+         j=0
+         gap=-1
+         do i=1,nsig0
+            ! above 10 stinf (up to max(1e4,10 stinf)) only with shielding
+            ! 1-f_t >= tsh (otherwise below the precision of the moments)
+            ft=(umom(3,i)+umom(4,i)+umom(5,i)+umom(6,i))/umom(1,i)/stinf
+            if (.not.used(i).and.sig0(i).ge.stinf/50.and.&
+              (sig0(i).le.10*stinf.or.(iv.eq.2.and.&
+              sig0(i).le.max(sup,10*stinf).and.1-ft.ge.tsh))) then
+               gmn=huge(gmn)
+               do k=1,no
+                  gmn=min(gmn,abs(log(sig0(i)/sig0(iord(k)))))
+               enddo
+               if (gmn.gt.gap) then
+                  gap=gmn
+                  j=i
+               endif
+            endif
+         enddo
+         if (j.eq.0) exit
+         no=no+1
+         iord(no)=j
+         used(j)=.true.
+         if (sig0(j).gt.10*stinf) nhi=nhi+1
+         if (jlow.gt.0) then
+            no=no+1
+            iord(no)=jlow
+            jlow=0
+         endif
+      enddo
+      if (jlow.gt.0) then
+         no=no+1
+         iord(no)=jlow
+         jlow=0
+      endif
+      ! those below stinf/50, downwards
+      do
+         j=0
+         do i=1,nsig0
+            if (.not.used(i).and.sig0(i).lt.stinf/50) then
+               if (j.eq.0) then
+                  j=i
+               else if (sig0(i).gt.sig0(j)) then
+                  j=i
+               endif
+            endif
+         enddo
+         if (j.eq.0) exit
+         no=no+1
+         iord(no)=j
+         used(j)=.true.
+      enddo
+      ! conditions: values, then derivatives
+      nc=0
+      do k=1,no
+         nc=nc+1
+         icd(1,nc)=iord(k)
+         icd(2,nc)=0
+      enddo
+      do k=1,no
+         nc=nc+1
+         icd(1,nc)=iord(k)
+         icd(2,nc)=1
+      enddo
+
+      !--number of bands: as requested, or as the conditions allow
+      nb=nbt
+      if (2*nb-2.gt.nc) nb=nc/2+1
+      lred=nb.lt.nbt
+
+      !--table of the total (rational interpolation); one band less while
+      !--not valid.  The partials never reduce the bands: when the exact
+      !--solution gives negative partials, they follow from non-negative
+      !--least squares on all the conditions (DLA, IAEA, 13 Dec 2026)
+      ok=.false.
+      l2=.false.
+      iex=0
+      do while (nb.ge.2)
+         call ultot(nb,icd,sig0,c,bmin,pr,st,ok)
+         if (ok) exit
+         nb=nb-1
+         lred=.true.
+      enddo
+      ! with finite sigma0 in the input, never less than two bands: other
+      ! pairs of conditions (values and derivatives) for two bands
+      if (.not.ok.and.nc.ge.1.and.nbt.ge.2) then
+         nb=2
+         do k=1,nc
+            do i=1,nc
+               if (i.ne.k) then
+                  ic2(1,1)=icd(1,k)
+                  ic2(2,1)=icd(2,k)
+                  ic2(1,2)=icd(1,i)
+                  ic2(2,2)=icd(2,i)
+                  call ultot(nb,ic2,sig0,c,bmin,pr,st,ok)
+                  if (ok) exit
+               endif
+            enddo
+            if (ok) exit
+         enddo
+         l2=ok
+      endif
+      if (.not.ok) nb=1
+      if (ok) then
+         call ulpart(nb,pr,st,no,iord,icd,sig0,dx,tb,iex)
+      endif
+   if (iv.eq.2.and.nhi.eq.0) exit
+   ! deviation of the total of the table in [stinf/50,max(1e4,10 stinf)]
+   if (ok) then
+      dev=0
+      do is=1,nsig0
+         if (lex(is)) cycle
+         z=sig0(is)
+         if (z.lt.stinf/50.or.z.gt.max(sup,10*stinf)) cycle
+         wsum=0
+         tsum=0
+         do i=1,nb
+            wsum=wsum+tb(1,i)/(tb(2,i)+z)
+            tsum=tsum+tb(1,i)*tb(2,i)/(tb(2,i)+z)
+         enddo
+         dd=(umom(3,is)+umom(4,is)+umom(5,is)+umom(6,is))/umom(1,is)
+         if (dd.gt.zero) dev=max(dev,abs(tsum/wsum/dd-1))
+      enddo
+   else
+      dev=huge(dev)/2
+   endif
+   if (nbb.eq.0.or.dev.lt.devb) then
+      devb=dev
+      nbb=nb
+      okb=ok
+      lredb=lred.and.ok
+      l2b=l2
+      iexb=iex
+      tbb=tb
+   endif
+   enddo
+   nb=nbb
+   ok=okb
+   if (nbb.gt.0) tb=tbb
+   lfl(1)=lredb
+   lfl(2)=l2b
+   lfl(3)=ok.and.iexb.eq.1
+   lfl(4)=.false.
+   if (.not.ok) nb=1
+
+   !--no valid table: one band with the dilute values
+   if (nb.lt.2) then
+      nb=1
+      tb(1,1)=1
+      tb(2,1)=stinf
+      tb(3,1)=dx(1)
+      tb(4,1)=dx(2)
+      tb(5,1)=dx(3)
+   endif
+
+   !--floor band first, the others with their probability times
+   !--1-p_floor; moments and dilute values of the whole distribution
+   !--back (DLA, IAEA, 13 Dec 2026)
+   if (lfb) then
+      do i=nb,1,-1
+         do k=1,5
+            tb(k,i+1)=tb(k,i)
+         enddo
+         tb(1,i+1)=q*tb(1,i+1)
+      enddo
+      do k=1,5
+         tb(k,1)=ufl(k)
+      enddo
+      nb=nb+1
+      do iz=1,nsig0
+         do k=1,10
+            umom(k,iz)=um0(k,iz)
+         enddo
+      enddo
+      deallocate(um0)
+      do ix=1,4
+         dx(ix)=umom(2+ix,nd)/umom(1,nd)
+      enddo
+      stinf=dx(1)+dx(2)+dx(3)+dx(4)
+      lfl(4)=.true.
+   endif
+
+   if (nb.ge.2) then
+      ! increasing total
+      do i=2,nb
+         do j=i,2,-1
+            if (tb(2,j).lt.tb(2,j-1)) then
+               do k=1,5
+                  tt=tb(k,j)
+                  tb(k,j)=tb(k,j-1)
+                  tb(k,j-1)=tt
+               enddo
+            endif
+         enddo
+      enddo
+   endif
+
+   !--total and capture of the table against those of the moments in
+   !--[stinf/50, max(1e4,10 stinf)]
+   dtc=0
+   do is=1,nsig0
+      if (lex(is)) cycle
+      z=sig0(is)
+      if (z.lt.stinf/50.or.z.gt.max(sup,10*stinf)) cycle
+      wsum=0
+      tsum=0
+      cs=0
+      do i=1,nb
+         wc=tb(1,i)/(tb(2,i)+z)
+         wsum=wsum+wc
+         tsum=tsum+wc*tb(2,i)
+         cs=cs+wc*tb(5,i)
+      enddo
+      dd=(umom(3,is)+umom(4,is)+umom(5,is)+umom(6,is))/umom(1,is)
+      if (dd.gt.zero) dtc=max(dtc,abs(tsum/wsum/dd-1))
+      dd=umom(5,is)/umom(1,is)
+      if (dd.gt.zero) dtc=max(dtc,abs(cs/wsum/dd-1))
+   enddo
+   return
+   end subroutine ulpcore
+
+   subroutine ultot(nb,icd,sig0,c,bmin,pr,st,ok)
+   !-------------------------------------------------------------------
+   ! Table of the total of nb bands (probabilities pr, totals st) by
+   ! rational interpolation of D(s0)=<1/(sigt+s0)> at s0=infinity
+   ! (twice) and at the 2nb-2 conditions icd (sigma0 index, 0 value or
+   ! 1 derivative), from the moments umom (DLA, IAEA, 13 Dec 2026).
+   ! ok=.false. for complex roots, p<=0 or totals below the floor bmin.
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nb,icd(2,*)
+   real(kr)::sig0(*),c,bmin,pr(*),st(*)
+   logical::ok
+   ! internals
+   integer::na,nu,i,j,k,iz,id
+   real(kr)::am(2*mxbnd-1,2*mxbnd),sol(2*mxbnd-1),pc(mxbnd),qc(mxbnd+1),z,x,dv,d2,r,rp
+   complex(kr)::rt(mxbnd),pv,dq
+   real(kr),parameter::zero=0
+
+   na=nb-1
+   nu=na+nb
+   do i=1,nu
+      do j=1,nu+1
+         am(i,j)=0
+      enddo
+   enddo
+   ! s0=infinity: <sigt>=c, a1-q1/c=0
+   am(1,1)=1
+   am(1,na+1)=-1/c
+   do k=1,2*nb-2
+      iz=icd(1,k)
+      id=icd(2,k)
+      z=sig0(iz)
+      x=c/(z+c)
+      dv=umom(1,iz)
+      d2=umom(2,iz)
+      r=dv/x
+      if (id.eq.0) then
+         ! P(x)-R Q(x)=0
+         do j=1,na
+            am(k+1,j)=x**j
+         enddo
+         do j=1,nb
+            am(k+1,na+j)=-r*x**j
+         enddo
+         am(k+1,nu+1)=r-1/c
+      else
+         ! P'(x)-R'Q(x)-R Q'(x)=0, R'=(D2 c/x-D)/x^2
+         rp=(d2*c/x-dv)/x**2
+         do j=1,na
+            am(k+1,j)=j*x**(j-1)
+         enddo
+         do j=1,nb
+            am(k+1,na+j)=-rp*x**j-r*j*x**(j-1)
+         enddo
+         am(k+1,nu+1)=rp
+      endif
+   enddo
+   call ulsolv(am,2*mxbnd-1,nu,sol,ok)
+   if (ok) then
+      pc(1)=1/c
+      do j=1,na
+         pc(j+1)=sol(j)
+      enddo
+      qc(1)=1
+      do j=1,nb
+         qc(j+1)=sol(na+j)
+      enddo
+      ! roots of Q, bands: sigt_i=c(1-1/x_i), p_i=c a_i P(x_i)/Q'(x_i)
+      call ulroot(qc,nb,rt,ok)
+   endif
+   if (ok) then
+      do i=1,nb
+         if (abs(aimag(rt(i))).gt.1.e-8_kr*abs(rt(i))) ok=.false.
+      enddo
+   endif
+   if (ok) then
+      do i=1,nb
+         x=real(rt(i),kr)
+         pv=0
+         do j=na+1,1,-1
+            pv=pv*x+pc(j)
+         enddo
+         dq=0
+         do j=nb+1,2,-1
+            dq=dq*x+(j-1)*qc(j)
+         enddo
+         st(i)=c*(1-1/x)
+         pr(i)=real(c*(-1/x)*pv/dq,kr)
+         if (pr(i).le.zero) ok=.false.
+         if (st(i).lt.0.999e0_kr*bmin.or.st(i).le.zero) ok=.false.
+      enddo
+   endif
+   return
+   end subroutine ultot
+
+   subroutine ulpart(nb,pr,st,no,iord,icd,sig0,dx,tb,iex)
+   !-------------------------------------------------------------------
+   ! Partials of the nb bands (pr, st) of the table (DLA, IAEA, 13 Dec
+   ! 2026).  Fission and capture: exact solution of <sigx> and the
+   ! first nb-1 conditions icd for <sigx/(sigt+s0)> (and derivatives);
+   ! the other reactions (file 3 background) are the same in all the
+   ! bands; the elastic closes the total.  When a partial is negative,
+   ! fission and capture follow from non-negative least squares on
+   ! <sigx> (weighted 1000) and the values and derivatives at all the
+   ! sigma0 points iord (relative residuals), and where the elastic
+   ! would be negative, fission and capture are scaled to close the
+   ! total (iex=1).  Tiny negatives (rounding) are set to zero.
+   ! Output: tb(1:5,1:nb) = probability, total, elastic, fission,
+   ! capture.
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nb,no,iord(*),icd(2,*),iex
+   real(kr)::pr(*),st(*),sig0(*),dx(4),tb(5,mxbnd)
+   ! internals
+   integer::i,k,ix,iz,id,m
+   logical::lok
+   real(kr)::bm(mxbnd,mxbnd+1),sol(mxbnd),z,rhs,w,sx,f
+   real(kr)::ga(61,mxbnd),gb(61)
+   real(kr),parameter::zero=0
+   real(kr),parameter::tol=1.e-6_kr
+
+   iex=0
+   do i=1,nb
+      tb(1,i)=pr(i)
+      tb(2,i)=st(i)
+      tb(3,i)=dx(4)
+   enddo
+   !--exact solution
+   lok=.true.
+   do ix=2,3
+      do i=1,nb
+         bm(1,i)=pr(i)
+      enddo
+      bm(1,nb+1)=dx(ix)
+      do k=1,nb-1
+         iz=icd(1,k)
+         id=icd(2,k)
+         z=sig0(iz)
+         do i=1,nb
+            if (id.eq.0) then
+               bm(k+1,i)=pr(i)/(st(i)+z)
+            else
+               bm(k+1,i)=pr(i)/(st(i)+z)**2
+            endif
+         enddo
+         if (id.eq.0) then
+            bm(k+1,nb+1)=umom(2+ix,iz)
+         else
+            bm(k+1,nb+1)=umom(6+ix,iz)
+         endif
+      enddo
+      call ulsolv(bm,mxbnd,nb,sol,lok)
+      if (.not.lok) exit
+      do i=1,nb
+         tb(2+ix,i)=sol(i)
+      enddo
+   enddo
+   if (lok) then
+      do i=1,nb
+         if (tb(4,i).lt.-tol*st(i).or.tb(5,i).lt.-tol*st(i).or.&
+           st(i)-tb(3,i)-tb(4,i)-tb(5,i).lt.-tol*st(i)) lok=.false.
+      enddo
+   endif
+   !--non-negative least squares
+   if (.not.lok) then
+      iex=1
+      do ix=2,3
+         if (dx(ix).le.zero) then
+            do i=1,nb
+               tb(2+ix,i)=0
+            enddo
+            cycle
+         endif
+         m=1
+         w=1000/dx(ix)
+         do i=1,nb
+            ga(1,i)=w*pr(i)
+         enddo
+         gb(1)=w*dx(ix)
+         do id=0,1
+            do k=1,no
+               iz=iord(k)
+               z=sig0(iz)
+               if (id.eq.0) then
+                  rhs=umom(2+ix,iz)
+               else
+                  rhs=umom(6+ix,iz)
+               endif
+               if (rhs.le.zero) cycle
+               m=m+1
+               w=1/rhs
+               do i=1,nb
+                  if (id.eq.0) then
+                     ga(m,i)=w*pr(i)/(st(i)+z)
+                  else
+                     ga(m,i)=w*pr(i)/(st(i)+z)**2
+                  endif
+               enddo
+               gb(m)=1
+            enddo
+         enddo
+         call ulnnls(ga,61,m,nb,gb,sol)
+         do i=1,nb
+            tb(2+ix,i)=sol(i)
+         enddo
+      enddo
+   endif
+   !--no negative partials; the elastic closes the total
+   do i=1,nb
+      tb(4,i)=max(tb(4,i),zero)
+      tb(5,i)=max(tb(5,i),zero)
+      sx=st(i)-tb(3,i)
+      if (sx.lt.zero) then
+         tb(3,i)=st(i)
+         sx=0
+      endif
+      if (tb(4,i)+tb(5,i).gt.sx) then
+         f=sx/(tb(4,i)+tb(5,i))
+         tb(4,i)=f*tb(4,i)
+         tb(5,i)=f*tb(5,i)
+      endif
+      tb(3,i)=st(i)-tb(3,i)-tb(4,i)-tb(5,i)
+      tb(3,i)=max(tb(3,i),zero)
+   enddo
+   return
+   end subroutine ulpart
+
+   subroutine ulnnls(a,lda,m,n,b,x)
+   !-------------------------------------------------------------------
+   ! Non-negative least squares min |a x - b|, x>=0, for small n (<=6)
+   ! by enumeration of the free sets: the least-squares solution of each
+   ! subset of columns (normal equations); the best non-negative one
+   ! is the solution (DLA, IAEA, 13 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::lda,m,n
+   real(kr)::a(lda,*),b(*),x(*)
+   ! internals
+   integer::mask,i,j,k,nf,jf(mxbnd)
+   logical::ok,good
+   real(kr)::g(mxbnd,mxbnd+1),y(mxbnd),r,rbest,t
+
+   rbest=0
+   do k=1,m
+      rbest=rbest+b(k)**2
+   enddo
+   do i=1,n
+      x(i)=0
+   enddo
+   do mask=1,2**n-1
+      nf=0
+      do i=1,n
+         if (btest(mask,i-1)) then
+            nf=nf+1
+            jf(nf)=i
+         endif
+      enddo
+      do i=1,nf
+         do j=1,nf
+            t=0
+            do k=1,m
+               t=t+a(k,jf(i))*a(k,jf(j))
+            enddo
+            g(i,j)=t
+         enddo
+         t=0
+         do k=1,m
+            t=t+a(k,jf(i))*b(k)
+         enddo
+         g(i,nf+1)=t
+      enddo
+      call ulsolv(g,mxbnd,nf,y,ok)
+      if (.not.ok) cycle
+      good=.true.
+      do i=1,nf
+         if (y(i).lt.0) good=.false.
+      enddo
+      if (.not.good) cycle
+      r=0
+      do k=1,m
+         t=-b(k)
+         do i=1,nf
+            t=t+a(k,jf(i))*y(i)
+         enddo
+         r=r+t**2
+      enddo
+      if (r.lt.rbest) then
+         rbest=r
+         do i=1,n
+            x(i)=0
+         enddo
+         do i=1,nf
+            x(jf(i))=y(i)
+         enddo
+      endif
+   enddo
+   return
+   end subroutine ulnnls
+
+   subroutine ulsolv(a,lda,n,x,ok)
+   !-------------------------------------------------------------------
+   ! Solve the linear system a(1:n,1:n) x = a(1:n,n+1) by gaussian
+   ! elimination with partial pivoting (DLA, IAEA, 12 Dec 2026).
+   ! ok=.false. for a singular matrix.
+   !-------------------------------------------------------------------
+   ! externals
+   integer::lda,n
+   real(kr)::a(lda,*),x(*)
+   logical::ok
+   ! internals
+   integer::i,j,k,ip
+   real(kr)::amax,f,tt,scl
+
+   ok=.true.
+   scl=0
+   do i=1,n
+      do j=1,n
+         scl=max(scl,abs(a(i,j)))
+      enddo
+   enddo
+   if (scl.eq.0) then
+      ok=.false.
+      return
+   endif
+   do k=1,n
+      ip=k
+      amax=abs(a(k,k))
+      do i=k+1,n
+         if (abs(a(i,k)).gt.amax) then
+            amax=abs(a(i,k))
+            ip=i
+         endif
+      enddo
+      if (amax.le.1.e-14_kr*scl) then
+         ok=.false.
+         return
+      endif
+      if (ip.ne.k) then
+         do j=k,n+1
+            tt=a(k,j)
+            a(k,j)=a(ip,j)
+            a(ip,j)=tt
+         enddo
+      endif
+      do i=k+1,n
+         f=a(i,k)/a(k,k)
+         do j=k,n+1
+            a(i,j)=a(i,j)-f*a(k,j)
+         enddo
+      enddo
+   enddo
+   do i=n,1,-1
+      tt=a(i,n+1)
+      do j=i+1,n
+         tt=tt-a(i,j)*x(j)
+      enddo
+      x(i)=tt/a(i,i)
+   enddo
+   return
+   end subroutine ulsolv
+
+   subroutine ulroot(q,n,rt,ok)
+   !-------------------------------------------------------------------
+   ! Roots of the polynomial q(1)+q(2) x+...+q(n+1) x**n (n<=6) by
+   ! Laguerre's method with deflation, each root polished on the full
+   ! polynomial (DLA, IAEA, 12 Dec 2026).  ok=.false. if the leading
+   ! coefficient vanishes or the iteration does not converge.
+   !-------------------------------------------------------------------
+   ! externals
+   integer::n
+   real(kr)::q(*)
+   complex(kr)::rt(*)
+   logical::ok
+   ! internals
+   integer::j,m
+   complex(kr)::a(mxbnd+1),ad(mxbnd+1),xr,b,c
+   logical::conv
+
+   ok=.true.
+   if (abs(q(n+1)).le.1.e-14_kr*maxval(abs(q(1:n+1)))) then
+      ok=.false.
+      return
+   endif
+   do j=1,n+1
+      a(j)=q(j)
+      ad(j)=q(j)
+   enddo
+   do m=n,1,-1
+      xr=0
+      call ulagr(ad,m,xr,conv)
+      if (.not.conv) then
+         ok=.false.
+         return
+      endif
+      ! polish on the full polynomial
+      call ulagr(a,n,xr,conv)
+      rt(m)=xr
+      ! deflation by (x-xr): quotient in ad(1:m)
+      b=ad(m+1)
+      do j=m,1,-1
+         c=ad(j)
+         ad(j)=b
+         b=c+b*xr
+      enddo
+   enddo
+   return
+   end subroutine ulroot
+
+   subroutine ulagr(a,m,x,conv)
+   !-------------------------------------------------------------------
+   ! One root of the polynomial a(1)+a(2) x+...+a(m+1) x**m by
+   ! Laguerre's method, from the initial value x (DLA, IAEA,
+   ! 12 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::m
+   complex(kr)::a(*),x
+   logical::conv
+   ! internals
+   integer::it,j
+   complex(kr)::b,d,f,g,g2,h,sq,gp,gm,dx
+   real(kr)::err,abx
+   integer,parameter::maxit=200
+
+   conv=.false.
+   do it=1,maxit
+      b=a(m+1)
+      err=abs(b)
+      d=0
+      f=0
+      abx=abs(x)
+      do j=m,1,-1
+         f=x*f+d
+         d=x*d+b
+         b=x*b+a(j)
+         err=abs(b)+abx*err
+      enddo
+      err=err*epsilon(abx)
+      if (abs(b).le.err) then
+         conv=.true.
+         return
+      endif
+      g=d/b
+      g2=g*g
+      h=g2-2*f/b
+      sq=sqrt((m-1)*(m*h-g2))
+      gp=g+sq
+      gm=g-sq
+      if (abs(gp).lt.abs(gm)) gp=gm
+      if (abs(gp).gt.0) then
+         dx=m/gp
+      else
+         dx=(1+abx)*cmplx(cos(real(it,kr)),sin(real(it,kr)),kind=kr)
+      endif
+      x=x-dx
+      if (abs(dx).le.epsilon(abx)*abs(x)) then
+         conv=.true.
+         return
+      endif
+   enddo
+   return
+   end subroutine ulagr
 
    subroutine ulflr(bmin,tg,lt,px,ptot,lflr,lts,pmu,pfl)
    !-------------------------------------------------------------------
@@ -2826,6 +4578,20 @@ contains
       write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') eflr(1),eflr(2)
       call mess('unresr',strng1,strng2)
    endif
+   if (nflz.gt.0) then
+      write(strng1,'(i6,'' e with floor at zero elastic, T='',&
+        &1p,e9.2)') nflz,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (as purr)'')')&
+        eflz(1),eflz(2)
+      call mess('unresr',strng1,strng2)
+   endif
+   if (nflb.gt.0) then
+      write(strng1,'(i6,'' e with floor at the non-elastic bkg, T='',&
+        &1p,e9.2)') nflb,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,&
+        &'' (above smin)'')') eflb(1),eflb(2)
+      call mess('unresr',strng1,strng2)
+   endif
    if (nsmr.gt.0) then
       write(strng1,'(i6,'' e with smin reduced, T='',1p,e9.2)')&
         nsmr,temz
@@ -2840,10 +4606,18 @@ contains
         ecut(1),ecut(2)
       call mess('unresr',strng1,strng2)
    endif
+   if (nsgr.gt.0) then
+      write(strng1,'(i6,'' e with no sigma0 in [st/50,10 st], T='',&
+        &1p,e9.2)') nsgr,temz
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,'' (add sigma0)'')')&
+        esgr(1),esgr(2)
+      call mess('unresr',strng1,strng2)
+   endif
    if (nneg.gt.0) then
       write(strng1,'(i6,'' points with negative or nan values, T='',&
         &1p,e9.2)') nneg,temz
-      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4)') eneg(1),eneg(2)
+      write(strng2,'(''e='',1p,e11.4,'' to'',e11.4,&
+        &'' (partials raised to 1e-6 b)'')') eneg(1),eneg(2)
       call mess('unresr',strng1,strng2)
    endif
    return

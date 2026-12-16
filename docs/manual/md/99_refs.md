@@ -6,3 +6,5 @@
 4. M. L. Mehta, *Random Matrices*, 3rd ed., Elsevier (2004).
 5. C. A. Tracy, H. Widom, Correlation functions, cluster functions and spacing distributions for random matrices, *J. Stat. Phys.* **92** (1998) 809.
 6. F. Bornemann, On the numerical evaluation of Fredholm determinants, *Math. Comp.* **79** (2010) 871.
+7. D. E. Cullen, A. Trkov, *URR-PACK: Calculating Self-Shielding in the Unresolved Resonance Energy Range*, INDC(NDS)-0711 Rev. 1, IAEA (2016), https://doi.org/10.61092/iaea.zctt-2h6t
+8. D. E. Cullen, *PREPRO 2023: ENDF/B Pre-processing Codes*, program GROUPIE (version 2023-1), IAEA Nuclear Data Section (2023)

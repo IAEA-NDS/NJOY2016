@@ -1,6 +1,6 @@
 # Appendix C. Input instructions in the source code
 
-This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(20Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
+This appendix reproduces the input instructions written as comments at the beginning of each module of NJOY2016-IAEA/NDS vers(23Dec26). They are the reference for the input: where they differ from the NJOY2016 manual [1], the source code is right. Entries added or changed by IAEA/NDS carry the tag (DLA, IAEA, date). The modules are in the order of the NJOY2016 manual.
 
 ## C.1 MODER
 
@@ -178,22 +178,61 @@ This appendix reproduces the input instructions written as comments at the begin
            1 = Laplace: exponential moments of the cross
                sections, GOE level statistics in each (l,J)
                sequence (Fredholm determinant), no sampling
-           2, 3, 4 = Laplace plus 2, 3, 4 probability bands
-               (not yet implemented)
            iurm=1 messages: energies where single-level totals
            below zero are present in the model and, with smin=0,
            points (energy, sigma0) where the t integral is cut at
            the minimum of its integrand (equivalent floor)
    smin    minimum total cross section, iurm=1 only (default=0.02)
-           (DLA, IAEA, 11 Dec 2026), as purr smin: the part of the
-           distribution of the total below smin is put at smin, the
-           difference is added to the elastic.
+           (DLA, IAEA, 11-13 Dec 2026), as purr smin, with the
+           purr (LANL) rule that the elastic of each sample is not
+           below 1e-6 b: the floor is raised to the total where
+           the conditional mean of the elastic falls to 1e-6 b, and
+           the part of the distribution of the total below it is
+           put at the floor or at its mean non-elastic cross
+           section (elastic >= 1e-6 b).
            smin > 0: fraction of min(sigma_t,inf, sigma_pot),
                      smin <= 0.1 (larger values reset to 0.1)
            smin < 0: value |smin| in barns, reduced at each
                      energy to min(sigma_t,inf, sigma_pot)/10
                      if larger
            smin = 0: no floor (t integral cut, see above)
+   nbnd    probability tables in mt153 (format of purr), iurm=1
+           only (default=0) (DLA, IAEA, 12-14 Dec 2026)
+           0 = no tables
+           2-6 = number of bands; one band more (nbnd+1, at most
+               7) for the materials where the part of the total at
+               the floor exceeds 1% at some energy: the floor has a
+               band of its own, as the first bin of purr.  Rational
+               gauss quadrature of <1/(sigt+s0)>: exact at
+               infinite dilution (sum p = 1, <sigx>) and at 2n-2
+               conditions (values and derivatives) at sigma0 points
+               in [sigma_t,inf/50, max(1e4,10 sigma_t,inf)]: first
+               sigma_t,inf/50 and sigma_t,inf, then the others by
+               the largest gap.  Bands not valid: fewer bands, the
+               band of largest probability split to keep n
+               (message), never less than two; no negative
+               probabilities or partials (non-negative least
+               squares).  Heating of each band from the partial
+               kermas (mt301, 302, 318, 402) of the pendf, as purr.
+   itab    sigma0 points of the fit of the tables (default=1)
+           (DLA, IAEA, 14 Dec 2026)
+           0 = the sigma0 of card 4 (the table reproduces them)
+           1 = internal points relative to sigma_t,inf (1/50,
+               1/15, 1/5, 1/2, 1, 2, 5, 10 times sigma_t,inf and
+               max(1e4, 20 sigma_t,inf)), and 0.1 b as an extra
+               point where sigma_t,inf/50 is above 0.13 b and the
+               table has 5 bands or more (DLA, IAEA, 15 Dec 2026),
+               not written in mt152, with priority for the sigma0 of
+               card 4 inside the range (and near 0.1 b): tables
+               good for Monte Carlo codes whatever the sigma0 of
+               card 4.
+           A dense grid of sigma0 is recommended, with at least 3-4
+           values in [sigma_t,inf/50, 10 sigma_t,inf] (typically
+           near sigma_t,inf and a few between) and 1e10 for the
+           infinite dilution; a message gives the energies with no
+           sigma0 of card 4 in that range.  No more than 10 sigma0
+           values are recommended (the limit of many application
+           codes); at most 30 with probability tables.
        card 2 is read as one line: the values after matd are
        optional also without a closing slash
  card 3
