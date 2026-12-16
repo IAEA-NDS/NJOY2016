@@ -4,7 +4,7 @@ NJOY2016-IAEA/NDS is the version of NJOY2016 that IAEA/NDS uses to process the F
 
 ## 1.1 Version
 
-The version is identified by `vers='2016.80+'` and the date `vday`, both printed in the header of the output listing. This manual describes vday `20Dec26`. The source is kept in the IAEA-NDS NJOY2016 repository on GitHub, and each update is listed in its file ReleaseNotes.md.
+The version is identified by `vers='2016.80+'` and the date `vday`, both printed in the header of the output listing. This manual describes vday `23Dec26`. The source is kept in the IAEA-NDS NJOY2016 repository on GitHub, and each update is listed in its file ReleaseNotes.md.
 
 ## 1.2 Conventions
 
@@ -24,7 +24,7 @@ The modules not listed (DTFR, CCCCR, RESXSR, POWR, MIXR) are identical to NJOY20
 |:--|:--|:----------|:------|
 | 2 | RECONR | Neutron vs charged-particle and photonuclear sublibraries; union grid; buffer reads | – |
 | 3 | BROADR | Panel search (broadened values within about 10^−6^ of the Doppler integral); MT4 of isomeric targets; thinning across pages | – |
-| 4 | UNRESR | Laplace method for the self-shielded cross sections (no sampling, GOE level statistics); l=3 and l=4 sequences; INT law of the parameters; validity messages | card 2: `iurm` |
+| 4 | UNRESR | Laplace method for the self-shielded cross sections (no sampling, GOE level statistics), floor of the total and probability tables (MT153) as PURR; l=3 and l=4 sequences; INT law of the parameters; validity messages | card 2: `iurm`, `smin`, `nbnd`, `itab` |
 | 5 | HEATR | KERMA and damage energy of capture, fission, multi-particle, File 6 and MT5-residual reactions; MF12 LO=2 cascades; kinematic KERMA | `kkerma`, `mtrec`, up to 10 partial KERMAs |
 | 6 | THERMR | User grid of inelastic incident energies; coherent elastic temperature | `mgrid`, card 5 |
 | 7 | GROUPR | Weighting flux at the quadrature points; angular distributions; MF6 and coherent elastic data | – |

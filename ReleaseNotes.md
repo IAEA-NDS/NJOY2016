@@ -1,6 +1,52 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 23 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 23Dec26. UNRESR:
+probability tables from the Laplace method; floor of the total as purr.
+
+  - UNRESR input, card 2: matd ntemp nsigz iprint iurm smin nbnd itab. iurm: 0 etox (default), 1 Laplace;
+    nbnd: 0 no tables (default), 2-6 bands in MF2/MT153 (iurm=1 only); itab: sigma0 points of the fit of the
+    tables, 0 the sigma0 of card 4, 1 internal points (default). Errors for values out of range.
+  - Probability tables in MT153, in the format of purr (competition flags IINEL and IABSO as purr; factors with
+    LSSF=1). Rational Gauss quadrature (multipoint Pade approximation) of <1/(sigt+s0)>: exact at infinite
+    dilution (sum p = 1, <sigt>, <sigx>) and at 2n-2 conditions (values, then derivatives) at sigma0 points: the
+    one closest to sigma_t,inf/50, the one closest to sigma_t,inf, the others by the largest gap in ln sigma0.
+    itab=1: points sigma_t,inf x {1/50, 1/15, 1/5, 1/2, 1, 2, 5, 10} and max(1e4, 20 sigma_t,inf), and 0.1 b
+    as an extra point (fourth condition) where sigma_t,inf/50 > 0.13 b and the table has 5 bands or more
+    from the quadrature (with 4 bands it takes the place of a point of the range), not written in MT152, with priority for the sigma0 of card 4 in [sigma_t,inf/50, 10 sigma_t,inf] (internal points
+    within a factor 1.3 dropped): the tables do not depend on the grid of card 4 (ENDF/B-VIII.1 U-238 with
+    sigma0 = 1e4, 3e3, 1e3 b only: largest error in the range 31.7 -> 0.01 % for the total; ENDF/B-VIII.1
+    Nd-144, Dy-154, Sm-150 at 0.1 b with 5-6 bands: 3-13 % -> below 0.1 %). Points above
+    10 sigma_t,inf only where 1-f >= 1 %, two variants per energy, the better kept. Tables built after all the
+    energies. Partials by non-negative least squares where the exact solution is negative; at least two
+    distinct bands when finite sigma0 are given. Bondarenko values of the tables checked against MT152 at the
+    sigma0 of card 4 (message above 0.1 %). Heating of each band from the partial KERMA factors of the pendf, as
+    purr (KERMA conserved within 1e-6). New message: energies with no sigma0 of card 4 in
+    [sigma_t,inf/50, 10 sigma_t,inf] ("add sigma0"); a dense grid with at least 3-4 values in that range is
+    recommended, no more than 10 sigma0 (at most 30 with tables).
+  - Floor of the total (smin), as purr: the elastic of each total is kept >= 1e-6 b (the LANL rule of purr);
+    the floor is raised to the total where the conditional mean of the elastic falls to 1e-6 b, and the part
+    of the distribution below it is put at max(floor, <non-elastic> + 1e-6 b); partials of the floor not
+    negative (FENDL-3.2d Na-22). With open competitive reactions the elastic of the lowest totals was
+    negative. Floor band: where the part at the floor exceeds 0.1 % at an energy, a table with a band of its
+    own for the floor (as the first bin of purr) is tried and kept if better; materials where it exceeds 1 % at
+    some energy have nbnd+1 bands (at most 7).
+  - MT152: shielded partials below zero (negative File 3 backgrounds with LSSF=0, e.g. Na-22) raised to
+    1e-6 b, the total by the same amount (message).
+  - Laplace method: t integrals by the trapezoidal rule in ln t (relative errors ~1e-3 of the rule in t,
+    which cancel in the Bondarenko ratios, not in the moments of the tables); MT152 changes within 0.1 %. With
+    the tables, the GOE determinant is refined where its cubic interpolation departs by more than 1e-4 (1e-2
+    without tables): about 60 % more time.
+  - Test 90: a run with iurm=1, nbnd=4, itab=1 (MT153, HEATR partial KERMA) added (referenceTape51);
+    referenceTape50 updated.
+  - Verification: the materials of Cullen and Trkov (INDC(NDS)-0711, ENDF/B-VII.1, total at the lowest energy
+    of the unresolved range): 2 bands as their two-band method (Pu-240 2.26 %, ref. 2.06 %), 4 and 6 bands
+    below 0.04 % against MT152. Libraries (FENDL-3.2d and ENDF/B-VIII.1 with 4 and 6 bands, JENDL-5 with 6):
+    no negative values, probabilities and heating conserved; median of the largest table-MT152 difference of
+    the capture 0.7-1.3 % with 4 bands, 0.07-0.25 % with 6. The time does not depend on the number of bands:
+    nbnd=6 recommended. Manual: Tables 4.5 and 4.6.
+
 ## NJOY2016.80+ (IAEA-NDS, 20 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 20Dec26. UNRESR
 ETOX, LSSF=1: File 3 backgrounds as PURR (NJOY2016 issue).
