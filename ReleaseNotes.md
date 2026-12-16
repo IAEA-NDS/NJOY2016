@@ -1,6 +1,21 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 26 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 26Dec26. GROUPR:
+6-point Lobatto rule for the File 6 photon matrices; narrowest panel of the transfer matrices (NJOY2016 issue).
+
+  - getmf6: between the panel cuts the unit-base feed is a rational function of the incident energy, and the
+    wide photon groups give few cuts and long panels. The photon matrices of File 6 now use a 6-point Lobatto
+    rule instead of 3 points: FENDL-3.2d Fe-56 MT5 photons (6.0-6.3 MeV, spectrum growing from zero width)
+    2.05 % -> 0.31 % of the row sum, MT111 0.30 % -> 0.04 % (references with 300-1000 sub-intervals). The
+    neutron matrices (fine final groups, short panels; within 0.15 %) keep 3 points. GROUPR run time +0 to
+    +50 % (Ti-48, Gd-156), +9 % over the ten test materials.
+  - No panel of the threshold group and no File 6 cut narrower than 1e-5 of the energy: panel evaluates the
+    cross section and the flux 2e-6 and 5e-6 of the energy inside its ends, outside such panels (threshold
+    group of FENDL-3.2d V-51 MT63, threshold 50 eV below a VITAMIN-J bound; MT5 starting at 20 MeV).
+  - No test changes. Manual: Chapter 7 updated.
+
 ## NJOY2016.80+ (IAEA-NDS, 25 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 25Dec26. GROUPR:
 discrete lines of File 6 matched by energy between incident energies (NJOY2016 issue).

@@ -94,6 +94,9 @@ module groupm
    ! smallest incident-energy step between the mf6 panel cuts of
    ! getmf6 (group width/50) (DLA, IAEA, 16 Dec 2026)
    real(kr)::demf6=0
+   ! narrowest panel of the threshold group and of the mf6 cuts, as a
+   ! fraction of the group upper bound (DLA, IAEA, 16 Dec 2026)
+   real(kr),parameter::wpmin=1.e-5_kr
    ! discrete lines of two mf6 incident energies matched by energy
    ! (pair6): lo and hi line indices of each pair (0: line absent),
    ! for the subsection positions jlo6,jhi6 (DLA, IAEA, 16 Dec 2026)
@@ -825,6 +828,11 @@ contains
    ! 16 Dec 2026)
    demf6=(ehi-max(elo,first))/50
    if (mfd.eq.18) demf6=(ehi-max(elo,first))/100
+   ! no panel narrower than wpmin*ehi: panel takes the cross section
+   ! and the flux 2e-6*e and 5e-6*e inside the panel ends, which fall
+   ! outside narrower panels (threshold 50 ev below the group bound,
+   ! FENDL-3.2d V-51 mt63 group 139 of vitamin-j)
+   demf6=max(demf6,wpmin*ehi)
    if (ehi.le.first) go to 580
    if (elo.ge.emaxx.and.ig.ne.ngi) go to 580
    enext=ehi
@@ -837,7 +845,8 @@ contains
    if ((mfd.eq.6.or.mfd.eq.8.or.(mfd.ge.16.and.mfd.le.18)&
      .or.(mfd.ge.21.and.mfd.le.26).or.(mfd.ge.31.and.mfd.le.36))&
      .and.first.gt.elo*(1+1.e-9_kr).and.first.lt.ehi*(1-1.e-9_kr))&
-     nthr=50
+     nthr=min(50,int((ehi-first)/(wpmin*ehi)))
+   if (nthr.lt.2) nthr=0
    if (nthr.gt.0) enext=first
    do it=1,ng2g
       do iz=1,nz
@@ -8540,6 +8549,13 @@ contains
    iglo=1
    ng2=ng
    nq=0
+   ! photons: panel quadrature of 6 lobatto points (nq+2).  between
+   ! the cuts the unit-base feed is a rational function of e; the wide
+   ! photon groups give few cuts and long panels, on which the 3-point
+   ! rule left errors of 2 % of the row (FENDL-3.2d Fe-56 mt5, 0.3 %
+   ! now).  neutron panels are short (fine groups): 3 points kept
+   ! (DLA, IAEA, 16 Dec 2026)
+   if (mfd.eq.18) nq=4
    if (ed.lt.ehi*(1-small).and.ehi.lt.enext*(1-small)) enext=ehi
 
    !--loop back to process additional particles, if any.
