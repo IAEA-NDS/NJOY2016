@@ -91,6 +91,9 @@ module groupm
    real(kr),dimension(:,:),allocatable::flst
    real(kr),dimension(:),allocatable::falo,fahi
    integer::ipan
+   ! smallest incident-energy step between the mf6 panel cuts of
+   ! getmf6 (group width/50) (DLA, IAEA, 16 Dec 2026)
+   real(kr)::demf6=0
 
 contains
 
@@ -362,6 +365,8 @@ contains
    real(kr)::time,za,tempin,eps,diff,ee,first,en
    real(kr)::fzam
    real(kr)::enext,elo,ehi,yld,test
+   integer::nthr,kthr
+   real(kr)::ethr
    real(kr),dimension(:,:),allocatable::flux,sig
    character(4)::mtname(15)
    character(60)::strng
@@ -808,9 +813,27 @@ contains
    endif
    ig2lo=0
    ng2=2
+   ! mf6: at most 50 extra panel cuts per incident group (100 for
+   ! photons, whose spectra cross more final groups), where the
+   ! secondary spectrum crosses the final group bounds (getmf6); in
+   ! the threshold group, counted above the threshold (DLA, IAEA,
+   ! 16 Dec 2026)
+   demf6=(ehi-max(elo,first))/50
+   if (mfd.eq.18) demf6=(ehi-max(elo,first))/100
    if (ehi.le.first) go to 580
    if (elo.ge.emaxx.and.ig.ne.ngi) go to 580
    enext=ehi
+   ! transfer matrices in the group of the threshold: 50 equal panels
+   ! above the threshold.  near the threshold the outgoing energy and
+   ! the feed change like sqrt(e-thresh), which the few points of a
+   ! panel did not follow: FENDL-3.2d Li-7 discrete levels (mt52, mt59,
+   ! mt77) wrong by up to 4 % of the row (DLA, IAEA, 16 Dec 2026)
+   nthr=0
+   if ((mfd.eq.6.or.mfd.eq.8.or.(mfd.ge.16.and.mfd.le.18)&
+     .or.(mfd.ge.21.and.mfd.le.26).or.(mfd.ge.31.and.mfd.le.36))&
+     .and.first.gt.elo*(1+1.e-9_kr).and.first.lt.ehi*(1-1.e-9_kr))&
+     nthr=50
+   if (nthr.gt.0) enext=first
    do it=1,ng2g
       do iz=1,nz
          do il=1,nl
@@ -823,6 +846,15 @@ contains
    if (enext.eq.ehi) go to 540
    elo=enext
    enext=ehi
+   if (nthr.gt.0) then
+      do kthr=1,nthr-1
+         ethr=first+(ehi-first)*kthr/nthr
+         if (ethr.gt.elo*(1+1.e-9_kr)) then
+            enext=ethr
+            exit
+         endif
+      enddo
+   endif
    go to 530
   540 continue
 
@@ -8408,6 +8440,71 @@ contains
       endif
    endif
 
+   !--panel cuts where the secondary spectrum crosses the final
+   !--group bounds (DLA, IAEA, 16 Dec 2026).  between the tabulated
+   !--incident energies elo and ehi the edges of the continuum (unit
+   !--base or corresponding points) and the discrete lab energies vary
+   !--linearly with the incident energy, and the feed into a final
+   !--group changes slope where an edge crosses its bound.  lanl
+   !--integrated each panel with a few points only: in the threshold
+   !--groups the feed into the final groups was wrong by up to 100-200 %
+   !--(FENDL-3.2d Zn-64 mt16, VITAMIN-J group 12.21-12.52 MeV), the
+   !--group sum being right.  the next crossing above ed is returned in
+   !--enext, so that panel ends there; cuts closer than demf6 (group
+   !--width/50) are skipped.
+   if (int.ne.1.and.ehi.gt.elo) then
+      ndlo=nint(ddmf6(jlo+2))
+      nplo=nint(ddmf6(jlo+5))
+      nclo=nint(ddmf6(jlo+4))/nplo
+      nphi=nint(ddmf6(jhi+5))
+      nchi=nint(ddmf6(jhi+4))/nphi
+      ndx=nint(ddmf6(jhi+2))
+      if (nplo.gt.ndlo.and.nphi.gt.ndx) then
+         if (int.gt.20) then
+            ! unit base: each tabulated point of the two spectra moves
+            ! in proportion to the interpolated upper edge
+            el=ddmf6(jlo+6+nclo*(nplo-1))
+            eh=ddmf6(jhi+6+nchi*(nphi-1))
+            if (el.gt.zero.and.eh.gt.zero) then
+               do i=ndlo+1,nplo
+                  e1=ddmf6(jlo+6+nclo*(i-1))
+                  call mf6cut(e1,e1*eh/el,elo,ehi,ed,eg,ng,enext)
+               enddo
+               do i=ndx+1,nphi
+                  e2=ddmf6(jhi+6+nchi*(i-1))
+                  call mf6cut(e2*el/eh,e2,elo,ehi,ed,eg,ng,enext)
+               enddo
+            endif
+         else if (int.gt.10.and.nplo-ndlo.eq.nphi-ndx) then
+            ! corresponding points: linear between paired points
+            do i=1,nplo-ndlo
+               e1=ddmf6(jlo+6+nclo*(ndlo+i-1))
+               e2=ddmf6(jhi+6+nchi*(ndx+i-1))
+               call mf6cut(e1,e2,elo,ehi,ed,eg,ng,enext)
+            enddo
+         else
+            ! upper and lower edges of the continuum
+            el=ddmf6(jlo+6+nclo*(nplo-1))
+            eh=ddmf6(jhi+6+nchi*(nphi-1))
+            call mf6cut(el,eh,elo,ehi,ed,eg,ng,enext)
+            el=ddmf6(jlo+6+nclo*ndlo)
+            eh=ddmf6(jhi+6+nchi*ndx)
+            if (el.gt.zero.or.eh.gt.zero)&
+              call mf6cut(el,eh,elo,ehi,ed,eg,ng,enext)
+         endif
+      endif
+      ! discrete energies in the lab
+      if (lct.ne.2.and.(lct.ne.3.or.awp.ge.alight)) then
+         do i=1,min(ndlo,ndx)
+            el=ddmf6(jlo+6+nclo*(i-1))
+            eh=ddmf6(jhi+6+nchi*(i-1))
+            if (el.lt.zero) el=elo*awr/(awr+1)-el
+            if (eh.lt.zero) eh=ehi*awr/(awr+1)-eh
+            call mf6cut(el,eh,elo,ehi,ed,eg,ng,enext)
+         enddo
+      endif
+   endif
+
    !--finished with energy loop.
   450 continue
    iglo=1
@@ -8459,6 +8556,59 @@ contains
    enddo
    return
    end subroutine getmf6
+
+   subroutine mf6cut(el,eh,elo,ehi,ed,eg,ng,enext)
+   !-------------------------------------------------------------------
+   ! Next incident energy above ed where a secondary energy, linear
+   ! in the incident energy between el at elo and eh at ehi, crosses
+   ! a final group bound eg(2..ng).  enext is lowered to it when it
+   ! is at least demf6 above ed (DLA, IAEA, 16 Dec 2026).
+   !-------------------------------------------------------------------
+   ! externals
+   integer::ng
+   real(kr)::el,eh,elo,ehi,ed,eg(*),enext
+   ! internals
+   integer::j,jl,jh,jm
+   real(kr)::ex,en,gx
+   real(kr),parameter::small=1.e-10_kr
+
+   if (abs(eh-el).le.small*max(abs(el),abs(eh))) return
+   ! value at the first allowed cut, ed+demf6
+   en=max(ed*(1+small),ed+demf6)
+   if (en.ge.ehi) return
+   gx=el+(eh-el)*(en-elo)/(ehi-elo)
+   ! bound j with eg(j) <= gx < eg(j+1) (bisection on eg(2..ng))
+   if (gx.lt.eg(2)) then
+      j=1
+   else if (gx.ge.eg(ng)) then
+      j=ng
+   else
+      jl=2
+      jh=ng
+      do while (jh-jl.gt.1)
+         jm=(jl+jh)/2
+         if (eg(jm).le.gx) then
+            jl=jm
+         else
+            jh=jm
+         endif
+      enddo
+      j=jl
+   endif
+   ! next bound in the direction of the change
+   if (eh.gt.el) then
+      j=j+1
+      if (j.gt.ng) return
+   else
+      if (j.lt.2) return
+      if (eg(j).ge.gx) j=j-1
+      if (j.lt.2) return
+   endif
+   if ((eg(j)-el)*(eg(j)-eh).ge.0) return
+   ex=elo+(eg(j)-el)/(eh-el)*(ehi-elo)
+   if (ex.ge.en*(1-small).and.ex.lt.enext*(1-small)) enext=ex
+   return
+   end subroutine mf6cut
 
    subroutine cm2lab(inow,jnow,lnow,c,nl,lang,lep,max)
    !-------------------------------------------------------------------

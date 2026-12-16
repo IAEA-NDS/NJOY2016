@@ -1,6 +1,30 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 24 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 24Dec26. GROUPR:
+incident-energy integration of the transfer matrices (NJOY2016 issue).
+
+  - Each incident group is integrated in panels ending at the next cross-section, flux or File 6 point, with a
+    Lobatto rule of a few points. Where the secondary spectrum moves across the final groups inside a panel,
+    the feed into each final group changes slope at each crossing: in the threshold group of FENDL-3.2d Zn-64
+    (n,2n) (VITAMIN-J 211, 12.21-12.52 MeV) single elements were wrong by -99 % to +220 % (up to 30 % of the
+    row sum), the row sum being right.
+  - getmf6: a panel ends where a tabulated secondary energy of a File 6 continuum (unit base or corresponding
+    points; laws 1, 6, 7; CM data after cm2lab) or a discrete laboratory line, interpolated in the incident
+    energy, crosses a final group bound; at most 50 such cuts per incident group, 100 for photons (new
+    subroutine mf6cut).
+  - Threshold group: all the transfer matrices (File 6, discrete levels of Files 4 and 6, photons) are
+    integrated in 50 equal panels above the threshold (outgoing energies change like sqrt(E-Ethr)).
+  - Largest element difference against references with 300-1000 sub-intervals per group: Zn-64 MT16 30 % ->
+    0.1 %, Pb-208 MT16 29 % -> 0.6 %, MT17 12 % -> 0.2 %, Li-7 MT52 4 % -> 0.13 %, Zn-64 MT32 photons 19 % ->
+    0.8 %, Be-9 MT5 photons 10 % -> 0.3 % (FENDL-3.2d, VITAMIN-J 211). GROUPR run time +0 to +55 %.
+    Remaining photon differences of 1-2 % (Zn-64 MT16, Fe-56 MT5) come from the interpolation of discrete
+    photon lines whose number changes between incident energies (separate change).
+  - Tests 2, 7, 11 and 47: reference tapes updated (transfer matrices of the threshold groups; MF6 matrices of
+    test 47 changed by less than 0.04 % of the row sum).
+  - Manual: Chapter 7 updated.
+
 ## NJOY2016.80+ (IAEA-NDS, 23 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 23Dec26. UNRESR:
 probability tables from the Laplace method; floor of the total as purr.
