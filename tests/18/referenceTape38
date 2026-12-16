@@ -319,6 +319,10 @@
 '#H.75<a>bscissa scales are energy (e<v>).'/
 /
 0/
+-1 0 1. 1.   3.100   4.250   3.380   1.000  90.000/
+'#H.75<w>arning: invalid covariance:'/
+'#H.75<>  0 neg.var.   0 |r|>1  1 neg.eig.'/
+0/
 -1 0 1. 1.   2.630  -0.250   5.000   5.000   0.000/
 /
 /

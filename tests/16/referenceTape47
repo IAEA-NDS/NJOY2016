@@ -517,48 +517,84 @@ newpath
    224.64   288.72 moveto
    0.965 setlinewidth
    224.64   280.80 lineto
-   229.39   254.53 moveto
-/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
-(1) show
-   229.39   261.57 moveto
+   229.39   260.02 moveto
 /Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
 (0) show
-   223.06   268.62 moveto
-/Helvetica findfont [  -0.00  10.14 -10.14   0.00 0. 0.] makefont setfont
-(-) show
-   223.06   272.00 moveto
-/Helvetica findfont [  -0.00  10.14 -10.14   0.00 0. 0.] makefont setfont
+   229.39   267.06 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(.) show
+   229.39   270.59 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(0) show
+stroke
+newpath
+ 0.000 0.000 0.000 setrgbcolor
+   196.56   288.72 moveto
+   196.56   280.80 lineto
+   201.31   260.02 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(0) show
+   201.31   267.06 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(.) show
+   201.31   270.59 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
 (2) show
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
-   154.44   288.72 moveto
-   154.44   280.80 lineto
-   159.19   254.53 moveto
-/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
-(1) show
-   159.19   261.57 moveto
+   168.48   288.72 moveto
+   168.48   280.80 lineto
+   173.23   260.02 moveto
 /Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
 (0) show
-   152.86   268.62 moveto
-/Helvetica findfont [  -0.00  10.14 -10.14   0.00 0. 0.] makefont setfont
-(-) show
-   152.86   272.00 moveto
-/Helvetica findfont [  -0.00  10.14 -10.14   0.00 0. 0.] makefont setfont
-(1) show
+   173.23   267.06 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(.) show
+   173.23   270.59 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(4) show
+stroke
+newpath
+ 0.000 0.000 0.000 setrgbcolor
+   140.40   288.72 moveto
+   140.40   280.80 lineto
+   145.15   260.02 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(0) show
+   145.15   267.06 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(.) show
+   145.15   270.59 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(6) show
+stroke
+newpath
+ 0.000 0.000 0.000 setrgbcolor
+   112.32   288.72 moveto
+   112.32   280.80 lineto
+   117.07   260.02 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(0) show
+   117.07   267.06 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(.) show
+   117.07   270.59 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
+(8) show
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
     84.24   288.72 moveto
     84.24   280.80 lineto
-    88.99   254.53 moveto
+    88.99   260.02 moveto
 /Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
 (1) show
-    88.99   261.57 moveto
+    88.99   267.06 moveto
 /Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
-(0) show
-    82.66   268.62 moveto
-/Helvetica findfont [  -0.00  10.14 -10.14   0.00 0. 0.] makefont setfont
+(.) show
+    88.99   270.59 moveto
+/Helvetica findfont [  -0.00  12.67 -12.67   0.00 0. 0.] makefont setfont
 (0) show
 stroke
 newpath
@@ -575,8 +611,23 @@ newpath
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
-   154.44   553.68 moveto
-   154.44   561.60 lineto
+   196.56   553.68 moveto
+   196.56   561.60 lineto
+stroke
+newpath
+ 0.000 0.000 0.000 setrgbcolor
+   168.48   553.68 moveto
+   168.48   561.60 lineto
+stroke
+newpath
+ 0.000 0.000 0.000 setrgbcolor
+   140.40   553.68 moveto
+   140.40   561.60 lineto
+stroke
+newpath
+ 0.000 0.000 0.000 setrgbcolor
+   112.32   553.68 moveto
+   112.32   561.60 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -598,42 +649,42 @@ newpath
  0.000 0.000 0.882 setrgbcolor
    224.64   307.92 moveto
    1.930 setlinewidth
-   218.31   307.92 lineto
-   218.31   339.88 lineto
-   180.91   339.88 lineto
-   180.91   371.91 lineto
-   150.09   371.91 lineto
-   150.09   403.90 lineto
-   128.40   403.90 lineto
-   128.40   419.83 lineto
-   118.22   419.83 lineto
-   118.22   435.84 lineto
-   111.06   435.84 lineto
-   111.06   451.76 lineto
-   105.07   451.76 lineto
-   105.07   467.64 lineto
-    99.58   467.64 lineto
-    99.58   475.64 lineto
-    95.80   475.64 lineto
-    95.80   483.63 lineto
-    92.86   483.63 lineto
-    92.86   491.61 lineto
-    90.60   491.61 lineto
-    90.60   499.60 lineto
-    89.11   499.60 lineto
-    89.11   515.59 lineto
-    88.72   515.59 lineto
-    88.72   523.56 lineto
-    88.91   523.56 lineto
-    88.91   531.54 lineto
-    88.61   531.54 lineto
-    88.61   537.36 lineto
-    87.89   537.36 lineto
-    87.89   541.13 lineto
-    87.32   541.13 lineto
-    87.32   544.49 lineto
-    86.78   544.49 lineto
-    86.78   548.49 lineto
+   222.93   307.92 lineto
+   222.93   339.88 lineto
+   218.76   339.88 lineto
+   218.76   371.91 lineto
+   208.54   371.91 lineto
+   208.54   403.90 lineto
+   191.71   403.90 lineto
+   191.71   419.83 lineto
+   178.61   419.83 lineto
+   178.61   435.84 lineto
+   166.40   435.84 lineto
+   166.40   451.76 lineto
+   153.83   451.76 lineto
+   153.83   467.64 lineto
+   139.82   467.64 lineto
+   139.82   475.64 lineto
+   128.52   475.64 lineto
+   128.52   483.63 lineto
+   118.78   483.63 lineto
+   118.78   491.61 lineto
+   110.67   491.61 lineto
+   110.67   499.60 lineto
+   104.97   499.60 lineto
+   104.97   515.59 lineto
+   103.43   515.59 lineto
+   103.43   523.56 lineto
+   104.19   523.56 lineto
+   104.19   531.54 lineto
+   102.97   531.54 lineto
+   102.97   537.36 lineto
+   100.06   537.36 lineto
+   100.06   541.13 lineto
+    97.71   541.13 lineto
+    97.71   544.49 lineto
+    95.46   544.49 lineto
+    95.46   548.49 lineto
    224.64   548.49 lineto
 stroke grestore newpath
 %gend
@@ -1328,14 +1379,14 @@ newpath
  0.000 0.000 0.882 setrgbcolor
    511.44   252.00 moveto
    1.930 setlinewidth
-   511.44   125.75 lineto
-   479.48   125.75 lineto
-   479.48   141.91 lineto
-   447.45   141.91 lineto
-   447.45   117.65 lineto
-   415.46   117.65 lineto
-   415.46   198.69 lineto
-   399.53   198.69 lineto
+   511.44   126.19 lineto
+   479.48   126.19 lineto
+   479.48   141.96 lineto
+   447.45   141.96 lineto
+   447.45   117.80 lineto
+   415.46   117.80 lineto
+   415.46   198.70 lineto
+   399.53   198.70 lineto
    399.53   231.83 lineto
    383.52   231.83 lineto
    383.52   222.07 lineto

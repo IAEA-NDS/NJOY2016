@@ -1322,7 +1322,7 @@ contains
    real(kr),parameter::ssmall=1.e-6_kr
    real(kr),parameter::tenth=1.e-1_kr
    real(kr),parameter::zero=0
-   save ks,es,js,ss,tt,sn,dl
+   save ks,es,js,ss,tt,sn,dl,tt1old
 
    !--convert energies just loaded to velocity-like terms
    if (mhigh.ge.mlow) then
@@ -1334,7 +1334,12 @@ contains
    klast=nlow-1
 
    !--set up first node in stack
-   tt1old=zero
+   ! tt1old (energy of the previous output point, for the threshold
+   ! test below) is reset only before the first output point (j=0) of
+   ! the material and temperature: it was reset on every page, so the
+   ! first point of a later page above the threshold of a reaction was
+   ! written as zero (DLA, IAEA, 4 Dec 2026)
+   if (j.eq.0) tt1old=zero
    if (klow.eq.1) go to 110
    klast=k
    ks(2)=k
@@ -1565,6 +1570,14 @@ contains
          k=k+1
       enddo
    endif
+   ! search downward too: a node energy rounded to 7 digits in broadn
+   ! can lie below e(kn), and the panel below en was then taken as the
+   ! one containing it (U-238 FENDL-3.2d MT102 up to 1 % at 12-17 keV
+   ! against the exact Doppler integral; now within 1e-7)
+   ! (DLA, IAEA, 4 Dec 2026)
+   do while (k.gt.klow.and.en.lt.e(k))
+      k=k-1
+   enddo
 
    !--compute desired cross sections
    y=en
@@ -1708,6 +1721,11 @@ contains
    real(kr),parameter::stpmax=1.24e0_kr
    real(kr),parameter::eps=1.e-5_kr
    real(kr),parameter::zero=0
+   ! tt (last point written) is kept from one page to the next, and on
+   ! a later page the points after it are checked again: tt was not
+   ! saved and the points between it and the page start were not
+   ! checked (DLA, IAEA, 4 Dec 2026)
+   save tt
    nmin=nlow+2
    ilow=nlow+1
 
@@ -1719,6 +1737,12 @@ contains
          tt(1+i)=s(i,nlow)
       enddo
       call loada(j,tt,ntx,inew,bufn,nbuf)
+   else
+      ilow=1
+      do while (ilow.lt.nlow.and.e(ilow).le.tt(1))
+         ilow=ilow+1
+      enddo
+      nmin=max(nlow,ilow+1)
    endif
 
    !--loop over all other points

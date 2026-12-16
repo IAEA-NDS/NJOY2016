@@ -77,6 +77,10 @@ module acefc
    ! cosines of ltp>=12 tables (acer card 6, DLA, IAEA, 23 Oct 2026):
    ! 0 = pchip of sigma_e/sigma_c (default), 1 = ENDF-102 law
    integer,public::icpel=0
+   ! acer card 6, no61: MF6 LAW=1 in the CM written as law 67 in the
+   ! laboratory (1: incident charged particles, 2: also charged products
+   ! of incident neutrons; 0: law 61 as NJOY2016) (DLA, IAEA, 28 Nov 2026)
+   integer,public::no61=0
 
    ! photon production reactions
    integer,parameter::maxpp=250
@@ -8144,6 +8148,10 @@ contains
    real(kr)::e1,p1,e2,p2,elimq,dlq,pprev
    integer::loc(5)
    character(60)::strng
+   ! acer no61: MF6 LAW=1 of the incident-type charged particle written
+   ! as law 67 in the laboratory (cm1lab, w67dlw) (DLA, IAEA, 28 Nov 2026)
+   integer::lct0,nik6,icv6,nm6,n6b(41)
+   real(kr)::awp6,eb6,el6,dmx6,p6mu(41),p6pm(41),p6ep(64,41),p6pd(64,41)
    real(kr),dimension(:),allocatable::scr
    integer,parameter::nwscr=10000000
    real(kr),parameter::emev=1.e6_kr
@@ -8165,6 +8173,7 @@ contains
    jpn=mod(jp,10)
    jpp=(jp-jpn)/10
    lct=nint(scr(4))
+   lct0=lct
    if (lct.gt.2) lct=2
    nk=nint(scr(5))
    jscr=1
@@ -8237,6 +8246,7 @@ contains
       write(strng,'(''outgoing'',i6,'' mt '',i3)') izai,mt
       call error('acelf6','could not find required mf6 subsection',strng)
    endif
+   nik6=ik
    if (ik.gt.1) write(nsyso,&
      '(/'' multiple mf6 subsections found for mt='',i3)') mth
    if (ivar.eq.1) write(nsyso,&
@@ -8351,6 +8361,7 @@ contains
    go to 110
   120 continue
    ik=ik+1
+   awp6=scr(2)
    m=nint(scr(5))
    n=nint(scr(6))
    jnt=nint(scr(8))
@@ -8432,6 +8443,16 @@ contains
       call contio(nin,0,0,scr,nb,nw)
       apsx=scr(1)
       npsx=nint(scr(6))
+      ! ENDF-6 gives the phase-space law for n = 3, 4, 5 only; for
+      ! n = 2 the shape sqrt(x)/(1-x) cannot be normalised and the
+      ! result depends on the cut-off of the x-grid (DLA, IAEA,
+      ! 28 Nov 2026)
+      if (npsx.lt.3.or.npsx.gt.5) then
+         write(strng,'(''mf6 mt'',i3,'' zap'',i6,'' law=6 npsx='',i2,&
+           &'' apsx='',f8.4)') mt,nint(zap),npsx,apsx
+         call mess('acelf6',strng,&
+           'npsx outside 3-5 (endf-6): result depends on the x-grid')
+      endif
       xss(last+2)=next-dlw+1
       xss(next)=npsx
       xss(next+1)=apsx
@@ -8504,6 +8525,24 @@ contains
          xss(tyr+i-1)=-abs(xss(tyr+i-1))
       endif
       if (newfor.eq.1.and.law.eq.1.and.lang.ne.2) xss(last+1)=61
+      ! acer no61>=1, incident charged particle: the law-61 data (LAW=1,
+      ! LANG=1 or >=11) written as law 67 in the laboratory; outgoing
+      ! neutrons are never converted (law 61 is fine for neutrons).
+      ! Only for a single subsection of the particle (one TYR for the
+      ! reaction) (DLA, IAEA, 28 Nov 2026)
+      icv6=0
+      if (no61.ge.1.and.izai.ne.1.and.nint(xss(last+1)).eq.61) then
+         if (nik6.eq.1) then
+            icv6=1
+            xss(last+1)=67
+            xss(tyr+i-1)=abs(xss(tyr+i-1))
+            dmx6=0
+         else
+            write(strng,'(''mf6 mt'',i3,'': '',i1,'' subsections of zap'',&
+              &i6)') mt,nik6,nint(zap)
+            call mess('acelf6',strng,'law 61 kept (acer no61 needs one)')
+         endif
+      endif
       lep=nint(scr(4))
       m=nint(scr(5))
       n=nint(scr(6))
@@ -8550,6 +8589,24 @@ contains
             ncyc=na+2
             nx=nint(scr(5))
             n=nint(scr(6))
+            if (icv6.eq.1) then
+               call cm1lab(ee,aw0,awp6,lct0,lang,lep,nd,na,n,scr(7),&
+                 nm6,p6mu,p6pm,n6b,p6ep,p6pd,eb6,el6)
+               ! check against the exact mean lab energy (aveep)
+               eb6=aveep(scr(2),nint(zap),awp6,lct0,lang,lep,nd,na,n,&
+                 scr(7))/emev
+               if (eb6.gt.zero) dmx6=max(dmx6,abs(el6/eb6-1))
+               call w67dlw(nexd,dlw,ee,nm6,p6mu,n6b,p6ep,p6pd)
+               if (j.eq.ne) then
+                  write(strng,'(''mf6 mt'',i3,'' zap'',i6,&
+                    &'' law=1 written as law 67 (lab)'')') mt,nint(zap)
+                  write(nsyso,'(/'' ---message from acelf6---'',a/&
+                    &26x,''acer no61='',i1,'', lang='',i2,&
+                    &'', max |<E> tables/exact - 1| ='',1p,e9.2)')&
+                    trim(strng),no61,lang,dmx6
+               endif
+               cycle
+            endif
             if (next+5*n.gt.nxss) call error('acelf6',&
               'insufficient storage for energy distributions.',' ')
 
@@ -10748,6 +10805,7 @@ contains
    real(kr)::za,awr
    ! internals
    character(60)::strng
+   character(70)::strng2 ! acer no61 message (DLA, IAEA, 28 Nov 2026)
    integer::iza,i,ip,j,itype,ipp,it,ie,jp,mt,mf,mtt,ir,k,n
    integer::iaa,nb,nw,lct,nk,ik,izap,law,ll,nrr,npp,idis
    integer::nrint,ne,ipj,loce,leee,llht,int,naa,ltt,il
@@ -10767,6 +10825,14 @@ contains
    real(kr)::chk,pp,disc,v1,v2,e1,e2,pp1,pp2,de,pp1l,pp2l
    real(kr)::eav,suml,chkl,ebar,ad,amuu,amulst,chklst,heat,g
    real(kr)::epl,gl,gammsq,amun,eavlst
+   real(kr)::xbar ! law 6 mean x (DLA, IAEA, 28 Nov 2026)
+   ! law 6 written as law 67 (ph6set, ph6egr, ph6lab) (DLA, IAEA, 28 Nov 2026)
+   integer::iconv6,ne6,i6,k6,nm6,n6b(41),j6,npe6
+   real(kr)::f2s,eb6,el6,dmx6,p6mu(41),p6pm(41),p6ep(64,41),p6pd(64,41)
+   real(kr)::p6eg(200),c6
+   ! law 1 written as law 67 (acer no61; cm1chk, cm1lab, w67and, w67dlw)
+   ! (DLA, IAEA, 28 Nov 2026)
+   integer::lang6,icv61,iea6,ila6
    real(kr),dimension(:),allocatable::scr
    integer,parameter::nwscr=10000000
    real(kr),parameter::awr1=.99862e0_kr
@@ -11481,6 +11547,7 @@ contains
             else
                call findf(matd,mf,mt,nin)
                call contio(nin,0,0,scr,nb,nw)
+               lct=l2h ! frame for acer no61 (DLA, IAEA, 28 Nov 2026)
                nk=n1h
                do ik=1,nk
                   ll=1
@@ -11680,6 +11747,89 @@ contains
                         if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
                         xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+h*ss
                      enddo
+
+                  !--law 1 that would be ace law 61, written as law 67
+                  !--in the laboratory (acer no61): angular distribution
+                  !--of the law-67 tables (DLA, IAEA, 28 Nov 2026)
+                  else if (ik.eq.lprod(j).and.law.eq.1.and.&
+                    ((no61.ge.1.and.izai.ne.1).or.no61.eq.2)) then
+                     call cm1chk(matd,mf,mt,nin,ik,scr(lld),lang6,icv61)
+                     if (icv61.eq.0) then
+                        call skip6a(nin,0,0,scr(lld),law)
+                     else
+                        xss(tyrh+jp-1)=abs(xss(tyrh+jp-1))
+                        call tab2io(nin,0,0,scr(lld),nb,nw)
+                        lang=nint(scr(lld+2))
+                        lep=nint(scr(lld+3))
+                        ne=nint(scr(lld+5))
+                        xss(landh+jp-1)=next-andh+1
+                        xss(next)=ne
+                        iea6=next
+                        ila6=next+ne
+                        next=next+1+2*ne
+                        do ie=1,ne
+                           ll=lld
+                           call listio(nin,0,0,scr(ll),nb,nw)
+                           ll=ll+nw
+                           do while (nb.ne.0)
+                              call moreio(nin,0,0,scr(ll),nb,nw)
+                              ll=ll+nw
+                              if (ll.gt.nwscr) call error('acelcp',&
+                                'exceeded scratch storage',' ')
+                           enddo
+                           ee=scr(lld+1)/emev
+                           call cm1lab(ee,awr,awp,lct,lang,lep,&
+                             nint(scr(lld+2)),nint(scr(lld+3)),&
+                             nint(scr(lld+5)),scr(lld+6),&
+                             nm6,p6mu,p6pm,n6b,p6ep,p6pd,eb6,el6)
+                           xss(iea6+ie)=sigfig(ee,7,0)
+                           xss(ila6+ie)=-(next-andh+1)
+                           call w67and(next,nm6,p6mu,p6pm)
+                        enddo
+                     endif
+
+                  !--law 6 that the ace law 66 cannot represent
+                  !--(two-step, npsx outside 3-5): angular distribution
+                  !--of the law-67 laboratory tables (DLA, IAEA, 28 Nov 2026)
+                  else if (ik.eq.lprod(j).and.law.eq.6) then
+                     call contio(nin,0,0,scr(lld),nb,nw)
+                     apsx=scr(lld)
+                     npsx=nint(scr(lld+5))
+                     call ph6set(apsx,npsx,awr,f2s,iconv6)
+                     if (iconv6.eq.1) then
+                        xss(tyrh+jp-1)=abs(xss(tyrh+jp-1))
+                        call ph6egr(xss(esz),xss(esz+nes-1),q,awr,f2s,&
+                          ne6,p6eg,200)
+                        xss(landh+jp-1)=next-andh+1
+                        xss(next)=ne6
+                        na=next
+                        nc=next+ne6
+                        next=next+1+2*ne6
+                        do i6=1,ne6
+                           call ph6lab(p6eg(i6),awr,awp,q,apsx,npsx,f2s,&
+                             nm6,p6mu,p6pm,n6b,p6ep,p6pd,eb6,el6)
+                           xss(na+i6)=sigfig(p6eg(i6),7,0)
+                           xss(nc+i6)=-(next-andh+1)
+                           if (next+2+3*nm6.gt.nxss) call error('acelcp',&
+                             'insufficient storage for angular distributions.',&
+                             ' ')
+                           xss(next)=2
+                           xss(next+1)=nm6
+                           c6=0
+                           do k6=1,nm6
+                              xss(next+1+k6)=sigfig(p6mu(k6),7,0)
+                              xss(next+1+nm6+k6)=sigfig(p6pm(k6),7,0)
+                              if (k6.gt.1) c6=c6+(p6pm(k6)+p6pm(k6-1))*&
+                                (p6mu(k6)-p6mu(k6-1))/2
+                              xss(next+1+2*nm6+k6)=c6
+                           enddo
+                           do k6=1,nm6
+                              if (c6.gt.zero) xss(next+1+2*nm6+k6)=&
+                                sigfig(xss(next+1+2*nm6+k6)/c6,9,0)
+                           enddo
+                           next=next+2+3*nm6
+                        enddo
+                     endif
 
                   !--law 7 angle-energy distribution
                   else if (ik.eq.lprod(j).and.law.eq.7) then
@@ -11973,6 +12123,105 @@ contains
                   else if (ik.ne.lprod(j)) then
                     call skip6a(nin,0,0,scr,law)
 
+                  !--law 1 that would be ace law 61 (lang=1 with some
+                  !--na>0, or lang>=11), written as law 67 in the
+                  !--laboratory with acer no61=1 (incident charged
+                  !--particles) or no61=2 (also charged products of
+                  !--incident neutrons); heating with aveep (exact)
+                  !--(DLA, IAEA, 28 Nov 2026)
+                  else if (law.eq.1.and.(lang.ge.11.or.&
+                    (lang.eq.1.and.isocp.eq.0)).and.&
+                    ((no61.ge.1.and.izai.ne.1).or.no61.eq.2)) then
+                     call tab2io(nin,0,0,scr(ll),nb,nw)
+                     lang=nint(scr(ll+2))
+                     lep=nint(scr(ll+3))
+                     ne=nint(scr(ll+5))
+                     xss(last+1)=67
+                     xss(next)=0
+                     lee=next
+                     xss(next+1)=2
+                     next=next+2+2*2
+                     xss(last+2)=next-dlwh+1
+                     xss(next)=0
+                     xss(next+1)=ne
+                     lle=next+2
+                     next=lle+2*ne
+                     llh=ll
+                     scr(llh)=0
+                     scr(llh+1)=0
+                     scr(llh+2)=0
+                     scr(llh+3)=0
+                     scr(llh+4)=1
+                     scr(llh+5)=ne
+                     scr(llh+6)=ne
+                     scr(llh+7)=2
+                     lld=llh+8+2*ne
+                     dmx6=0
+                     do ie=1,ne
+                        ll=lld
+                        call listio(nin,0,0,scr(ll),nb,nw)
+                        ll=ll+nw
+                        do while (nb.ne.0)
+                           call moreio(nin,0,0,scr(ll),nb,nw)
+                           ll=ll+nw
+                           if (ll.gt.nwscr) call error('acelcp',&
+                             'exceeded scratch storage',' ')
+                        enddo
+                        ee=scr(lld+1)/emev
+                        if (ie.eq.1) then
+                           xss(lee+2)=sigfig(ee,7,0)
+                           xss(lee+4)=1
+                        else if (ie.eq.ne) then
+                           xss(lee+3)=sigfig(ee,7,0)
+                           xss(lee+5)=1
+                        endif
+                        nd=nint(scr(lld+2))
+                        na=nint(scr(lld+3))
+                        ng=nint(scr(lld+5))
+                        call cm1lab(ee,awr,awp,lct,lang,lep,nd,na,ng,&
+                          scr(lld+6),nm6,p6mu,p6pm,n6b,p6ep,p6pd,eb6,el6)
+                        xss(lle+ie-1)=sigfig(ee,7,0)
+                        xss(lle+ne+ie-1)=next-dlwh+1
+                        call w67dlw(next,dlwh,ee,nm6,p6mu,n6b,p6ep,p6pd)
+                        avlab=aveep(scr(lld+1),izap,awp,lct,lang,lep,nd,&
+                          na,ng,scr(lld+6))
+                        ! check against the exact mean lab energy (aveep)
+                        if (avlab.gt.zero) dmx6=max(dmx6,&
+                          abs(el6/(avlab/emev)-1))
+                        scr(llh+6+2*ie)=ee
+                        scr(llh+7+2*ie)=avlab/emev
+                     enddo
+                     write(strng,'(''mf6 mt'',i3,'' zap'',i6,&
+                       &'' law=1 written as law 67 (lab)'')') mt,izap
+                     write(strng2,'(''acer no61='',i1,'', lang='',i2,&
+                       &'', max |<E> tables/exact - 1| ='',1p,e9.2)')&
+                       no61,lang,dmx6
+                     call mess('acelcp',strng,strng2)
+                     ! add in contribution to heating
+                     if (lld+nes-it.gt.nwscr)&
+                       call error('acelcp',&
+                       'scratch array overflowing.',&
+                       'reduce the number of energy points. ')
+                     nrr=1
+                     npp=2
+                     do ie=it,nes
+                        e=xss(esz+ie-1)*emev
+                        call terpa(y,e,en,idis,scr(lly),npp,nrr)
+                        ss=0
+                        if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
+                        scr(lld+ie-it)=y*ss
+                     enddo
+                     naa=nint(xss(hpd+1))
+                     nrr=1
+                     npp=2
+                     do ie=it,nes
+                        e=xss(esz+ie-1)
+                        call terpa(h,e,en,idis,scr(llh),npp,nrr)
+                        xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)&
+                          +h*scr(lld+ie-it)
+                     enddo
+                     idone=1
+
                   !--law 1 or 2 subsections
                   else if (law.eq.1.or.law.eq.2) then
                      call tab2io(nin,0,0,scr(ll),nb,nw)
@@ -12243,10 +12492,126 @@ contains
                   ! most likely duplicate code (already found in acelf6), except
                   ! for the heating part
                   else if (law.eq.6) then
-                     xss(last+1)=66
                      call contio(nin,0,0,scr(ll),nb,nw)
                      apsx=scr(ll)
                      npsx=nint(scr(ll+5))
+                     ! two-step reaction or npsx outside 3-5: law 67 in
+                     ! the laboratory computed by NJOY, heating with the
+                     ! energy available to the npsx particles (ph6set)
+                     ! (DLA, IAEA, 28 Nov 2026)
+                     call ph6set(apsx,npsx,awr,f2s,iconv6)
+                     if (iconv6.eq.1) then
+                        xss(last+1)=67
+                        xss(next)=0
+                        xss(next+1)=2
+                        xss(next+2)=sigfig(xss(esz+it-1),7,0)
+                        xss(next+3)=sigfig(xss(esz+nes-1),7,0)
+                        xss(next+4)=1
+                        xss(next+5)=1
+                        next=next+2+2*2
+                        xss(last+2)=next-dlwh+1
+                        call ph6egr(xss(esz),xss(esz+nes-1),q,awr,f2s,&
+                          ne6,p6eg,200)
+                        xss(next)=0
+                        xss(next+1)=ne6
+                        lle=next+2
+                        next=lle+2*ne6
+                        dmx6=0
+                        do i6=1,ne6
+                           call ph6lab(p6eg(i6),awr,awp,q,apsx,npsx,f2s,&
+                             nm6,p6mu,p6pm,n6b,p6ep,p6pd,eb6,el6)
+                           if (eb6.gt.zero) dmx6=max(dmx6,abs(el6/eb6-1))
+                           xss(lle+i6-1)=sigfig(p6eg(i6),7,0)
+                           xss(lle+ne6+i6-1)=next-dlwh+1
+                           xss(next)=2
+                           xss(next+1)=nm6
+                           mus=next+2
+                           next=mus+2*nm6
+                           do k6=1,nm6
+                              npe6=max(n6b(k6),2)
+                              if (next+2+3*npe6.gt.nxss) call error(&
+                                'acelcp','insufficient storage for law 67.',&
+                                ' ')
+                              xss(mus+k6-1)=sigfig(p6mu(k6),7,0)
+                              xss(mus+nm6+k6-1)=next-dlwh+1
+                              xss(next)=1
+                              xss(next+1)=npe6
+                              if (n6b(k6).lt.2) then
+                                 ! no emission at this incident energy
+                                 xss(next+2)=0
+                                 xss(next+3)=sigfig(p6eg(i6)*1.e-6_kr,7,0)
+                                 xss(next+4)=sigfig(1/xss(next+3),7,0)
+                                 xss(next+5)=0
+                                 xss(next+6)=0
+                                 xss(next+7)=1
+                              else
+                                 c6=0
+                                 do j6=1,npe6
+                                    xss(next+1+j6)=sigfig(p6ep(j6,k6),7,0)
+                                    xss(next+1+npe6+j6)=&
+                                      sigfig(p6pd(j6,k6),7,0)
+                                    if (j6.gt.1) c6=c6+p6pd(j6-1,k6)*&
+                                      (p6ep(j6,k6)-p6ep(j6-1,k6))
+                                    xss(next+1+2*npe6+j6)=sigfig(c6,9,0)
+                                 enddo
+                                 if (c6.gt.zero) then
+                                    do j6=1,npe6
+                                       xss(next+1+2*npe6+j6)=&
+                                         sigfig(xss(next+1+2*npe6+j6)/c6,9,0)
+                                    enddo
+                                 endif
+                              endif
+                              next=next+2+3*npe6
+                           enddo
+                        enddo
+                        write(strng,'(''mf6 mt'',i3,'' zap'',i6,&
+                          &'' law=6 written as law 67 (lab)'')') mt,izap
+                        if (f2s.lt.1) call mess('acelcp',strng,&
+                          'two-step reaction: apsx < awr+awi (endf-102 6.2.8)')
+                        if (npsx.lt.3.or.npsx.gt.5) then
+                           write(strng,'(''npsx='',i2,'': outside 3-5 '',&
+                             &''(endf-102 6.2.8)'')') npsx
+                           call mess('acelcp',strng,&
+                             'n<3: delta at e''max (limit of the shape)')
+                        endif
+                        write(nsyso,'(26x,''f2s ='',f9.6,'', max |<E> tables/'',&
+                          &''exact - 1| ='',1p,e10.3)') f2s,dmx6
+                        ! heating: <E_lab> = E_cm + <x> E'max (isotropic
+                        ! in the cm), E'max with the energy available
+                        ! to the npsx particles; n<3: <x>=1
+                        xbar=1
+                        if (npsx.ge.3) then
+                           xbar=0
+                           chek=0
+                           do j6=1,400
+                              xx=(j6-0.5e0_kr)/400
+                              c6=sqrt(xx)*(1-xx)**(1.5e0_kr*npsx-4)
+                              xbar=xbar+xx*c6
+                              chek=chek+c6
+                           enddo
+                           xbar=xbar/chek
+                        endif
+                        naa=nint(xss(hpd+1))
+                        nrr=1
+                        npp=2
+                        do ie=it,nes
+                           e=xss(esz+ie-1)
+                           ee=e*emev
+                           ecm=e*awi/(awi+awr)
+                           ecm=ecm*awp/(awi+awr)
+                           ea=e*awr/(awi+awr)+q
+                           eim=f2s*ea*(apsx-awp)/apsx
+                           h=0
+                           if (eim.gt.zero) h=ecm+xbar*eim
+                           call terpa(y,ee,en,idis,scr(lly),npp,nrr)
+                           ss=0
+                           if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
+                           xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)&
+                             +h*y*ss
+                        enddo
+                        idone=1
+                     else
+                     xss(last+1)=66
                      xss(next)=0
                      xss(next+1)=2
                      xss(next+2)=sigfig(xss(esz+it-1),7,0)
@@ -12316,6 +12681,27 @@ contains
                      nrr=1
                      npp=2
                      ! add in this part of the heating
+                     ! LAW=6 is isotropic in the CM, so the mean LAB energy
+                     ! of the product is exactly <E_lab> = ecm + <E'>, with
+                     ! ecm the energy of the product moving with the CM
+                     ! velocity and <E'> = eim*<x> from the same normalised
+                     ! x-table written above to the ACE file (law 66).  The
+                     ! original LANL code integrated over the LAB cosine
+                     ! with 11 points: when ecm > eim the product goes into
+                     ! a forward cone mu > sqrt(1-eim/ecm) that 11 points
+                     ! do not resolve, and the heating jumps each time the
+                     ! cone edge crosses a grid point (e.g. d + H-3 MT51
+                     ! triton, ENDF/B-VIII.1, between 8.6 and 9 MeV)
+                     ! (DLA, IAEA, 28 Nov 2026)
+                     xbar=0
+                     chek=0
+                     do kk=2,nn
+                        de=xss(next+kk)-xss(next+kk-1)
+                        xbar=xbar+de*(xss(next+kk)*xss(next+nn+kk)&
+                          +xss(next+kk-1)*xss(next+nn+kk-1))/2
+                        chek=chek+de*(xss(next+nn+kk)+xss(next+nn+kk-1))/2
+                     enddo
+                     if (chek.gt.zero) xbar=xbar/chek
                      do ie=it,nes
                         e=xss(esz+ie-1)
                         ee=e*emev
@@ -12324,59 +12710,7 @@ contains
                         ea=e*awr/(awi+awr)+q
                         eim=ea*(apsx-awp)/apsx
                         h=0
-                        chek=0
-                        dmu=1
-                        dmu=dmu/5
-                        do imu=1,11
-                           amuu=-1+dmu*(imu-1)
-                           e1l=0
-                           e2l=0
-                           sum=0
-                           chk=0
-                           do iep=1,nn
-                              ep=xss(next+iep)*eim
-                              pp=xss(next+nn+iep)/eim
-                              disc=ep-ecm*(1-amuu**2)
-                              if (disc.ge.zero) then
-                                 v1=amuu*sqrt(ecm)+sqrt(disc)
-                                 v2=amuu*sqrt(ecm)-sqrt(disc)
-                                 e1=v1**2
-                                 e2=v2**2
-                                 if (v2.lt.zero) e2=-e2
-                                 pp1=0
-                                 if (ep.gt.zero) pp1=pp*sqrt(e1)&
-                                   /sqrt(ep)
-                                 pp2=0
-                                 if (v2.gt.zero.and.ep.gt.zero) then
-                                    pp2=pp*sqrt(e2)/sqrt(ep)
-                                 endif
-                                 if (e1l.gt.zero) then
-                                    de=e1-e1l
-                                    if (de.lt.zero) de=-de
-                                    sum=sum+de*(e1*pp1+e1l*pp1l)/2
-                                    chk=chk+de*(pp1+pp1l)/2
-                                    if (e2.gt.zero.and.&
-                                      e2l.gt.zero) then
-                                       de=e2l-e2
-                                       if (de.lt.zero) de=-de
-                                       sum=sum+de*(e2*pp2+e2l*pp2l)/2
-                                       chk=chk+de*(pp2+pp2l)/2
-                                    endif
-                                 endif
-                                 e1l=e1
-                                 e2l=e2
-                                 pp1l=pp1
-                                 pp2l=pp2
-                              endif
-                           enddo
-                           eav=sum
-                           if (chk.ne.zero) eav=eav/chk
-                           if (imu.gt.1) h=h+(sum+suml)/10
-                           if (imu.gt.1) chek=chek+(chk+chkl)/10
-                           suml=sum
-                           chkl=chk
-                        enddo
-                        if (chek.gt.zero) h=h/chek
+                        if (eim.gt.zero) h=ecm+xbar*eim
                         call terpa(y,ee,en,idis,scr(lly),npp,nrr)
                         ss=0
                         if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
@@ -12385,6 +12719,7 @@ contains
                      enddo
                      next=next+1+3*nn
                      idone=1
+                     endif
 
                   !--law 7, angle-energy
                   else if (law.eq.7) then
@@ -12835,6 +13170,853 @@ contains
    deallocate(scr)
    return
    end subroutine acelcp
+
+   subroutine ph6set(apsx,npsx,awr,f2s,iconv)
+   !-------------------------------------------------------------------
+   ! MF6 LAW=6 (n-body phase space) cases that the ACE law 66 cannot
+   ! represent (DLA, IAEA, 28 Nov 2026):
+   ! - two-step reactions (ENDF-102, 6.2.8): APSX smaller than the
+   !   total mass AWR+AWI; the energy available to the NPSX particles
+   !   is the recoil energy of the first (two-body) step,
+   !   Ea' = Ea*(M-APSX)/M, M=AWR+AWI (f2s=(M-APSX)/M, else f2s=1);
+   ! - NPSX outside 3-5 (ENDF-102 gives the law for n=3, 4, 5; for
+   !   n=2 the shape sqrt(x)/(1-x) cannot be normalised: the limit, a
+   !   delta at E'max, is used).
+   ! iconv=1 for these cases: the distribution is written as law 67
+   ! (laboratory angle-energy) computed by NJOY (ph6lab), the heating
+   ! uses Ea'; iconv=0: law 66 as in NJOY2016 (LANL).
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::apsx,awr,f2s
+   integer::npsx,iconv
+   ! internals
+   real(kr)::tm
+   real(kr),parameter::tol=0.005e0_kr
+   tm=awr+awi
+   f2s=1
+   iconv=0
+   if (apsx.lt.tm*(1-tol)) then
+      f2s=(tm-apsx)/tm
+      iconv=1
+   endif
+   if (npsx.lt.3.or.npsx.gt.5) iconv=1
+   return
+   end subroutine ph6set
+
+   subroutine ph6egr(e1,e2,q,awr,f2s,ne,eg,nemax)
+   !-------------------------------------------------------------------
+   ! Incident energies (MeV) for the law-67 tables of a converted LAW=6
+   ! product: from just above the threshold of the phase-space energy
+   ! (Ea'=0) or e1 to e2, geometric steps of at most 5 %, at most
+   ! nemax points (DLA, IAEA, 28 Nov 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::ne,nemax
+   real(kr)::e1,e2,q,awr,f2s,eg(nemax)
+   ! internals
+   real(kr)::eth,ea,r
+   integer::i
+   eth=e1
+   if (q.lt.0) eth=max(e1,-q*(awr+awi)/awr*(1+1.e-6_kr))
+   ne=1
+   eg(1)=eth
+   r=1.05e0_kr
+   if (log(e2/eth)/log(r).gt.nemax-1) r=exp(log(e2/eth)/(nemax-1))
+   do i=2,nemax
+      ea=eg(ne)*r
+      if (ea.ge.e2*(1-1.e-7_kr)) exit
+      ne=ne+1
+      eg(ne)=ea
+   enddo
+   ne=ne+1
+   eg(ne)=e2
+   return
+   end subroutine ph6egr
+
+   subroutine ph6lab(e,awr,awp,q,apsx,npsx,f2s,nm,xmu,pmu,neb,ep,pdf,&
+     ebar,elab)
+   !-------------------------------------------------------------------
+   ! Laboratory angle-energy tables (law 67) of a MF6 LAW=6 product at
+   ! the incident energy e (MeV): the CM distribution (isotropic, n-body
+   ! phase space with E'max=(APSX-AWP)/APSX*f2s*(e*AWR/(AWR+AWI)+Q);
+   ! n<3: delta at E'max) is sampled on a fine (x, mu_cm) grid, each
+   ! point is taken to the laboratory with Newtonian kinematics and the
+   ! masses of the incident particle and the product, and the points
+   ! are binned in nm cells of mu_lab (nodes xmu, between the edge of
+   ! the forward cone and 1) and, in each cell, in at most neb
+   ! histogram bins of E_lab with about equal probability.
+   ! pmu: pdf of mu_lab at the nodes (lin-lin, normalised);
+   ! ep(:,k), pdf(:,k): histogram (INTEP=1) at node k, last pdf=0,
+   ! neb(k) = number of energies; ebar = exact mean lab energy;
+   ! elab = mean lab energy of the tables (check).
+   ! (DLA, IAEA, 28 Nov 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::npsx,nm,neb(*)
+   real(kr)::e,awr,awp,q,apsx,f2s,xmu(*),pmu(*),ep(64,*),pdf(64,*),ebar,elab
+   ! internals
+   integer,parameter::nx=400,nc=200,nfb=2000,nbm=30
+   integer::ix,ic,k,nxx,ib,m,j
+   real(kr)::ec,emx,ea,x,wx,wsum,mumin,h,ept,el,ml,mc,w
+   real(kr)::xs(nx),ws(nx),ww(41),emn(41),emxx(41),cw(41)
+   real(kr),dimension(:,:),allocatable::fb
+   real(kr)::cum,tot,el0,de,s,eprv,cprv,tgt,xbar
+   nm=41
+   ea=e*awr/(awr+awi)+q
+   emx=f2s*ea*(apsx-awp)/apsx
+   ec=e*awi*awp/(awi+awr)**2
+   neb(1:nm)=0
+   ebar=0
+   elab=0
+   if (emx.le.0) then
+      do k=1,nm
+         xmu(k)=-1+(k-1)*2.e0_kr/(nm-1)
+         pmu(k)=0.5e0_kr
+      enddo
+      return
+   endif
+   ! CM energy points: x=E'/E'max
+   if (npsx.ge.3) then
+      nxx=nx
+      do ix=1,nx
+         x=(ix-0.5e0_kr)/nx
+         xs(ix)=x
+         ws(ix)=sqrt(x)*(1-x)**(1.5e0_kr*npsx-4)
+      enddo
+   else
+      nxx=1
+      xs(1)=1
+      ws(1)=1
+   endif
+   wsum=sum(ws(1:nxx))
+   ws(1:nxx)=ws(1:nxx)/wsum
+   xbar=sum(xs(1:nxx)*ws(1:nxx))
+   ebar=ec+xbar*emx
+   ! mu_lab nodes
+   mumin=-1
+   if (emx.lt.ec) mumin=sqrt(1-emx/ec)
+   h=(1-mumin)/(nm-1)
+   do k=1,nm
+      xmu(k)=mumin+(k-1)*h
+   enddo
+   xmu(nm)=1
+   ww=0
+   emn=1.e30_kr
+   emxx=0
+   ! pass 1: cell weights and energy ranges
+   do ix=1,nxx
+      ept=xs(ix)*emx
+      do ic=1,nc
+         mc=-1+(ic-0.5e0_kr)*2/nc
+         el=ept+ec+2*mc*sqrt(ept*ec)
+         if (el.le.0) cycle
+         ml=(sqrt(ec)+mc*sqrt(ept))/sqrt(el)
+         k=nint((ml-mumin)/h)+1
+         k=max(1,min(nm,k))
+         w=ws(ix)/nc
+         ww(k)=ww(k)+w
+         emn(k)=min(emn(k),el)
+         emxx(k)=max(emxx(k),el)
+      enddo
+   enddo
+   ! pass 2: fine energy bins in each cell
+   allocate(fb(nfb,nm))
+   fb=0
+   do k=1,nm
+      if (ww(k).le.0) cycle
+      if (emxx(k)-emn(k).le.1.e-7_kr*emxx(k)) then
+         el0=(emxx(k)+emn(k))/2
+         emn(k)=el0*(1-1.e-6_kr)
+         emxx(k)=el0*(1+1.e-6_kr)
+      endif
+   enddo
+   do ix=1,nxx
+      ept=xs(ix)*emx
+      do ic=1,nc
+         mc=-1+(ic-0.5e0_kr)*2/nc
+         el=ept+ec+2*mc*sqrt(ept*ec)
+         if (el.le.0) cycle
+         ml=(sqrt(ec)+mc*sqrt(ept))/sqrt(el)
+         k=nint((ml-mumin)/h)+1
+         k=max(1,min(nm,k))
+         ib=int((el-emn(k))/(emxx(k)-emn(k))*nfb)+1
+         ib=max(1,min(nfb,ib))
+         fb(ib,k)=fb(ib,k)+ws(ix)/nc
+      enddo
+   enddo
+   ! histogram of about equal probability in each cell
+   do k=1,nm
+      if (ww(k).le.0) cycle
+      de=(emxx(k)-emn(k))/nfb
+      tot=sum(fb(:,k))
+      m=1
+      do ib=1,nfb
+         if (fb(ib,k).gt.0) exit
+      enddo
+      ep(1,k)=emn(k)+(ib-1)*de
+      cum=0
+      eprv=ep(1,k)
+      cprv=0
+      tgt=tot/nbm
+      do ib=1,nfb
+         ! empty energy range before this fine bin: zero-pdf segment, so
+         ! that the mass is not spread over the gap (narrow lines)
+         if (fb(ib,k).gt.0.and.cum-cprv.le.0.and.m.lt.62) then
+            s=emn(k)+(ib-1)*de
+            if (s.gt.eprv*(1+1.e-9_kr)) then
+               m=m+1
+               ep(m,k)=s
+               pdf(m-1,k)=0
+               eprv=s
+            endif
+         endif
+         cum=cum+fb(ib,k)
+         if (cum.ge.tgt*(1-1.e-12_kr).or.ib.eq.nfb) then
+            s=emn(k)+ib*de
+            if (cum-cprv.gt.0) then
+               m=m+1
+               ep(m,k)=s
+               pdf(m-1,k)=(cum-cprv)/tot/(s-eprv)
+               eprv=s
+               cprv=cum
+               if (cum.ge.tot*(1-1.e-12_kr)) exit
+               tgt=tot*min(m,nbm)/nbm
+            endif
+         endif
+      enddo
+      pdf(m,k)=0
+      neb(k)=m
+      ! mean energy of this cell's histogram
+      do j=1,m-1
+         elab=elab+ww(k)*pdf(j,k)*(ep(j+1,k)-ep(j,k))*(ep(j+1,k)+ep(j,k))/2
+      enddo
+   enddo
+   deallocate(fb)
+   ! pdf of mu_lab at the nodes (cells of width h, half cells at the ends)
+   wsum=0
+   do k=1,nm
+      cw(k)=h
+      if (k.eq.1.or.k.eq.nm) cw(k)=h/2
+      pmu(k)=ww(k)/cw(k)
+   enddo
+   wsum=0
+   do k=2,nm
+      wsum=wsum+(pmu(k)+pmu(k-1))*(xmu(k)-xmu(k-1))/2
+   enddo
+   if (wsum.gt.0) pmu(1:nm)=pmu(1:nm)/wsum
+   ! empty cells: table of the nearest non-empty cell
+   do k=1,nm
+      if (neb(k).gt.0) cycle
+      do j=1,nm
+         if (k-j.ge.1) then
+            if (neb(k-j).gt.0) then
+               neb(k)=neb(k-j)
+               ep(:,k)=ep(:,k-j)
+               pdf(:,k)=pdf(:,k-j)
+               exit
+            endif
+         endif
+         if (k+j.le.nm) then
+            if (neb(k+j).gt.0) then
+               neb(k)=neb(k+j)
+               ep(:,k)=ep(:,k+j)
+               pdf(:,k)=pdf(:,k+j)
+               exit
+            endif
+         endif
+      enddo
+   enddo
+   return
+   end subroutine ph6lab
+
+   subroutine cm1lab(e,awr,awp,lct,lang,lep,nd,na,ng,b,nm,xmu,pmu,neb,ep,&
+     pdf,ebar,elab)
+   !-------------------------------------------------------------------
+   ! Laboratory angle-energy tables (law 67) of a MF6 LAW=1 product given
+   ! in the CM (LANG=1 Legendre or LANG>=11 tabulated), acer no61 option
+   ! (DLA, IAEA, 28 Nov 2026).  b = LIST data of one incident energy e
+   ! (MeV) from its 7th word (E', f0, f1..fna, ... in eV), ng secondary
+   ! energies (nd discrete lines first), lep interpolation.  The CM
+   ! distribution is sampled on sub-points of each E' interval and on
+   ! nc cosines, each point is taken to the laboratory with Newtonian
+   ! kinematics and the masses of the incident particle and the product,
+   ! and the points are binned as in ph6lab (nodes of mu_lab, histograms
+   ! of E_lab).  ebar = mean lab energy of the CM data (exact for the
+   ! sub-points; the callers check elab against aveep), elab = mean lab
+   ! energy of the tables.  Data in the
+   ! laboratory (LCT=1, LCT=3 with A>4, as aveep) are only re-tabulated.
+   !-------------------------------------------------------------------
+   use util ! provides mess
+   ! externals
+   integer::lct,lang,lep,nd,na,ng,nm,neb(*)
+   real(kr)::e,awr,awp,b(*),xmu(*),pmu(*),ep(64,*),pdf(64,*),ebar,elab
+   ! internals
+   integer,parameter::nc=200,ns=16,nfb=2000,nbm=30
+   integer::ncyc,ig,is,ic,k,ib,npt,ip,ineg,ia,ibb
+   real(kr)::ec,el,ml,w,f0a,f0b,x,s,h,mumin
+   real(kr)::epa,epb,epx,wsum,emxl,pl(0:64),fmu
+   real(kr)::ww(41),emn(41),emxx(41),cw(41),amu(nc)
+   real(kr)::ela,elb,dmc,fx,ea1,eb1
+   real(kr),dimension(:),allocatable::ept,wpt,dpt
+   real(kr),dimension(:,:),allocatable::pmc,umc,fb
+   ncyc=na+2
+   nm=41
+   ec=e*awi*awp/(awi+awr)**2
+   if (lct.eq.1.or.(lct.eq.3.and.awp.gt.4)) ec=0
+   neb(1:nm)=0
+   ebar=0
+   elab=0
+   ineg=0
+   do ic=1,nc
+      amu(ic)=-1+(ic-0.5e0_kr)*2/nc
+   enddo
+   ! CM points: discrete lines, then ns sub-points per E' interval
+   allocate(ept(ng*ns+ng),wpt(ng*ns+ng),dpt(ng*ns+ng),pmc(nc,ng*ns+ng),umc(nc,ng*ns+ng))
+   dpt=0
+   npt=0
+   do ig=1,ng
+      if (ig.le.nd) then
+         npt=npt+1
+         ept(npt)=b(1+ncyc*(ig-1))*1.e-6_kr
+         wpt(npt)=b(2+ncyc*(ig-1))
+         call cm1mu(b(1+ncyc*(ig-1)),b(1+ncyc*(ig-1)),0.e0_kr,pmc(1,npt),umc(1,npt))
+      else if (ig.lt.ng) then
+         epa=b(1+ncyc*(ig-1))
+         epb=b(1+ncyc*ig)
+         f0a=b(2+ncyc*(ig-1))
+         f0b=b(2+ncyc*ig)
+         do is=1,ns
+            x=(is-0.5e0_kr)/ns
+            npt=npt+1
+            epx=epa+x*(epb-epa)
+            ept(npt)=epx*1.e-6_kr
+            dpt(npt)=(epb-epa)/ns/2*1.e-6_kr
+            if (lep.eq.1) then
+               wpt(npt)=f0a*(epb-epa)/ns
+               call cm1mu(b(1+ncyc*(ig-1)),b(1+ncyc*(ig-1)),0.e0_kr,&
+                 pmc(1,npt),umc(1,npt))
+            else
+               wpt(npt)=(f0a+x*(f0b-f0a))*(epb-epa)/ns
+               call cm1mu(b(1+ncyc*(ig-1)),b(1+ncyc*ig),x,pmc(1,npt),umc(1,npt))
+            endif
+         enddo
+      endif
+   enddo
+   wsum=sum(wpt(1:npt))
+   if (wsum.le.0.or.npt.eq.0) then
+      do k=1,nm
+         xmu(k)=-1+(k-1)*2.e0_kr/(nm-1)
+         pmu(k)=0.5e0_kr
+      enddo
+      deallocate(ept,wpt,dpt,pmc,umc)
+      return
+   endif
+   wpt(1:npt)=wpt(1:npt)/wsum
+   ! exact mean lab energy of the points, maximum lab energy
+   emxl=0
+   do ip=1,npt
+      do ic=1,nc
+         if (pmc(ic,ip).le.0) cycle
+         el=ept(ip)+ec+2*umc(ic,ip)*sqrt(ept(ip)*ec)
+         ebar=ebar+wpt(ip)*pmc(ic,ip)*el
+      enddo
+      emxl=max(emxl,ept(ip))
+   enddo
+   ! mu_lab nodes (forward cone if the largest E' is below ec)
+   mumin=-1
+   if (emxl.lt.ec) mumin=sqrt(1-emxl/ec)
+   h=(1-mumin)/(nm-1)
+   do k=1,nm
+      xmu(k)=mumin+(k-1)*h
+   enddo
+   xmu(nm)=1
+   ww=0
+   emn=1.e30_kr
+   emxx=0
+   ! each point stands for a cell of width 2/nc in mu_cm and 2*dpt in
+   ! E': its weight is spread uniformly over the E_lab range of the
+   ! cell corners (E_lab is linear in mu_cm), so that the tables do not
+   ! show the discrete sampling
+   dmc=1.e0_kr/nc
+   do ip=1,npt
+      do ic=1,nc
+         w=wpt(ip)*pmc(ic,ip)
+         if (w.le.0) cycle
+         el=ept(ip)+ec+2*umc(ic,ip)*sqrt(ept(ip)*ec)
+         if (el.le.0) cycle
+         ml=umc(ic,ip)
+         if (ec.gt.0) ml=(sqrt(ec)+umc(ic,ip)*sqrt(ept(ip)))/sqrt(el)
+         k=max(1,min(nm,nint((ml-mumin)/h)+1))
+         call cm1rng(ept(ip),dpt(ip),umc(ic,ip),ela,elb)
+         ww(k)=ww(k)+w
+         emn(k)=min(emn(k),ela)
+         emxx(k)=max(emxx(k),elb)
+      enddo
+   enddo
+   allocate(fb(nfb,nm))
+   fb=0
+   do k=1,nm
+      if (ww(k).le.0) cycle
+      if (emxx(k)-emn(k).le.1.e-7_kr*emxx(k)) then
+         s=(emxx(k)+emn(k))/2
+         emn(k)=s*(1-1.e-6_kr)
+         emxx(k)=s*(1+1.e-6_kr)
+      endif
+   enddo
+   do ip=1,npt
+      do ic=1,nc
+         w=wpt(ip)*pmc(ic,ip)
+         if (w.le.0) cycle
+         el=ept(ip)+ec+2*umc(ic,ip)*sqrt(ept(ip)*ec)
+         if (el.le.0) cycle
+         ml=umc(ic,ip)
+         if (ec.gt.0) ml=(sqrt(ec)+umc(ic,ip)*sqrt(ept(ip)))/sqrt(el)
+         k=max(1,min(nm,nint((ml-mumin)/h)+1))
+         call cm1rng(ept(ip),dpt(ip),umc(ic,ip),ela,elb)
+         ea1=(ela-emn(k))/(emxx(k)-emn(k))*nfb
+         eb1=(elb-emn(k))/(emxx(k)-emn(k))*nfb
+         ia=max(1,min(nfb,int(ea1)+1))
+         ibb=max(1,min(nfb,int(eb1)+1))
+         if (ia.eq.ibb.or.eb1-ea1.le.0) then
+            fb(ia,k)=fb(ia,k)+w
+         else
+            do ib=ia,ibb
+               fx=(min(eb1,real(ib,kr))-max(ea1,real(ib-1,kr)))/(eb1-ea1)
+               if (fx.gt.0) fb(ib,k)=fb(ib,k)+w*fx
+            enddo
+         endif
+      enddo
+   enddo
+   call labhis(nm,ww,emn,emxx,nfb,fb,nbm,neb,ep,pdf,elab)
+   deallocate(fb,ept,wpt,dpt,pmc,umc)
+   do k=1,nm
+      cw(k)=h
+      if (k.eq.1.or.k.eq.nm) cw(k)=h/2
+      pmu(k)=ww(k)/cw(k)
+   enddo
+   wsum=0
+   do k=2,nm
+      wsum=wsum+(pmu(k)+pmu(k-1))*(xmu(k)-xmu(k-1))/2
+   enddo
+   if (wsum.gt.0) pmu(1:nm)=pmu(1:nm)/wsum
+   call labfil(nm,neb,ep,pdf)
+   return
+
+   contains
+
+      subroutine cm1rng(epc,dep,umc,ela,elb)
+      ! E_lab range of the cell (epc+-dep, umc+-dmc)
+      real(kr)::epc,dep,umc,ela,elb
+      real(kr)::e1,u1,t
+      integer::i1,i2
+      ela=1.e30_kr
+      elb=0
+      do i1=-1,1,2
+         e1=max(epc+i1*dep,0.e0_kr)
+         do i2=-1,1,2
+            u1=max(-1.e0_kr,min(1.e0_kr,umc+i2*dmc))
+            t=max(e1+ec+2*u1*sqrt(e1*ec),0.e0_kr)
+            ela=min(ela,t)
+            elb=max(elb,t)
+         enddo
+      enddo
+      end subroutine cm1rng
+
+      subroutine cm1mu(ba,bb,xf,pc,uc)
+      ! weights pc (normalised) and mean cosines uc of the nc CM cosine
+      ! cells for the angular data at E'=(1-xf)*E'a+xf*E'b (ba, bb:
+      ! records of E'a, E'b); 3-point Gauss-Legendre in each cell, so
+      ! that the mean lab energy (linear in mu) is kept; negative values
+      ! of a Legendre sum are set to zero
+      real(kr)::ba(*),bb(*),xf,pc(nc),uc(nc)
+      real(kr)::ca(0:64),cb(0:64),t,sp,f,hc
+      real(kr),parameter::gx(3)=(/-0.774596669241483e0_kr,0.e0_kr,&
+        0.774596669241483e0_kr/)
+      real(kr),parameter::gw(3)=(/0.555555555555556e0_kr,&
+        0.888888888888889e0_kr,0.555555555555556e0_kr/)
+      integer::il,ii,kg,nl
+      nl=0
+      if (lang.eq.1) then
+         nl=min(na,64)
+         ca(0)=1
+         cb(0)=1
+         do il=1,nl
+            ca(il)=0
+            cb(il)=0
+            if (ba(2).ne.0) ca(il)=ba(2+il)/ba(2)
+            if (bb(2).ne.0) cb(il)=bb(2+il)/bb(2)
+         enddo
+      endif
+      hc=1.e0_kr/nc
+      do ii=1,nc
+         pc(ii)=0
+         uc(ii)=0
+         do kg=1,3
+            t=amu(ii)+hc*gx(kg)
+            if (lang.eq.1) then
+               pl(0)=1
+               if (nl.ge.1) pl(1)=t
+               do il=2,nl
+                  pl(il)=((2*il-1)*t*pl(il-1)-(il-1)*pl(il-2))/il
+               enddo
+               f=0
+               do il=0,nl
+                  f=f+(2*il+1)*((1-xf)*ca(il)+xf*cb(il))*pl(il)/2
+               enddo
+               if (f.lt.0) then
+                  f=0
+                  ineg=ineg+1
+               endif
+            else
+               f=max(0.e0_kr,(1-xf)*ftab(ba,t)+xf*ftab(bb,t))
+            endif
+            pc(ii)=pc(ii)+gw(kg)*f
+            uc(ii)=uc(ii)+gw(kg)*f*t
+         enddo
+         if (pc(ii).gt.0) then
+            uc(ii)=uc(ii)/pc(ii)
+         else
+            uc(ii)=amu(ii)
+         endif
+      enddo
+      sp=sum(pc)
+      if (sp.gt.0) then
+         pc=pc/sp
+      else
+         pc=1.e0_kr/nc
+      endif
+      end subroutine cm1mu
+
+      real(kr) function ftab(bx,t)
+      ! tabulated (mu, p) pairs; lang=11 histogram, else lin-lin
+      real(kr)::bx(*),t
+      real(kr)::u1,u2
+      integer::jj,nl
+      nl=na/2
+      ftab=0
+      do jj=1,nl-1
+         u1=bx(1+2*jj)
+         u2=bx(3+2*jj)
+         if (t.ge.u1.and.t.le.u2) then
+            if (lang.eq.11.or.u2.eq.u1) then
+               ftab=bx(2+2*jj)
+            else
+               ftab=bx(2+2*jj)+(t-u1)*(bx(4+2*jj)-bx(2+2*jj))/(u2-u1)
+            endif
+            exit
+         endif
+      enddo
+      end function ftab
+
+   end subroutine cm1lab
+
+   subroutine labhis(nm,ww,emn,emxx,nfb,fb,nbm,neb,ep,pdf,elab)
+   !-------------------------------------------------------------------
+   ! Histograms of E_lab (at most 64 energies) from the fine bins fb of
+   ! each mu_lab cell.  Empty ranges of at least ngap fine bins between
+   ! populated ones are written as zero-pdf segments (ngap is doubled
+   ! if the gaps need more than 24 energies).  The populated segments
+   ! start with about nbm bins of equal probability; then the bin with
+   ! the largest contribution p*|<E>bin - midpoint| to the error of the
+   ! mean energy is split at its median, until 63 energies are used or
+   ! the error is below 1e-6 of the mean (long tails of evaporation
+   ! spectra are not well given by equiprobable bins).
+   ! elab = mean energy of the histograms weighted with the cell
+   ! weights ww (DLA, IAEA, 28 Nov 2026)
+   !-------------------------------------------------------------------
+   integer::nm,nfb,nbm,neb(*)
+   real(kr)::ww(*),emn(*),emxx(*),fb(nfb,*),ep(64,*),pdf(64,*),elab
+   integer,parameter::mxb=64
+   integer::k,ib,m,j,ngap,ng,ib1,ib2,nrun,nseg,is,nb,nbs,ned,iw,ic
+   integer::s1(mxb),s2(mxb),b1(mxb),b2(mxb)
+   real(kr)::de,tot,cum,tgt,bmx,bia,pb,eb,emean,ps
+   logical::gap(nfb)
+   elab=0
+   do k=1,nm
+      neb(k)=0
+      if (ww(k).le.0) cycle
+      tot=sum(fb(:,k))
+      if (tot.le.0) cycle
+      de=(emxx(k)-emn(k))/nfb
+      ib1=1
+      do while (fb(ib1,k).le.0)
+         ib1=ib1+1
+      enddo
+      ib2=nfb
+      do while (fb(ib2,k).le.0)
+         ib2=ib2-1
+      enddo
+      emean=0
+      do ib=ib1,ib2
+         emean=emean+fb(ib,k)*(emn(k)+(ib-0.5e0_kr)*de)
+      enddo
+      emean=emean/tot
+      ! gaps (empty runs of at least ngap fine bins inside ib1..ib2)
+      ngap=max(nfb/100,2)
+      do
+         gap=.false.
+         ng=0
+         nrun=0
+         do ib=ib1,ib2
+            if (fb(ib,k).le.0) then
+               nrun=nrun+1
+            else
+               if (nrun.ge.ngap) then
+                  gap(ib-nrun:ib-1)=.true.
+                  ng=ng+1
+               endif
+               nrun=0
+            endif
+         enddo
+         if (2*ng.le.24) exit
+         ngap=2*ngap
+      enddo
+      ! populated segments
+      nseg=1
+      s1(1)=ib1
+      do ib=ib1+1,ib2
+         if (gap(ib).and..not.gap(ib-1)) s2(nseg)=ib-1
+         if (.not.gap(ib).and.gap(ib-1)) then
+            nseg=nseg+1
+            s1(nseg)=ib
+         endif
+      enddo
+      s2(nseg)=ib2
+      ! initial bins of about equal probability in each segment
+      nb=0
+      do is=1,nseg
+         ps=sum(fb(s1(is):s2(is),k))
+         nbs=max(1,nint(nbm*ps/tot))
+         nbs=min(nbs,s2(is)-s1(is)+1,max(1,(63-nseg)/nseg))
+         tgt=ps/nbs
+         cum=0
+         nb=nb+1
+         b1(nb)=s1(is)
+         ic=1
+         do ib=s1(is),s2(is)
+            cum=cum+fb(ib,k)
+            if (cum.ge.tgt.and.ib.lt.s2(is).and.ic.lt.nbs) then
+               b2(nb)=ib
+               nb=nb+1
+               b1(nb)=ib+1
+               cum=0
+               ic=ic+1
+            endif
+         enddo
+         b2(nb)=s2(is)
+      enddo
+      ! split the bin with the largest error of the mean energy
+      do
+         ned=nb+nseg
+         if (ned.ge.63) exit
+         bmx=0
+         iw=0
+         do j=1,nb
+            if (b2(j).le.b1(j)) cycle
+            pb=sum(fb(b1(j):b2(j),k))
+            if (pb.le.0) cycle
+            eb=0
+            do ib=b1(j),b2(j)
+               eb=eb+fb(ib,k)*(ib-0.5e0_kr)
+            enddo
+            eb=eb/pb
+            bia=pb*abs(eb-(b1(j)-1+b2(j))/2.e0_kr)*de
+            if (bia.gt.bmx) then
+               bmx=bia
+               iw=j
+            endif
+         enddo
+         if (iw.eq.0.or.bmx.le.1.e-6_kr*tot*emean) exit
+         pb=sum(fb(b1(iw):b2(iw),k))
+         cum=0
+         ic=b1(iw)
+         do ib=b1(iw),b2(iw)-1
+            cum=cum+fb(ib,k)
+            ic=ib
+            if (cum.ge.pb/2) exit
+         enddo
+         b1(iw+2:nb+1)=b1(iw+1:nb)
+         b2(iw+2:nb+1)=b2(iw+1:nb)
+         b1(iw+1)=ic+1
+         b2(iw+1)=b2(iw)
+         b2(iw)=ic
+         nb=nb+1
+      enddo
+      ! edges and pdf (zero-pdf segment over each gap)
+      m=1
+      ep(1,k)=emn(k)+(b1(1)-1)*de
+      do j=1,nb
+         if (j.gt.1) then
+            if (b1(j).gt.b2(j-1)+1) then
+               m=m+1
+               ep(m,k)=emn(k)+(b1(j)-1)*de
+               pdf(m-1,k)=0
+            endif
+         endif
+         m=m+1
+         ep(m,k)=emn(k)+b2(j)*de
+         pdf(m-1,k)=sum(fb(b1(j):b2(j),k))/tot/(ep(m,k)-ep(m-1,k))
+      enddo
+      pdf(m,k)=0
+      neb(k)=m
+      do j=1,m-1
+         elab=elab+ww(k)*pdf(j,k)*(ep(j+1,k)-ep(j,k))*(ep(j+1,k)+ep(j,k))/2
+      enddo
+   enddo
+   return
+   end subroutine labhis
+
+   subroutine labfil(nm,neb,ep,pdf)
+   !-------------------------------------------------------------------
+   ! Empty mu_lab cells take the table of the nearest non-empty cell
+   ! (DLA, IAEA, 28 Nov 2026)
+   !-------------------------------------------------------------------
+   integer::nm,neb(*)
+   real(kr)::ep(64,*),pdf(64,*)
+   integer::k,j
+   do k=1,nm
+      if (neb(k).gt.0) cycle
+      do j=1,nm
+         if (k-j.ge.1) then
+            if (neb(k-j).gt.0) then
+               neb(k)=neb(k-j)
+               ep(:,k)=ep(:,k-j)
+               pdf(:,k)=pdf(:,k-j)
+               exit
+            endif
+         endif
+         if (k+j.le.nm) then
+            if (neb(k+j).gt.0) then
+               neb(k)=neb(k+j)
+               ep(:,k)=ep(:,k+j)
+               pdf(:,k)=pdf(:,k+j)
+               exit
+            endif
+         endif
+      enddo
+   enddo
+   return
+   end subroutine labfil
+
+   subroutine cm1chk(matd,mf,mt,nin,ik,a,lang,icv)
+   !-------------------------------------------------------------------
+   ! acer no61 (DLA, IAEA, 28 Nov 2026): called after the TAB1 of the
+   ! LAW=1 subsection ik of mf/mt has been read.  Reads the subsection
+   ! to see whether it would be written as ACE law 61 (LANG=1 with some
+   ! NA>0, or LANG>=11): icv=1, else icv=0; lang is returned.  The tape
+   ! is then positioned again after the TAB1 of the subsection.
+   !-------------------------------------------------------------------
+   use endf ! provides tab2io,listio,moreio,contio,tab1io
+   ! externals
+   integer::matd,mf,mt,nin,ik,lang,icv
+   real(kr)::a(*)
+   ! internals
+   integer::nb,nw,ne,ie,kk,law
+   call tab2io(nin,0,0,a,nb,nw)
+   lang=nint(a(3))
+   ne=nint(a(6))
+   icv=0
+   if (lang.ge.11) icv=1
+   do ie=1,ne
+      call listio(nin,0,0,a,nb,nw)
+      if (nint(a(4)).gt.0.and.lang.eq.1) icv=1
+      do while (nb.ne.0)
+         call moreio(nin,0,0,a,nb,nw)
+      enddo
+   enddo
+   call findf(matd,mf,mt,nin)
+   call contio(nin,0,0,a,nb,nw)
+   do kk=1,ik
+      call tab1io(nin,0,0,a,nb,nw)
+      law=l2h
+      do while (nb.ne.0)
+         call moreio(nin,0,0,a,nb,nw)
+      enddo
+      if (kk.lt.ik) call skip6a(nin,0,0,a,law)
+   enddo
+   return
+   end subroutine cm1chk
+
+   subroutine w67dlw(next,dlwh,e,nm,xmu,neb,ep,pdf)
+   !-------------------------------------------------------------------
+   ! Write one incident energy of ACE law 67 (INTMU=2, NMU, XMU, LMU,
+   ! then per cosine INTEP=1, NPEP, E', pdf, cdf) from the tables of
+   ! ph6lab/cm1lab (DLA, IAEA, 28 Nov 2026).  e in MeV.
+   !-------------------------------------------------------------------
+   use util ! provides error,sigfig
+   ! externals
+   integer::next,dlwh,nm,neb(*)
+   real(kr)::e,xmu(*),ep(64,*),pdf(64,*)
+   ! internals
+   integer::k,j,npe,mus
+   real(kr)::c
+   xss(next)=2
+   xss(next+1)=nm
+   mus=next+2
+   next=mus+2*nm
+   do k=1,nm
+      npe=max(neb(k),2)
+      if (next+2+3*npe.gt.nxss) call error('w67dlw',&
+        'insufficient storage for law 67.',' ')
+      xss(mus+k-1)=sigfig(xmu(k),7,0)
+      xss(mus+nm+k-1)=next-dlwh+1
+      xss(next)=1
+      xss(next+1)=npe
+      if (neb(k).lt.2) then
+         xss(next+2)=0
+         xss(next+3)=sigfig(e*1.e-6_kr,7,0)
+         xss(next+4)=sigfig(1/xss(next+3),7,0)
+         xss(next+5)=0
+         xss(next+6)=0
+         xss(next+7)=1
+      else
+         c=0
+         do j=1,npe
+            xss(next+1+j)=sigfig(ep(j,k),7,0)
+            xss(next+1+npe+j)=sigfig(pdf(j,k),7,0)
+            if (j.gt.1) c=c+pdf(j-1,k)*(ep(j,k)-ep(j-1,k))
+            xss(next+1+2*npe+j)=sigfig(c,9,0)
+         enddo
+         if (c.gt.0) then
+            do j=1,npe
+               xss(next+1+2*npe+j)=sigfig(xss(next+1+2*npe+j)/c,9,0)
+            enddo
+         endif
+      endif
+      next=next+2+3*npe
+   enddo
+   return
+   end subroutine w67dlw
+
+   subroutine w67and(next,nm,xmu,pmu)
+   !-------------------------------------------------------------------
+   ! Write one angular table (JJ=2, NP, mu, pdf, cdf) of the law-67
+   ! laboratory distribution in the AND block (DLA, IAEA, 28 Nov 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error,sigfig
+   ! externals
+   integer::next,nm
+   real(kr)::xmu(*),pmu(*)
+   ! internals
+   integer::k
+   real(kr)::c
+   if (next+2+3*nm.gt.nxss) call error('w67and',&
+     'insufficient storage for angular distributions.',' ')
+   xss(next)=2
+   xss(next+1)=nm
+   c=0
+   do k=1,nm
+      xss(next+1+k)=sigfig(xmu(k),7,0)
+      xss(next+1+nm+k)=sigfig(pmu(k),7,0)
+      if (k.gt.1) c=c+(pmu(k)+pmu(k-1))*(xmu(k)-xmu(k-1))/2
+      xss(next+1+2*nm+k)=c
+   enddo
+   do k=1,nm
+      if (c.gt.0) xss(next+1+2*nm+k)=sigfig(xss(next+1+2*nm+k)/c,9,0)
+   enddo
+   next=next+2+3*nm
+   return
+   end subroutine w67and
 
    subroutine aceprt(hk)
    !-------------------------------------------------------------------
@@ -19712,7 +20894,7 @@ contains
                         ep=xss(j+loci)
                         p=xss(j+nn+loci)
                         if (p.lt.zmin) p=zmin
-                        ! modified (DLA, IAEA)
+                        ! modified (DLA, IAEA):
                         if (ep.ge.xmin.and.ep.le.xmax) then
                            if (intt.eq.1) write(nout,&
                               '(1p,2e14.6,''/'')') ep,ylast
@@ -22280,6 +23462,11 @@ contains
    else
      el1=elab(e1,u1,ewp,lcm,beta,ec,krel)
      el2=elab(e2,u2,ewp,lcm,beta,ec,krel)
+     ! lep=1 (histogram in E'): the angular data of the interval are
+     ! those of its lower point up to e2; the cosine of the upper point
+     ! (u2) was used at e2, which biased the mean lab energy of CM data
+     ! (d+H-3 option B: -2e-4) (DLA, IAEA, 28 Nov 2026)
+     if (lep.eq.1) el2=elab(e2,u1,ewp,lcm,beta,ec,krel)
      h2=0.5d0*h
      if (lep.eq.1) then
        fint=h*f1

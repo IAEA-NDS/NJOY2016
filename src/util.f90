@@ -249,6 +249,9 @@ contains
    real(kr)::x,xnow
 
    nl=nbuf/na
+   ! one record must fit in the buffer (nl=0 divided by zero)
+   ! (DLA, IAEA, 4 Dec 2026)
+   if (nl.lt.1) call error('loada','record longer than the buffer',' ')
    j=iabs(i)
    x=j
    x=x/nl
@@ -279,6 +282,7 @@ contains
    integer::nl,inow,k,j
 
    nl=nbuf/na
+   if (nl.lt.1) call error('finda','record longer than the buffer',' ')
    inow=mod(i,nl)
    if (inow.eq.0) inow=nl
    if (i.eq.1) call repoz(-ntape)

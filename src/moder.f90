@@ -52,7 +52,7 @@ contains
    use endf   ! provides endf routines and variables
    ! internals
    integer::nin,nout,no,loop,i,nz,inout
-   integer::matd,mend,ig,nk,ik,nb,nw
+   integer::matd,mend,ig,nk,ik,nb,nw,ns,is
    integer::nscr,ninl,matl
    integer,parameter::nbuf=1000000
    real(kr)::time
@@ -359,9 +359,62 @@ contains
       do while (nb.ne.0)
          call moreio(nin,nout,nscr,a,nb,nw)
       enddo
+      ! errorr mt291-298 (lab legendre moments a_l and sigma*a_l of
+      ! mfcov=34): one list record per order, l1=l, l2=legord; the
+      ! other list records follow (DLA, IAEA, 3 Dec 2026)
+      if (mth.ge.291.and.mth.le.298) then
+         nk=l2h-l1h
+         do ik=1,nk
+            call listio(nin,nout,nscr,a,nb,nw)
+            do while (nb.ne.0)
+               call moreio(nin,nout,nscr,a,nb,nw)
+            enddo
+         enddo
+      endif
+
+   !--errorr mf40 tape: mf10 means, [ZA AWR LIS 0 NS 0] + NS lists
+   !  [QM QI IZAP LFS NG 0 / sigma] (DLA, IAEA, dlopezaldama@gmail.com,
+   !  30 Nov 2026)
+   else if (mfh.eq.10) then
+      ns=n1h
+      do is=1,ns
+         call listio(nin,nout,nscr,a,nb,nw)
+         do while (nb.ne.0)
+            call moreio(nin,nout,nscr,a,nb,nw)
+         enddo
+      enddo
+
+   !--errorr mf40 tape with mf10 means: [ZA AWR LIS 0 NS 0], per final
+   !  state [QM QI IZAP LFS 0 NL], NL matrices [0 ZZZAAA.SSS MAT1 MT1 0 NG]
+   !  + rows; an mf40 section of the older form has NS=0 and NK in n2
+   !  (DLA, IAEA, 30 Nov 2026)
+   else if (mfh.eq.40.and.n1h.gt.0.and.n2h.eq.0) then
+      ns=n1h
+      do is=1,ns
+         call contio(nin,nout,nscr,a,nb,nw)
+         nk=n2h
+         do ik=1,nk
+            call contio(nin,nout,nscr,a,nb,nw)
+            ig=0
+            do while (ig.lt.ng)
+               call listio(nin,nout,nscr,a,nb,nw)
+               ig=n2h
+               do while (nb.ne.0)
+                  call moreio(nin,nout,nscr,a,nb,nw)
+               enddo
+            enddo
+         enddo
+      enddo
 
    !--covariance tapes mf33 or mf40
    else if (mfh.eq.33.or.mfh.eq.40) then
+      ! (DLA, IAEA, 3 Dec 2026) an mf40 head with n1>0 and n2>0 is
+      ! neither form (mf10 means: n1=ns, n2=0; mf3 means: n1=0, n2=nk)
+      if (mfh.eq.40.and.n1h.gt.0.and.n2h.gt.0) then
+         write(strng,'(''mat'',i5,'' mf40 mt'',i4,'': n1='',i4,&
+           &'' n2='',i4)') math,mth,n1h,n2h
+         call error('moder','ambiguous errorr mf40 head',strng)
+      endif
       nk=n2h
       ! loop over subsections
       do ik=1,nk
@@ -378,20 +431,27 @@ contains
       enddo
 
    !--covariance tape mf34 or mf35
+   ! modified (DLA, IAEA, 3 Dec 2026): mf34 of errorr has n2 (head)
+   ! blocks (l,l1), each a cont record and its rows: 1 for mt251/254,
+   ! several for mt291-298 (legord>1, il0>=1); mf35 one block
    else if (mfh.eq.34.or.mfh.eq.35) then
-      call contio(nin,nout,nscr,a,nb,nw)
-      ng=n2h
-      ig=0
-      ! loop over groups
-      do while (ig.lt.ng)
-         call listio(nin,nout,nscr,a,nb,nw)
-         ig=n2h
-         do while (nb.ne.0)
-            call moreio(nin,nout,nscr,a,nb,nw)
+      nk=1
+      if (mfh.eq.34) nk=max(n2h,1)
+      do ik=1,nk
+         call contio(nin,nout,nscr,a,nb,nw)
+         ng=n2h
+         ig=0
+         ! loop over groups
+         do while (ig.lt.ng)
+            call listio(nin,nout,nscr,a,nb,nw)
+            ig=n2h
+            do while (nb.ne.0)
+               call moreio(nin,nout,nscr,a,nb,nw)
+            enddo
          enddo
       enddo
 
-   !--only allow mf1, mf3 and mf33, 34, 35 & 40 on covariance tapes
+   !--only allow mf1, mf3, mf10 and mf33, 34, 35 & 40 on covariance tapes
    else
       write(strng,'(''illegal covariance mf='',i3)') mfh
       call error('moder',strng,' ')
