@@ -155,7 +155,7 @@ With the variable x = c/(σ~0~ + c), c = σ~t,∞~, the conditions are linear in
 
 **Heating.** The heating of band j is that of PURR,
 
-$$h_j=\Big[k_{\rm other}+\sum_{x={\rm el,fis,cap}} k_x\,\frac{\sigma_{x,j}}{\sigma_{x,\infty}}\Big]\Big/\sigma_{t,j},\qquad k_{\rm other}=k_{301}-k_{302}-k_{318}-k_{402}, \qquad (4.8)$$
+$$h_j=\Big[k_{\mathrm{other}}+\sum_{x=\mathrm{el,fis,cap}} k_x\,\frac{\sigma_{x,j}}{\sigma_{x,\infty}}\Big]\Big/\sigma_{t,j},\qquad k_{\mathrm{other}}=k_{301}-k_{302}-k_{318}-k_{402}, \qquad (4.8)$$
 
 with the KERMA factors of the PENDF tape (HEATR): Σ p~j~ σ~t,j~ h~j~ = k~301~ exactly. A reaction absent from the table (e.g. the File 3 fission of U-238 with LSSF = 1) keeps its KERMA unshielded; with MT301 only, all bands have k~301~/σ~t,∞~; never negative (10⁻⁶ where MT301 ≤ 0, unshielded heating where a band would be negative), as in PURR.
 
