@@ -8,6 +8,7 @@ module mathm
    public legndr,e1,gami,erfc
    public eigsym  ! (DLA, IAEA, dlopezaldama@gmail.com, 1 Dec 2026)
    public eigsyv,ncmcor  ! (DLA, IAEA, 8 Dec 2026)
+   public legpos,legfit,legtlt,legnod  ! (DLA, IAEA, 20 Dec 2026)
 
 contains
 
@@ -35,6 +36,268 @@ contains
    enddo
    return
    end subroutine legndr
+
+   subroutine legpos(n,x,w,f,kmax,b,kept,area)
+   !--------------------------------------------------------------------
+   ! Angular distribution given by a Legendre expansion that becomes
+   ! negative at some cosines (truncated or rounded series).  f(i) is
+   ! the expansion at the n cosines x(i) of a quadrature with weights
+   ! w(i).  The negative values are replaced by a very small positive
+   ! value b(5)=fmin*f0 (as acer does) and the result is changed as
+   ! little as possible to recover the moments of the expansion
+   ! (f0,f1,f2):
+   !   g(x)=b(1)*max(f(x),b(5))*exp(b(2)*x+b(3)*P2(x)-b(4))
+   ! is, among the positive distributions with those moments, the one
+   ! of least relative entropy with respect to max(f,b(5)).  f0 and
+   ! f1 give the mean laboratory energy of a two-body or cm
+   ! distribution, so heatr, groupr and acer keep the energy of the
+   ! evaluation.  b(2), b(3) come from a damped Newton iteration on a
+   ! convex function.  Result: use function legtlt(f,x,b).
+   !   kmax  highest moment to keep (1 when the data give f1 only)
+   !   kept  -1 no negative values (nothing to correct),
+   !          2 f0, f1 and f2 kept, 1 f0 and f1, 0 only f0 (|f1|>f0 or
+   !          similar: the moments do not belong to any distribution)
+   !   area  negative area relative to f0
+   ! (DLA, IAEA, 20 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,kmax,kept
+   real(kr)::x(n),w(n),f(n),b(5),area
+   ! internals
+   integer::i,k,it,ok
+   real(kr)::a0,a1,a2,p2,t,phi,phin,z,zn,ex,exn,det,s1,s2,sl
+   real(kr)::m(5),mn(5),c1,c2
+   integer,parameter::itmax=100
+   real(kr),parameter::fmin=1.e-12_kr
+   real(kr),parameter::tol=1.e-9_kr
+   real(kr),parameter::rnd=1.e-12_kr
+   real(kr),parameter::bmax=1000
+   real(kr),parameter::zero=0
+
+   b=0
+   b(1)=1
+   kept=-1
+   area=0
+   a0=0
+   a1=0
+   a2=0
+   do i=1,n
+      p2=(3*x(i)*x(i)-1)/2
+      a0=a0+w(i)*f(i)
+      a1=a1+w(i)*f(i)*x(i)
+      a2=a2+w(i)*f(i)*p2
+      if (f(i).lt.zero) area=area-w(i)*f(i)
+   enddo
+   if (area.le.zero.or.a0.le.zero) return
+   area=area/a0
+   b(5)=fmin*a0
+   a1=a1/a0
+   a2=a2/a0
+   do k=min(kmax,2),1,-1
+      b(2)=0
+      b(3)=0
+      ok=0
+      call legmom(b(2),b(3),phi,z,ex,m)
+      do it=1,itmax
+         if (k.eq.1) then
+            if (abs(m(1)).lt.tol) ok=1
+            if (ok.eq.1.or.m(3).le.zero) exit
+            s1=-m(1)/m(3)
+            s2=0
+         else
+            if (abs(m(1)).lt.tol.and.abs(m(2)).lt.tol) ok=1
+            det=m(3)*m(5)-m(4)*m(4)
+            if (ok.eq.1.or.det.le.zero) exit
+            s1=-(m(1)*m(5)-m(2)*m(4))/det
+            s2=-(m(2)*m(3)-m(1)*m(4))/det
+         endif
+         sl=m(1)*s1+m(2)*s2
+         if (k.eq.1) sl=m(1)*s1
+         t=1
+         do
+            c1=b(2)+t*s1
+            c2=b(3)+t*s2
+            if (abs(c1)+abs(c2).lt.bmax) then
+               call legmom(c1,c2,phin,zn,exn,mn)
+               if (phin.le.phi+t*sl/10000+rnd*(1+abs(phi))) exit
+            endif
+            t=t/2
+            if (t.lt.tol) exit
+         enddo
+         if (t.lt.tol) exit
+         b(2)=c1
+         b(3)=c2
+         phi=phin
+         z=zn
+         ex=exn
+         m=mn
+      enddo
+      if (ok.eq.1) then
+         b(1)=a0/z
+         b(4)=ex
+         kept=k
+         return
+      endif
+   enddo
+   ! only the norm
+   b(2)=0
+   b(3)=0
+   call legmom(b(2),b(3),phi,z,ex,m)
+   b(1)=a0/z
+   b(4)=ex
+   kept=0
+   return
+
+   contains
+
+      subroutine legmom(b1,b2,phi,z,ex,m)
+      !-----------------------------------------------------------------
+      ! Function to be minimized, its gradient m(1), m(2) (moments of g
+      ! minus those of the expansion) and second derivatives m(3:5).
+      !-----------------------------------------------------------------
+      real(kr)::b1,b2,phi,z,ex,m(5)
+      integer::j
+      real(kr)::g,q2,h1,h2
+      ex=-1.e30_kr
+      do j=1,n
+         q2=(3*x(j)*x(j)-1)/2
+         ex=max(ex,b1*x(j)+b2*q2)
+      enddo
+      z=0
+      h1=0
+      h2=0
+      m=0
+      do j=1,n
+         q2=(3*x(j)*x(j)-1)/2
+         g=w(j)*max(f(j),b(5))*exp(b1*x(j)+b2*q2-ex)
+         z=z+g
+         h1=h1+g*x(j)
+         h2=h2+g*q2
+         m(3)=m(3)+g*x(j)*x(j)
+         m(4)=m(4)+g*x(j)*q2
+         m(5)=m(5)+g*q2*q2
+      enddo
+      h1=h1/z
+      h2=h2/z
+      m(3)=m(3)/z-h1*h1
+      m(4)=m(4)/z-h1*h2
+      m(5)=m(5)/z-h2*h2
+      m(1)=h1-a1
+      m(2)=h2-a2
+      phi=log(z)+ex-b1*a1-b2*a2
+      return
+      end subroutine legmom
+
+   end subroutine legpos
+
+   subroutine legfit(fl,nl,b,kept,area)
+   !--------------------------------------------------------------------
+   ! Correction of legpos for the Legendre coefficients fl(1:nl)
+   ! (f0,f1,...).  The expansion is integrated with a 200-point
+   ! Gauss-Legendre rule, which resolves the oscillations of a series
+   ! of order 64 (the nodes of a 64-point rule are the zeros of P64).
+   ! An expansion with sum (2l+1)*abs(fl) < f0 is positive at every
+   ! cosine (abs(Pl) <= 1) and needs no integration.
+   ! (DLA, IAEA, 20 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::nl,kept
+   real(kr)::fl(*),b(5),area
+   ! internals
+   integer,parameter::nq=200
+   integer,parameter::nlmax=65
+   integer::i,l,n,nn
+   real(kr)::fmin,sum,f(nq)
+   real(kr),save::xq(nq),wq(nq),pq(nlmax,nq)
+   logical,save::first=.true.
+   real(kr),parameter::zero=0
+
+   if (first) then
+      first=.false.
+      call legnod(nq,xq,wq)
+      do i=1,nq
+         call legndr(xq(i),pq(1,i),nlmax-1)
+         do l=1,nlmax
+            pq(l,i)=pq(l,i)*(2*l-1)/2
+         enddo
+      enddo
+   endif
+
+   b=0
+   b(1)=1
+   kept=-1
+   area=0
+   if (nl.le.1) return
+   n=min(nl,nlmax)
+   sum=0
+   nn=1
+   do l=2,n
+      sum=sum+(2*l-1)*abs(fl(l))
+      if (fl(l).ne.zero) nn=l
+   enddo
+   if (sum.lt.fl(1)) return
+   fmin=0
+   do i=1,nq
+      f(i)=0
+      do l=1,nn
+         f(i)=f(i)+fl(l)*pq(l,i)
+      enddo
+      if (f(i).lt.fmin) fmin=f(i)
+   enddo
+   if (fmin.ge.zero) return
+   call legpos(nq,xq,wq,f,n-1,b,kept,area)
+   return
+   end subroutine legfit
+
+   subroutine legnod(n,x,w)
+   !--------------------------------------------------------------------
+   ! Nodes and weights of the n-point Gauss-Legendre rule on (-1,1)
+   ! (n even), by Newton iteration.  (DLA, IAEA, 20 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n
+   real(kr)::x(n),w(n)
+   ! internals
+   integer::i,j,l
+   real(kr)::z,z1,p1,p2,p3,pp
+   real(kr),parameter::pi=3.141592653589793238e0_kr
+   real(kr),parameter::eps=1.e-15_kr
+
+   do i=1,n/2
+      z=cos(pi*(i-0.25_kr)/(n+0.5_kr))
+      do j=1,20
+         p1=1
+         p2=0
+         do l=1,n
+            p3=p2
+            p2=p1
+            p1=((2*l-1)*z*p2-(l-1)*p3)/l
+         enddo
+         pp=n*(z*p1-p2)/(z*z-1)
+         z1=z
+         z=z1-p1/pp
+         if (abs(z-z1).lt.eps) exit
+      enddo
+      x(i)=-z
+      x(n+1-i)=z
+      w(i)=2/((1-z*z)*pp*pp)
+      w(n+1-i)=w(i)
+   enddo
+   return
+   end subroutine legnod
+
+   real(kr) function legtlt(f,x,b)
+   !--------------------------------------------------------------------
+   ! Value at the cosine x of the distribution corrected by legpos,
+   ! f being the value of the Legendre expansion.
+   ! (DLA, IAEA, 20 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   real(kr)::f,x,b(5)
+
+   legtlt=b(1)*max(f,b(5))*exp(b(2)*x+b(3)*(3*x*x-1)/2-b(4))
+   return
+   end function legtlt
 
    real(kr) function e1(x)
    !--------------------------------------------------------------------
