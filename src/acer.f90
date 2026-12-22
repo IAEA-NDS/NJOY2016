@@ -136,7 +136,7 @@ contains
    !               8   read type 2 ace files to print or edit
    !                set iopt negative for mcnpx format
    !    iprint   print control (0 min, 1 max, default=1)
-   !    itype    ace output type (1, 2, or 3, default=1)
+   !    itype    ace output type (1 or 2, default=1)
    !    suff     id suffix for zaid (default=.00)
    !    nxtra    number of iz,aw pairs to read in (default=0)
    !    izaopt   the zaid option
@@ -210,14 +210,14 @@ contains
    ! card 8
    !    matd     material to be processed
    !    tempd    temperature desired (kelvin) (default=300)
-   !    tname    thermal zaid name ( 6 char max, def=za)
+   !    tname    thermal zaid name ( 6 char max, no default: give it)
    !    nza      number of moderator component za values (default=3, max=16)
    ! card 8a
    !    iza      moderator component za values (up to a maximum of 16 values,
    !             must be terminated by /)
    ! card 9
    !    mti      mt for thermal incoherent data
-   !    nbint    number of bins for incoherent scattering
+   !    nbint    number of bins for incoherent scattering (default=16)
    !    mte      mt for thermal elastic data
    !    ielas    0/1/2=coherent elastic/incoherent elastic/mixed elastic
    !    nmix     number of atom types in mixed moderator
@@ -246,7 +246,7 @@ contains
    ! card 11
    !    matd     material to be processed
    !
-   !   --- print or edit existing files (iopt=7-9) ---
+   !   --- print or edit existing files (iopt=7-8) ---
    !
    !    No additional input cards are required.  Mount the old
    !    ace tape on "npend".  The code can modify zaid, hk,
