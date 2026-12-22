@@ -7,6 +7,6 @@
 | SAMM | Precision of `bigeta`; background R-matrix (LRF=7, KBK > 0) |
 | MATHM | New routine `eigsym` (eigenvalues of a symmetric matrix), used by ERRORR and COVR |
 | UTIL | `sigfig` rounding; `openz` closes an open scratch unit; buffer checks of `loada`/`finda` |
-| ENDF | `tpidio` rewinds the input tape before reading the tape identification |
+| ENDF | `tpidio` rewinds the input tape before reading the tape identification; `gral` (integral of a table interval): laws 3–5 exact to 10^−10^ (4×10^−5^ before); `terp1` and `gral`: an interval with laws 4 or 5 and a zero end point (or a change of sign) is taken as linear in x |
 | MAINIO | Units 5, 6 and 7 fixed (compiler portability) |
 | ACECM, ACEPA, ACEDO | Size of the ACE array (`nxss` 5×10^7^ → 10^8^) and index formats (i9) |

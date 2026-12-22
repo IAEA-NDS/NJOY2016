@@ -1,6 +1,284 @@
 # Release Notes&mdash;NJOY2016
 Given here are some release notes for NJOY2016. Each release is made through a formal [Pull Request](https://github.com/njoy/NJOY2016/pulls) made on GitHub. There are links in this document that point to each of those Pull Requests, where you can see in great details the changes that were made. Often the Pull Requests are made in response to an [issue](https://github.com/njoy/NJOY2016/issues). In such cases, links to those issues are also given.
 
+## NJOY2016.80+ (IAEA-NDS, 28 December 2026)
+Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 28Dec26. HEATR:
+recoil of the capture photons given in File 6, isomeric targets, fission photons given in File 6, MT5 reactions without residual,
+negative Legendre expansions of File 6, discrete levels computed at every energy, photons lumped in MT3 and partial kermas, user Q values, primary photons given in File 6 (also GROUPR), two-body reactions of File 6 at every energy, damage of products given in the laboratory system, damage of the capture recoil with photon spectra; ACER: File 5 tables with several interpolation laws; GROUPR: H-1 capture photon, steps of laboratory File 6 spectra, flux calculator parameter beta, unit base with both edges and threshold tables; acer threshold tables; HEATR, GROUPR and ACER: MF12 LO=2 transitions between nearly
+equal levels; GROUPR: File 6 photon tables given in the centre of mass, centre-of-mass conversion, ends of the matrix rows (also
+GAMINR) and speed; ENDF: integrals and interpolation with the laws 3-5; HEATR, GROUPR and ACER: threshold placeholder tables
+above the threshold; HEATR: File 6 photons given in the centre of mass and the Kalbach slope (NJOY2016 issues).
+
+  - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
+    weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
+    of capture at thermal energies were wrong. MT301 at 0.0253 eV against an independent calculation: V-51
+    1.318 -> 1.0000, Co-59 1.313 -> 1.0000, Ni-58 1.223 -> 1.0000 (ENDF/B-VIII.1), Zr-90 1.020 -> 1.0000
+    (JEFF-4.0). The effect is below 0.1 % above some 10 keV in these files (up to 400 keV in Ti-48 of FENDL-3.2d).
+  - heatr hconvr, groupr conver, acefc convr (MF12 LO=2): a transition was given to every level within 1e-4 of
+    its final energy, so two nearly equal levels took the same transition and the cascade below was counted
+    twice. Each transition now goes to one level, the nearest within 1e-4, and transitions with the same final
+    energy are added. ENDF/B-VIII.1 Tm-170 (levels at 183.190 and 183.200 keV): photons of MT59 483.8 -> 247.2
+    keV per reaction (level energy 247.15 keV), MT301 at 0.7 MeV 0.38 -> 1.0000 of the energy balance. Two
+    nearly equal levels are found in 15 files of ENDF/B-VIII.1 and 2 of JEFF-4.0.
+  - heatr nheat: inelastic levels (MT51-91) without File 6 of isomeric targets: the energy of the isomer (QM)
+    is now in the energy balance (it was zero). ENDF/B-VIII.1, 21 files: Hg-197m1 MT301 at 1 MeV 0.33 -> 1.0000
+    of an independent balance, no more negative values at thermal energies. No change for targets in the ground
+    state.
+  - heatr nheat (fission with File 6): the prompt fission photons given in MF6/MT18 were not taken out of the
+    heating when photons are transported (those of Files 12 and 13 were). Their energy is now subtracted, and the
+    photon partial MT442 gets the photon energy. ENDF/B-VIII.1 and JEFF-4.0 Th-232, Pa-231, Pa-233, FENDL-3.2d
+    Th-232: MT301 -0.7 to -1.0 % at 10-14 MeV, -2 % at 30 MeV, -3 to -6 % at 60 MeV; no change below 5 MeV.
+  - heatr mt5tab (recoil of the MT5 residuals not given with a distribution, IAEA model): one rule for the reactions
+    without residual. Where the residual yields of MF6/MT5 sum to less than 0.95, one extra residual is added for
+    the reactions without residual, with the charge and the nucleons missing per such reaction rounded down to
+    integers, when this is a nucleus; never when the products of the section exceed the charge or the nucleons of
+    the compound by more than 0.1 % at any energy (message). Before, an effective residual (fractional Z and A) was
+    added only where the section gave no residual at all. FENDL-3.2d N-14 (residual yields sum to 0.03-0.08): MT301
+    +40 % at 21 MeV, +17 % at 100-150 MeV; O-18: +117 % at 25 MeV, +5 % at 200 MeV; damage up to +70 to +100 %.
+    Removing residuals from complete evaluations (JENDL-5 O-18, FENDL-3.2d Al-27, Fe-56) the kerma of MT5 of the
+    full file is recovered within 0.99-1.06. Sections without residuals change by up to 0.2 % (heating) and 2.4 %
+    (damage).
+  - heatr getsix, h6ddx, h6dis (File 6, LAW=1 with Legendre coefficients in the cm system): where the Legendre sum
+    was negative it was set to zero and the distribution was not renormalized, so the product left with more energy
+    than the file gives. The expansion is now integrated with its sign (the mean energy depends on the first two
+    coefficients only). ENDF/B-VIII.1 Zr-91: mean energy of the MT91 neutron at 19 MeV 13.001 -> 12.862 MeV (value of
+    the file), MT301 +1.1 % at 18-19 MeV; Zr-93: MT301 +1.7 % at 15 MeV; I-127: damage -0.5 % at 30 MeV. 209 of 2138
+    neutron files of FENDL-3.2d, ENDF/B-VIII.1, JEFF-4.0 and JENDL-5 have negative values; the other 205 change by
+    less than 0.01 %. Where the signed energy or damage of a secondary energy is negative (expansion without sense)
+    the values set to zero and renormalized are used, with a message.
+  - heatr disbar (elastic scattering and discrete levels without File 6): the mean secondary energy and the damage
+    were computed at the ends of panels of 10 % in incident energy and interpolated linearly inside. This is exact
+    for elastic scattering, but for a level the secondary energy goes as 1 - threshold/E and the heating was too
+    high at every energy inside a panel. Every energy is now computed (no measurable run time). FENDL-3.2d Fe-56:
+    inelastic heating (MT304) -8.0 % at 1.05 MeV, MT301 -2.5 % at 1.14 MeV; U-238 MT301 -1.6 % at 0.14 MeV; W-184
+    -1.0 % at 1.0 MeV; Na-23 -0.9 % at 4.7 MeV; no change where the levels are given in File 6 (Al-27, Si-28, V-51,
+    Pb-208) or for elastic scattering. Against an independent calculation the heating of the levels is now within
+    0.003 % (Fe-56, Na-23, W-184, C-12). The damage no longer starts from zero over a whole panel at the onset of
+    the elastic damage (the first 10 % above it was far too high, 3-12 % up to twice the onset).
+  - heatr gheat (photons given lumped in MF12/MT3 or MF13/MT3, 161 of 2138 neutron files of the four libraries):
+    their energy was taken from MT301 and MT303 only, so the partial kermas of the nonelastic reactions kept it
+    (sum of the nonelastic partials 5 to 130 times MT303 at 1-20 MeV in FENDL-3.2d Mo-95, Co-59, Hf-178). Model
+    of the IAEA version: after the capture share and the part given to MT304 below the first thresholds, the rest
+    is distributed among the nonelastic reactions without their own photon data at that incident energy, in
+    proportion to their heating above the lower kinematic limit (one factor per energy, never above 1, so that no
+    partial goes below its limit; nothing where no reaction can take it). The range of incident energy of each
+    photon section is used (FENDL-3.2d U-235 gives the photons of MT4, MT18 and MT102 up to 1.09 MeV and all of them
+    in MT3 above). Only the partial kermas requested change; MT301, 302, 303, 442, 443 and 444 do not. Messages give
+    the first energy and the number of energies of the distribution, and where the MT3 photons exceed what the
+    reactions can give. Sum of the nonelastic partials minus MT303 at 5-20 MeV: Mo-95 10.1 -> 0.00, Co-59 4.7 ->
+    0.00, Hf-178 41.5 -> 0.42 times |MT303|. Not used with kkerma=1 or local=1.
+  - HEATR, user Q values (nqa, cards 4, 5 and 5a): a constant user Q was ignored without a message for the
+    reactions without File 6 at MT > 100 (capture, (n,p), MT600-849), and for MT102 with its own photons the
+    neutron and photon parts used different Q values (MT402 and MT301 off by -sigma (Quser - Qfile)); it is now
+    used for every reaction it is given for, as the tabulated one. A tabulated user Q ending with negative values
+    lost its last values (work array flag -1e-9); it is now read complete. Results without user Q do not change.
+  - HEATR, primary photons given in File 6 (discrete lines with negative energy): the absolute value was taken as
+    the photon energy. That is right for ENDF/B-VIII.1, which gives the photon energy at each incident energy, but
+    not for JENDL-5 (480 neutron files), which gives the binding part: the term E AWR/(AWR+1) was missing in the
+    photon energy (local=1: capture heating per capture 0.96 of E+Q in Co-59 at 1 MeV, 0.5 in C-13 at 10 MeV) and
+    in the capture recoil (0.2 to 1 %). The term is now added unless the file has the ENDF/B-VIII.1 header (NLIB=0,
+    NVER=8, LREL=1, the test ACER already uses), with a message. Results for other files do not change.
+  - HEATR, two-body reactions given in File 6 (LAW=2, recoil given as LAW=4 or generated): the mean energy and the
+    damage were computed only at the incident energies of the angular table and interpolated linearly between them,
+    starting from zero where the first table energy is rounded below the threshold. The damage was too low between
+    the table energies, above all for tables with two or three incident energies. They are now computed at every
+    incident energy. Damage (MT444) of the FENDL-3.2d files: Cl-35 +20.7 % at 7 MeV, Al-27 +12.8 % at 10 MeV and
+    +8.2 % at 14 MeV, Si-28 +8.6 % at 1.859 MeV, 1 to 5 % just above the inelastic thresholds of about 30 more
+    files. Heating changes by 0.25 % at most. Test results do not change.
+  - HEATR, products given with LAW=1 in the laboratory system (the residual nuclei of MT5 in the files extended to
+    150-200 MeV): the damage was integrated over the secondary energy with the trapezoid on the grid of the file,
+    which is too low because the damage function is concave. It is now integrated with 8 Gauss-Legendre points in
+    every interval, as the centre-of-mass spectra already were. Damage (MT444) of 113 FENDL-3.2d files: +0.1 to
+    +1.2 % at 20 MeV, +2 to +11 % at 100 MeV, +5 to +27 % at 150 MeV and up to +41 % at 200 MeV (S-32). Heating
+    and test results do not change.
+  - HEATR, damage of the capture recoil when the capture photons are given as spectra: the damage function jumps
+    from zero at the displacement threshold, and for heavy nuclei the recoil energy of the photons crosses it inside
+    the intervals of the photon spectrum, so that the 4-point rule used there did not converge. The intervals are now
+    divided at that photon energy. The damage and recoil integrals of HEATR now use one 8-point Gauss-Legendre rule.
+    Damage (MT444) below 0.1 MeV: Th-232 -12.3 %, Ta-181 +4.4 %, 1 to 2 % in 14 more heavy nuclei of FENDL-3.2d;
+    nothing above 0.1 MeV; heating unchanged. Tests 08, 13 and 26 change by up to 1 % in MT444.
+  - HEATR, residual nuclei of MT5 given without distribution (recoil from the momentum balance, IAEA version): where
+    the light particles of the file carry more forward momentum than the incident neutron, the damage was too low.
+    Corrected, with a message that tells where the file does not conserve momentum. Damage (MT444) of FENDL-3.2d:
+    U-235 +12.3 % at 90 MeV, U-238 +9.6 % at 100 MeV; no other file changes. Test results do not change.
+  - HEATR, upper kinematic limit (MT443): for reactions that emit several particles and give no recoil data the recoil
+    of the residual came from a one-particle formula (File 6 reactions without residual; (n,2n) and (n,3n) of Files 4/5),
+    3 to 18 % low per reaction. The upper limit now uses the momentum of all the emitted particles. MT443, and MT301
+    with kkerma=1, are 1 to 6.8 % higher above 5 MeV in 87 of 208 files; MT301 with kkerma=0 or 2 and the damage do
+    not change. Test 79 changes in MT443 by up to 6 %, tests 24 and 26 by 0.02 %.
+  - HEATR, damage of reactions whose residual nucleus breaks up (flag LR of File 3: levels and continuum inelastic of
+    Li-6, Li-7, B-10, C-12, N-14, O-16): the damage was that of the unbroken residual. It is now the damage of the
+    fragments (two fragments: integral over the decay angle; three or more: mean energies). MT444 is 10 to 20 % lower
+    in Li-6, Li-7, B-10 and C-12 at 4-20 MeV, 4 % in N-14 and 7 % in O-16; the heating does not change. Test 01
+    changes in MT444 by -13 to -19 % at 14-16 MeV. The same is done for the two-body recoil of a File 6 reaction with
+    a break-up flag (B-10 (n,t0)Be-8, Be-8 -> 2 alphas): MT444 of B-10 another 3 to 6 % lower at 4-18 MeV.
+  - HEATR, File 6 section whose residual nucleus is given with LAW=0 (no distribution; not MT5, capture or fission):
+    the residual was skipped and no recoil was generated, so the reaction had no recoil in the kinematic limit and no
+    damage of the residual. The section is now treated as "recoil not given" (recoil generated from the last light
+    particle, with a message). Only ENDF/B-VIII.1 Mn-54 (MT24), Os-191 (MT24) and Pm-145 (MT103) change: MT444 by up
+    to +1.1 %, MT443 by up to +0.3 %; the heating does not change. No test changes.
+  - HEATR, damage of reactions that emit several particles and have no File 6 ((n,na), (n,np), (n,2a), (n,pa) ...; IAEA
+    model): each energy of the sequential emission is now shared by the particle and the nucleus left, so that the
+    products carry no more than the available energy (the recoil of the residual was added on top). MT444 is lower by
+    up to 0.7 % at 14-20 MeV (Mg-24), by more than 0.1 % in 10 of 225 files; the heating does not change. Tests 08, 13
+    and 79 change in MT444 by 1e-5 to 1.5e-4.
+  - HEATR, partial kermas: MT316 now includes the (n,2n) given by levels (MT875-891); MT401 and MT447 include MT155,
+    182, 191-193 and 197 (neutron disappearance of ENDF-102); a partial 300+MT above 447 (MT152-200, MT600-699) is now
+    the heating of the reaction (it was stored as its damage: only 444-447 are damage values); a partial above 999
+    stops with a message. MT301, MT443, MT444 and the tests do not change.
+  - HEATR, spectra given at a set of incident energies (File 5 tabulated spectra, File 6 LAW=1 and LAW=7): between two
+    incident energies the mean energy and the damage are now computed from the two spectra brought to that energy by
+    unit-base interpolation in the secondary energy, for every interpolation law but the histogram (the values of the
+    tables were interpolated lin-lin whatever the law, which made false peaks in the energy-balance heating between
+    the table energies). Laws 11-15 are treated as 21-25. The interval that starts at a degenerate threshold table
+    keeps the previous treatment. The Kalbach slope routine keeps its separation energies between calls (same results,
+    HEATR faster). MT301, MT443 and MT444 change between table energies; tests 08, 13, 19, 21, 24, 26, 72, 79 and 90
+    change by 0.5 to 6.2 %.
+  - HEATR, residuals of MT5 without distribution (IAEA model): the table of their recoil heating and damage now has
+    the energies of the yields of the light particles besides those of their distributions (the table was interpolated
+    lin-lin between distribution energies, across yield points: damage up to 6 % off between 100 and 200 MeV in files
+    with distributions 40-50 MeV apart). MT301 changes by less than 0.2 %; the tests do not change.
+  - HEATR, MT5 reactions without residual (IAEA model): the extra residual enters gradually where the sum of the
+    residual yields falls below 0.95 (full from 0.90) instead of at once, which made a step of the recoil heating and
+    damage. Damage 2-5 % lower just above the crossing in a few files, above 20 MeV; the tests do not change.
+  - HEATR, damage of elastic scattering near its onset: the angular integral is taken over the cosines whose recoil
+    is above the displacement energy (the fixed Gauss rule ran across the step of the damage function: 4-8 % off up to
+    twice the onset energy, about 1 % up to ten times). Damage changes below about 100 keV only; tests 01, 08, 13, 24,
+    26, 72, 79 change.
+  - HEATR, energies of the sections it writes (MT301, MT443, MT444, partial kermas): written with the 9 digits of the
+    grid of the PENDF tape (they were rounded to 7 digits, which gave repeated energies with different values where
+    the grid of narrow resonances needs more digits, mostly in unbroadened tapes). The tests do not change.
+  - GROUPR, primary photons given in File 6: the term E AWR/(AWR+1) was added to the line energy for every library.
+    For the ENDF/B-VIII.1 files (Ta-180m, Pt-190 to Pt-198), which give the photon energy at each incident energy,
+    it was counted twice in the photon production matrices (Pt-196 capture: primary line to the ground state at
+    7.9 MeV instead of 6.84 MeV for 1 MeV neutrons). GROUPR now uses the header test of ACER (NLIB=0, NVER=8,
+    LREL=1), with a message. Results for other files do not change.
+  - acer acelf5 and acelpp (File 5 and File 15 secondary-energy tables): a table was written to the ACE law 4 with
+    the interpolation law of its last region for all its points. Tables with more than one law, or a law other than
+    histogram or lin-lin, are now linearized with the laws of the file (0.9 %) before the ACE table is built, with a
+    message. FENDL-3.2d C-12 MT91: mean neutron energy +31 % at 8 MeV before, 0.05 % now; Cd-106 MT16 +4.1 % at
+    12 MeV. Such tables (laws 2, 4, 2) are found in 11 files of FENDL-3.2d, 77 of ENDF/B-VIII.1 and 1 of JENDL-5
+    (NJOY2016 issue).
+  - groupr gam102 (capture photon of H-1 given in MF6/MT102): the photon changes group at the incident energies
+    where its energy crosses a photon group bound; the group bounds themselves were taken as incident energies, so
+    the split between two photon groups was wrong by up to 0.10 of the row in the neutron groups with a crossing
+    (175 x 24 groups). A product outside the group structure is not scored (NJOY2016 issue).
+  - groupr f6lab (laboratory File 6 spectra, lin-lin in E'): steps of a table (first point above zero energy with
+    a value, last point with a value, repeated E') now have a grid point on each side in the integration over E',
+    as histogram tables have. Before, a ramp was added below the first point and half of the last interval was
+    lost; the normalization of the row moved the difference to the other groups, and rows built only from
+    two-point threshold tables were lost. ENDF/B-VIII.1 Zr-91 MT16 photons at 9.75 MeV: integral over E' 0.81 of
+    the yield and 0.13 of the row in the highest photon group before, 1.00 and 0.29 (the reference) now. Matrices
+    change in the first groups above thresholds; groupr is 3 to 8 % slower (NJOY2016 issue).
+  - acer, incident alphas: MT36 (a,t2a) and MT45 (a,npa) were left out of the list of the reactions that emit an
+    alpha by an operator precedence ("mt.eq.36.and.mt.eq.45"): no outgoing alpha for them in the ACE file. MT45 is
+    given in 234 alpha files of JEFF-4.0 and in JENDL-5 a + Li-6 (2.3 % of the total cross section at 15 MeV)
+    (NJOY2016 issue).
+  - groupr, spectra between the incident energies of File 6 (LAW=1, 7) and File 5 / 15 tables: unit base with both
+    edges (only the upper edge was used: tables starting above E'=0, mostly photons, were shifted; ENDF/B-VIII.1
+    Ta-181 MT17 photons at 15.5 MeV: 0.45 of the photons in 0.3-0.5 MeV, 0.12 now); interpolation laws 11-15 treated
+    as 21-25 (File 5 spectra were set to zero); threshold placeholder tables (narrower than 1e-3 of the next table)
+    give the shape of the next table between the interpolated edges instead of being stretched, with the same mean
+    energy as heatr; the two-point "patch" no longer writes on angular parameters. Changes in the groups just above
+    thresholds (NJOY2016 issues and model change).
+  - heatr, groupr and acer, Legendre expansions of angular distributions that become negative at some cosines (truncated
+    series): one rule in the three modules. The negative values are removed keeping the norm, the mean cosine and the
+    second moment of the evaluation, so the mean energy is kept. Before, ACER raised them to a small value and
+    renormalized (elastic recoil energy of the ACE file up to 2 to 4 times that of the evaluation for U-238 at 30 MeV, N-14
+    and O-16 at 150 MeV), GROUPR gave negative elements with narrow groups, and HEATR used them in the damage. Heating
+    numbers do not change; most files have no such data or negligible ones (NJOY2016 issue).
+  - groupr, interpolation laws 3-5 between the incident energies of spectrum tables: unit base instead of Cartesian, as
+    HEATR (one reaction in the four neutron libraries: FENDL-3.2d Co-59 MF5 MT16) (NJOY2016 issue).
+  - acer, threshold placeholder tables of the secondary-energy spectra (0 to 1e-5 eV or 0 to 1 eV at the threshold;
+    File 5, 6 and 15): the ACE table placed there now has the shape of the next table, compressed into the range of the
+    placeholder. Transport codes stretch the placeholder over the interpolated range, and its arbitrary shape was
+    sampled in the first interval above every threshold (mean photon energy there 0.62 to 1.27 times that of the
+    evaluation in five cases; equal now). Same rule as GROUPR and same mean energy as HEATR. Cross sections, heating
+    numbers and particle heating do not change; the ACE files are 0 to 4 % longer. The 3D plots of ACER do not use
+    these tables to set their scales (model change).
+  - groupr anased and hnab: the heterogeneity parameter beta of the flux calculator was overwritten when a Watt or
+    Madland-Nix fission spectrum of File 5 was processed (undeclared local name), and the flux of the next
+    temperature was computed with that value (ENDF/B-V U-235: flux of the second temperature -3.6e133). beta is now
+    local in both routines. No such spectra in the present libraries (NJOY2016 issue).
+  - groupr, acer and heatr, latent issues of rarely used data paths (NJOY2016 issues), each confirmed with a test
+    that fails in NJOY2016.80: level energies of MF12 LO=2 cascades taken as QM - QI (a level without its own
+    section had the energy -QI, right only for inelastic scattering); MF12 LO=2 lists longer than one page (crash or
+    lost transitions); discrete lines of centre-of-mass File 6 tables (groupr dropped them when the table also has
+    a continuum; groupr and heatr took the Legendre coefficients one place too far); tabulated angular distributions
+    LANG=11-15 normalized as f0 b / int b dmu (groupr, heatr); File 6 LAW=7 converted to Legendre coefficients with
+    an 8-point Gauss rule on each cosine interval (one rule over (-1,1) before: errors of 2-5 % in P2-P4; JEFF-4.0
+    Be-9 MT875-890 rows change by up to 0.05); sqrt(E) extension of the lowest delayed-neutron bin only for one
+    histogram region from zero; two-point patch of groupr only for a continuum without lines (isotropic, range
+    aprime E/(A+1)^2, no reversal of falling tables); acer: MT18 spectra extended above 10 MeV without the 1e-6 f
+    left at zeros or NaN (ENDF/B-VIII.1 U-235, tests 24 and 82), Watt interpolation tables, heating per collision
+    divided by the complete total, MF10 sections with several interpolation regions, array limits (MT875-890
+    cascades, thresholds, Madland-Nix points). Only the MT18 extension and LAW=7 change results of the present
+    libraries.
+  - groupr ll2lab, thinning of File 6 LAW=7 tables converted to Legendre coefficients: the chord used to decide whether a
+    secondary-energy point can be removed had its weights swapped, so the steps of histogram tables were removed (JEFF-4.0
+    Be-9 MT875-890: up to 0.033 of a row between final groups), and removed points were not checked again. The chord is now
+    right, every removed point is checked against the new chord and the tolerance is 0.1 % (NJOY2016 issue).
+  - Tests 24 and 82: reference tapes updated (MT18 spectra above 10 MeV).
+  - acer, photonuclear ACE files: the mean energy of File 6 LAW=1 tables with discrete lines (lines summed as lines;
+    before: zero or negative, JEFF-4.0/TENDL capture photons) and of narrow tables (continuum from its first point;
+    before: half the energy); two-body energies (LAW=2, LAW=4) subtracted from the heating instead of added (H-2 heating
+    5 times too high); capture in File 6 without recoil counted once; MF3 MT201-207 no longer summed into the total;
+    File 6 LAW=3 processed (ACE law 33, isotropic) instead of stopping (NJOY2016 issues; LAW=3 is new).
+  - acer, photonuclear ACE files: File 6 LAW=6 (n-body phase space, ACE law 66) is defined for a projectile with mass
+    and is not valid for incident photons: ACER now stops with a message giving the MT and the product (before, the
+    law reached the ACE writer without a branch in acephn).
+  - groupr, File 6 photon tables given in the centre of mass (LCT=2): they were used as laboratory tables (no Doppler
+    broadening, lines with P0 only). They are now converted to the laboratory relativistically: the continuum at each
+    incident energy of the file, each discrete line as its Doppler box gamma E0 (1 -+ beta) with all its Legendre
+    moments; lines given in the laboratory also carry all their moments. Synthetic test (O-17 MT16 photons at 20 MeV,
+    1236 fine groups): 0.32 of a group off before, 1e-4 now. Also: getgfl (MF14) passed an uninitialized system flag to
+    getco (Legendre coefficients integrated numerically or a stop, depending on the stack); getsed keeps the table
+    search pointers from one final group to the next (ENDF/B-VIII.1 U-235 fission matrix 6.6 times faster).
+  - groupr cm2lab and f6ddx (centre-of-mass tables converted to the laboratory): the upper point of the last panel was
+    never written, so the area of the last interval was missing (FENDL-3.2d Fe-56 MT16 at 140 MeV 1.43 % of the table);
+    f6ddx took an energy within 5e-6 of the next tabulated point in the following interval, where the value was
+    extrapolated (JENDL-5 Pu-240 primary capture lines given as narrow triangles: 1.2-1.9 times the exact laboratory
+    density). With the kinks of both edges of the Doppler window as panel ends, the largest row error of 39 materials of
+    four libraries fell from 6.0e-3 to 1.0e-3 (neutrons) and 7.2e-3 to 2.0e-3 (photons).
+  - groupr speed (results unchanged or within 1e-4 of a row): Legendre recurrences in line in getdis; each File 5/15
+    table integrated once (cumulative integrals); crossings of the final group bounds computed once per pair of File 6
+    tables; Simpson's rule in the photon panels of File 6 except the panel that starts at a cut (6 Lobatto points
+    there): against 10 points in every panel and cuts four times denser the largest row error is unchanged, the photon
+    matrices are 25 % faster.
+  - endf gral and terp1, interpolation laws 3-5: the integral of a table interval used a series up to |z| = 0.1 (errors
+    up to 4.3e-5), now only up to 1e-3; laws 4 and 5 with a zero end point or a change of sign, where ln(y) is not
+    defined, gave 0 or NaN: the interval is now taken as linear in x. Only real case found: JEFF-4.0 Pd-105 MT102 above
+    30 MeV.
+  - groupr displa and gaminr dspla, ends of the matrix rows: the final groups at both ends of a row were removed below a
+    fixed 1e-9 b, so rows near the thresholds lost part of their sum or were not written (FENDL-3.2d O-16 MT22: 0.75 of
+    the MF3 value at threshold; 38 rows of Bi-209 missing). Now removed only below min(1e-9 b, 1e-6 of the row) (1e-12
+    for P0 only), rows below 1e-12 b not written; gaminr always divides by the flux. Row sums equal MF3 within 5.6e-6.
+  - heatr, groupr and acer, threshold placeholder tables given also above the threshold (TALYS-based files always: 77
+    of 192 FENDL-3.2d, 232 ENDF/B-VIII.1, 523 JEFF-4.0 and 91 JENDL-5 files): the products had no energy between the
+    placeholders, where the cross section is not zero. One rule in the three modules: the placeholders take the energy
+    of the kinematic threshold -QI(A+1)/A and the spectra are interpolated by unit base from there to the first table
+    with content (not for MT5 nor Q >= 0; tables with lines are data). FENDL-3.2d MT301 (kkerma=3) C-13 -13 % at
+    16 MeV, Ne-20 -6.3 %, O-18 -4.7 %, P-31 -4.3 %.
+  - heatr getsix, File 6 photons given in the centre of mass (LCT=2, or LCT=3): they entered the energy balance with
+    their centre-of-mass mean energy; now with the laboratory mean energy gamma (<E'> + beta <E' mu'>), with a message.
+    All such tables of the four libraries are isotropic: FENDL-3.2d MT301 at most -0.009 %.
+  - heatr, Kalbach systematics (LANG=2) between the incident energies of a table: the slope a was computed with the
+    energy of each table, now at the incident energy (ENDF-102 a = a(Ea, Eb,cm)): FENDL-3.2d N-15 MT5 He-3 mean energy
+    -0.32 % at 130 MeV corrected, MT301 at most +0.16 %. The slope given in the file (NA=2) was ignored by heatr (always
+    computed; no file of the present libraries has it): now used, as GROUPR and ACER do.
+  - Tests 56, 57, 58, 64 and 78: reference tapes updated (photonuclear heating and mean energies).
+  - Tests 08, 13, 14, 19, 24, 28, 35-42, 55, 63, 71, 75, 82 and 87: reference tapes updated (ACER spectrum tables at
+    the thresholds and 3D plots).
+  - Tests 30, 36 and 47: reference tapes updated (30: H-1 capture photon; 36: Sn-119 File 5 tables linearized, the
+    DLW block grows from 3768 to 13110 words; 47: Pu-239 MF6 MT16, 17, 91 matrices).
+  - Tests 01, 07, 08, 13, 19, 21, 24, 26, 72 and 79: reference tapes updated (levels at every energy; tests 21 and
+    26 also MT5 without residuals; test 24 also the capture photons; up to 3.5e-2, test 79 damage at its onset;
+    test 19, Pu-241, also the photons lumped in MT3: MT318 -4 to -5 %, MT402 -55 to -100 % above 0.1 MeV).
+  - Tests 02, 11, 15, 17 and 47: reference tapes updated (GROUPR: centre-of-mass conversion, cumulative integrals
+    of the File 5 spectra and the integrals with the law 4, ends of the matrix rows).
+  - Tests 21, 24, 26, 35-41, 55, 63, 71, 72, 75, 79, 82, 87 and 90: reference tapes updated (HEATR and ACER, threshold
+    placeholders above the threshold; 21, 24, 26, 72 and 90 also HEATR File 6 photons in the centre of mass).
+
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
 cross section at the panel ends (NJOY2016 issue).

@@ -44709,6 +44709,8 @@ newpath
  0.000 0.000 0.000 setrgbcolor
    410.48   169.26 moveto
    410.48   169.26 lineto
+   410.48   169.26 lineto
+   410.48   169.26 lineto
    229.58   170.15 lineto
    229.58   170.15 lineto
    410.48   169.26 lineto
@@ -49536,6 +49538,12 @@ stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
    406.85   175.56 moveto
+   406.85   175.56 lineto
+   406.85   175.56 lineto
+   406.85   175.56 lineto
+   406.85   175.56 lineto
+   406.85   175.56 lineto
+   406.85   175.56 lineto
    406.85   175.56 lineto
    226.19   176.82 lineto
    226.19   176.82 lineto
@@ -54430,6 +54438,10 @@ stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
    414.93   161.56 moveto
+   414.93   161.56 lineto
+   414.93   161.56 lineto
+   414.93   161.56 lineto
+   414.93   161.56 lineto
    414.93   161.56 lineto
    233.73   162.01 lineto
    233.73   162.01 lineto

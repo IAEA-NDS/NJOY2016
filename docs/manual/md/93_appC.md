@@ -405,18 +405,24 @@ This appendix reproduces the input instructions written as comments at the begin
              partial kerma for reaction mt is mt+300
              and may not be properly defined unless
              a gamma file for mt is on endf tape.
+             (mt+300 above 447 is a heating too, e.g. 455
+             for mt155; values above 999 are not allowed:
+             mt700-849 are in 403-407, mt875-891 in 316)
+             (DLA, IAEA, 19 Dec 2026)
              special values allowed--
                303   non-elastic (all but mt2)
                304   inelastic (mt51 thru 91)
+               316   (n,2n), also given by levels mt875-891
                318   fission (mt18 or mt19, 20, 21, 38)
-               401   disappearance (mt102 thru 120)
+               401   disappearance (mt102 thru 120, 155,
+                     182, 191-193, 197)
                442   total photon ev-barns
                443   total kinematic kerma (high limit)
              damage energy production values--
                444   total
                445   elastic (mt2)
                446   inelastic (mt51 thru 91)
-               447   disappearance (mt102 thru 120)
+               447   disappearance (as 401)
           cards 4 and 5 for nqa gt 0 only
  card 4
     mta      mt numbers for users q values
@@ -524,7 +530,7 @@ This appendix reproduces the input instructions written as comments at the begin
             mf6 cm emission spectra at low energies and for
             histogram delayed neutron spectra at low energies.
  card3
-    title   run label (up to 80 characters delimited by quotes,
+    title   run label (up to 66 characters delimited by quotes,
             ended with /)  (default=blank)
  card4
     temp    temperatures in kelvin
@@ -552,8 +558,8 @@ This appendix reproduces the input instructions written as comments at the begin
     ninwt   tape unit for new flux parameters (default=0)
             note: weighting flux file is always written binary
     jsigz   index of reference sigma zero in sigz array
-            (default=0)
-    alpha2   alpha for admixed moderator (def=o=none)
+            (default=1)
+    alpha2   alpha for admixed moderator (def=0=none)
     sam      admixed moderator xsec in barns per absorber
              atom (def=0=none)
     beta     heterogeneity parameter (def=0=none)
@@ -1589,7 +1595,7 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
                8   read type 2 ace files to print or edit
                 set iopt negative for mcnpx format
     iprint   print control (0 min, 1 max, default=1)
-    itype    ace output type (1, 2, or 3, default=1)
+    itype    ace output type (1 or 2, default=1)
     suff     id suffix for zaid (default=.00)
     nxtra    number of iz,aw pairs to read in (default=0)
     izaopt   the zaid option
@@ -1663,14 +1669,14 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
  card 8
     matd     material to be processed
     tempd    temperature desired (kelvin) (default=300)
-    tname    thermal zaid name ( 6 char max, def=za)
+    tname    thermal zaid name ( 6 char max, no default: give it)
     nza      number of moderator component za values (default=3, max=16)
  card 8a
     iza      moderator component za values (up to a maximum of 16 values,
              must be terminated by /)
  card 9
     mti      mt for thermal incoherent data
-    nbint    number of bins for incoherent scattering
+    nbint    number of bins for incoherent scattering (default=16)
     mte      mt for thermal elastic data
     ielas    0/1/2=coherent elastic/incoherent elastic/mixed elastic
     nmix     number of atom types in mixed moderator
@@ -1699,7 +1705,7 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
  card 11
     matd     material to be processed
 
-   --- print or edit existing files (iopt=7-9) ---
+   --- print or edit existing files (iopt=7-8) ---
 
     No additional input cards are required.  Mount the old
     ace tape on "npend".  The code can modify zaid, hk,

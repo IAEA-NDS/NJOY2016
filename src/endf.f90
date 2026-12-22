@@ -13,7 +13,11 @@ module endf
    public terp1,terpa,intega
    public gety1,gety2
    public gral
+   ! integral of a tabulated angular distribution (DLA, IAEA, 20 Dec 2026)
+   public tabmu
    public a11
+   ! threshold placeholders of the spectra (DLA, IAEA, 21 Dec 2026)
+   public mrkchn
 
    !--Public variables
    integer,public::npage=306
@@ -1613,8 +1617,12 @@ contains
    if (i.eq.1.or.y2.eq.y1.or.x.eq.x1) then
       y=y1
 
-   !--y is linear in x
-   else if (i.eq.2) then
+   !--y is linear in x.  also for the ln(y) laws 4 and 5 when an end
+   !--point is zero or y changes sign: ln(y) is not defined there
+   !--(it gave zero, or nan for i=4 with y1=0)
+   !--(DLA, IAEA, 21 Dec 2026)
+   else if (i.eq.2.or.((i.eq.4.or.i.eq.5).and.&
+     min(y1,y2).le.zero.and.max(y1,y2).ge.zero)) then
       y=y1+(x-x1)*(y2-y1)/(x2-x1)
 
    !--y is linear in ln(x)
@@ -1627,11 +1635,7 @@ contains
 
    !--ln(y) is linear in ln(x)
    else if (i.eq.5) then
-      if (y1.eq.zero) then
-         y=y1
-      else
-         y=y1*exp(log(x/x1)*log(y2/y1)/log(x2/x1))
-      endif
+      y=y1*exp(log(x/x1)*log(y2/y1)/log(x2/x1))
 
    !--coulomb penetrability law (charged particles only)
    else if (i.eq.6) then
@@ -1830,8 +1834,13 @@ contains
    real(kr)::xl,yl,xh,yh,x1,x2
    integer::int
    ! internals
+   integer::law
    real(kr)::a,b,z
-   real(kr),parameter::break=0.1e0_kr
+   ! limit between the series and the closed expressions of laws 3-5.
+   ! the series of laws 4 and 5 end at z**2/6: with 0.1 (lanl) errors
+   ! up to 4e-5; with 1e-3 both are better than 1e-9
+   ! (DLA, IAEA, 21 Dec 2026)
+   real(kr),parameter::break=1.e-3_kr
    real(kr),parameter::zero=0
    real(kr),parameter::one=1
 
@@ -1842,18 +1851,25 @@ contains
    !--process according to interpolation scheme.
    if (x2.lt.x1) call error('gral','x2 lt x1.',' ')
 
+   !--ln(y) laws with a zero end point or a change of sign: linear
+   !--in x in that interval, as in terp1 (nan with a zero before)
+   !--(DLA, IAEA, 21 Dec 2026)
+   law=int
+   if ((int.eq.4.or.int.eq.5).and.&
+     min(yl,yh).le.zero.and.max(yl,yh).ge.zero) law=2
+
    !--y is constant
-   if (int.eq.1) then
+   if (law.eq.1) then
       gral=(x2-x1)*yl
 
    !--y is linear in x.
-   else if (int.eq.2) then
+   else if (law.eq.2) then
       b=(yh-yl)/(xh-xl)
       a=yl-b*xl
       gral=(x2-x1)*(a+b*(x2+x1)/2)
 
    !--y is linear in ln(x)
-   else if (int.eq.3) then
+   else if (law.eq.3) then
       if ((xl.le.zero).or.(xh.le.zero)) then
          ! default to linear-linear
          b=(yh-yl)/(xh-xl)
@@ -1872,7 +1888,7 @@ contains
       endif
 
    !--ln(y) linear in x.
-   else if (int.eq.4) then
+   else if (law.eq.4) then
       if ((yl.lt.zero).or.(yh.lt.zero)) then
          ! default to linear-linear
          b=(yh-yl)/(xh-xl)
@@ -1890,7 +1906,7 @@ contains
       endif
 
    !--ln(y) is linear in ln(x).
-   else if (int.eq.5) then
+   else if (law.eq.5) then
       if ((xl.le.zero).or.(xh.le.zero)) then
          ! default to ln(y) linear in x
          if ((yl.lt.zero).or.(yh.lt.zero)) then
@@ -1938,6 +1954,27 @@ contains
    endif
    return
    end function gral
+
+   real(kr) function tabmu(c,n,int)
+   !--------------------------------------------------------------------
+   ! Integral over the cosine of a tabulated distribution given as n
+   ! pairs c = (mu1,f1, mu2,f2, ...) with the ENDF interpolation law
+   ! int (analytic, gral).  Used to normalize the LANG=11-15 tables of
+   ! File 6 (DLA, IAEA, 20 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,int
+   real(kr)::c(*)
+   ! internals
+   integer::i
+
+   tabmu=0
+   do i=1,n-1
+      if (c(2*i+1).gt.c(2*i-1)) tabmu=tabmu+gral(c(2*i-1),c(2*i),&
+        c(2*i+1),c(2*i+2),c(2*i-1),c(2*i+1),int)
+   enddo
+   return
+   end function tabmu
 
    subroutine gety1(x,xnext,idis,y1,itape,a)
    !--------------------------------------------------------------------
@@ -2146,5 +2183,72 @@ contains
    xnext=xbig
    return
    end subroutine gety2
+
+   subroutine mrkchn(ne,en,wd,sl,e0,thr,i1,i2,es,lch)
+   !--------------------------------------------------------------------
+   ! Threshold placeholders of a table of spectra, one rule for heatr,
+   ! groupr and acer.  Many evaluations give a table without content
+   ! (0 to 1e-5 eV, 0 to 1 eV ...) not only at the threshold, where the
+   ! cross section is zero, but also at the next incident energies,
+   ! where it is not: the particles had no energy up to the last of
+   ! them.  Only the threshold is a real point, with the products at
+   ! rest in the centre of mass: the spectra are interpolated from it
+   ! to the first table with content (unit base: the range of
+   ! secondary energies grows with the energy available).
+   !  en(ne)  incident energies of the tables
+   !  wd(ne)  range of secondary energies of the continuum of each
+   !          table, <0 without continuum
+   !  sl(ne)  intensity of the discrete lines of each table: a table
+   !          with lines (> thr) is not a placeholder
+   !  e0      threshold -Q (A+1)/A; <=0 when there is none (Q>=0) or it
+   !          is not known (mt5): nothing is done
+   !  thr     a placeholder has a range < thr times that of the first
+   !          table with content
+   !  es      energy of the threshold: e0, not below the first
+   !          placeholder of the evaluation
+   !  i1,i2   placeholders from the threshold (i1) to the last one
+   !          before the table with content (i2+1); i2=0, none
+   !  lch     true when the energy of some of them is not es
+   ! (DLA, IAEA, 21 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::ne,i1,i2
+   real(kr)::en(ne),wd(ne),sl(ne),e0,thr,es
+   logical::lch
+   ! internals
+   integer::i,j,ib
+   real(kr),parameter::tol=1.e-5_kr
+   real(kr),parameter::zero=0
+
+   i1=0
+   i2=0
+   es=0
+   lch=.false.
+   if (e0.le.zero) return
+   j=0
+   do i=2,ne
+      if (wd(i).gt.zero.and.wd(i-1).ge.zero.and.&
+        wd(i-1).lt.thr*wd(i).and.sl(i-1).le.thr) then
+         j=i
+         exit
+      endif
+   enddo
+   if (j.eq.0) return
+   ib=j-1
+   do while (ib.gt.1)
+      if (wd(ib-1).lt.zero.or.wd(ib-1).ge.thr*wd(j).or.&
+        sl(ib-1).gt.thr) exit
+      ib=ib-1
+   enddo
+   es=max(e0,en(ib))
+   if (es.ge.en(j)*(1-tol)) return
+   i1=ib
+   do i=ib,j-1
+      if (en(i).le.es*(1+tol)) i1=i
+   enddo
+   i2=j-1
+   lch=i2.gt.i1.or.en(i1).lt.es*(1-tol)
+   return
+   end subroutine mrkchn
 
 end module endf

@@ -1148,7 +1148,9 @@ contains
    integer::i,ig2,igt,max,il
    real(kr)::result(20)
    character(10)::field(20)
-   real(kr),parameter::small=1.e-9_kr
+   ! rows with all values below small are not written: 1e-12 b, as in
+   ! groupr (it was 1e-9) (DLA, IAEA, 21 Dec 2026)
+   real(kr),parameter::small=1.e-12_kr
    real(kr),parameter::zero=0
 
    !--write appropriate heading.
@@ -1191,7 +1193,10 @@ contains
    if (mfd.eq.23) then
       do i=2,ng2
          result(i-1)=0
-         if (ans(1,1,1).ne.zero.and.abs(ans(1,1,i)).ge.small) then
+         ! small was compared with the integral not divided by the flux,
+         ! and that integral was written for the values below it
+         ! (DLA, IAEA, 21 Dec 2026)
+         if (ans(1,1,1).ne.zero) then
             result(i-1)=ans(1,1,i)/ans(1,1,1)
             ans(1,1,i)=result(i-1)
             if (ans(1,1,i).ge.small) igzero=1
