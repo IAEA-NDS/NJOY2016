@@ -9,7 +9,9 @@ GASPR adds the gas production cross sections MT203–207 (p, d, t, ³He, α) to 
 - **LR=1 levels.** For MT51–91 with LR=1 the light particles of the File 6 subsections are counted; a particle given in several subsections is summed.
 - **MF6/MT5.** The total p, d, t, ³He and α yields of all products are formed on the union energy grid, with the charge and nucleon balances (Section 14.3).
 - **MF6/MT18.** Light charged particles given in MF6 of MT18 are counted, with a message (only FENDL-3.2 U-235 and U-238 have them).
-- **Storage.** Allocatable yield arrays with bound checks.
+- **Charged-particle levels with a break-up flag.** MT600–849 with LR (1, 22–36) are used instead of the sums MT103–107 (JENDL-5 C-11: proton production 12 times larger at 10.5 MeV).
+- **Yields of File 6.** Each yield is evaluated with its interpolation law at the energies of MT1, also in the sums of tables; a yield table that ends with a non-zero value gives a step to zero, with a message (FENDL-3.2d Re-187 MT204 above 180 MeV). The output keeps the MT1 grid of the input tape.
+- **Storage.** Allocatable yield arrays with bound checks; the MF6/MT5 yields are read with bound checks; the dictionary counts the header records of MT203–207.
 
 ## 14.2 Input
 

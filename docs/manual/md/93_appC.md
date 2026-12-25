@@ -275,8 +275,7 @@ This appendix reproduces the input instructions written as comments at the begin
  card 2
     matd     material to be processed
     npk      number of partial kermas desired (default=0)
-             (at most 10 with the kinematic limits: iprint=2
-             or kkerma=1,2; 34 otherwise)
+             (at most 10)
     nqa      number of user q values (default=0)
     ntemp    number of temperatures to process
              (default=0, meaning all on pendf)
@@ -399,6 +398,40 @@ This appendix reproduces the input instructions written as comments at the begin
                - Old krecoil values: 2 -> mtrec=5,
                  1 -> mtrec=6999, 3 -> mtrec=1999 (but mt102
                  is now included in these ranges).
+    tolgr    common grid of the output tape (default=0)
+             (DLA, IAEA, 23 Dec 2026)
+             = 0 : the output tape keeps the grid of the input
+                   pendf tape (as before)
+             > 0 : fractional tolerance, at most 0.1 (0.005 in
+                   the inputs of the IAEA libraries).  heatr
+                   adds to the grid of each temperature the
+                   nodes needed for the heating mt301, the
+                   kinematic limit mt443 and the damage mt444
+                   to be linearly interpolable within tolgr,
+                   also as heating per collision (section /
+                   total, the form of the ace files), and for
+                   the quantities that acer tabulates on the
+                   same grid: the photon production and the
+                   production and heating of p, d, t, he3 and
+                   alpha.  The other sections of heatr (the
+                   partial kermas, mt442, mt445-447) are not
+                   tested; all are computed at every node.
+                   Candidates: the energies of the evaluation
+                   that are not in the grid, the two sides of
+                   the discontinuities of its tables, the
+                   onsets of the damage, and points dividing
+                   the intervals wider than 1 %; only the
+                   candidates needed are kept.  Every section
+                   of mf3, mf10 and mf13 of the temperature
+                   (the files reconr puts on its grid) is
+                   written on the common grid (the points of
+                   the input tape are kept; its sections get
+                   the new nodes by linear interpolation) and
+                   the dictionary is corrected.  Every value
+                   of the sections of heatr is computed at
+                   its node.  Run heatr after
+                   reconr and broadr and before gaspr, purr,
+                   acer and groupr.
  card 3      for npk gt 0 only
     mtk      mt numbers for partial kermas desired
              total (mt301) will be provided automatically.
