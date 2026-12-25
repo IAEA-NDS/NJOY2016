@@ -4,6 +4,15 @@ module gaspm
    implicit none
    private
    public gaspr
+   ! yield tables that are sums of other tables (mf6/mt5 totals, a
+   ! particle given in several subsections): location of the sum in
+   ! six, and its components (location in six, coefficient).  At the
+   ! mt1 points every component is interpolated with its own law.
+   ! (DLA, IAEA, 22 Dec 2026)
+   integer,parameter::nsmx=1000,ncsmx=20000
+   integer::nsum=0,ncomp=0
+   integer::sumk(nsmx),sum0(nsmx),sumn(nsmx),cmpk(ncsmx)
+   real(kr)::cmpc(ncsmx)
 contains
 
    subroutine gaspr
@@ -77,6 +86,24 @@ contains
    !       B-8 (beta+, 0.77 s) -> 2a;
    !       Li-9 (beta-, 0.18 s) -> 50.8% n+2a  (1.016 a/decay)
    !
+   ! Revision of 22 Dec 2026 (DLA, IAEA):
+   !    - levels mt600-849 of a family with a break-up flag (lr=1 or
+   !      22-36) are used instead of mt103-107 (idec 0-2); before,
+   !      levels were always skipped (NJOY2016.80 the same)
+   !    - directory: NC of mt203-207 counts the 3 header records
+   !    - a File 6 yield table that ends (starts) with a non-zero yield
+   !      inside the range of the other tables summed with it: step to
+   !      zero in the sum (was a ramp to the next point), message
+   !    - no repeated energy at the gas threshold when the threshold is
+   !      a rounding unit below the first mt1 point
+   !    - mf6/mt5 yields read directly into the yield storage (the
+   !      10000-word work array overflowed with long tables); message
+   !      for yield tables with interpolation laws other than lin-lin
+   !    - every yield is used with its own interpolation law at the
+   !      mt1 points, also in the sums of several yield tables (mf6/mt5
+   !      totals, a particle in several subsections), which were
+   !      interpolated lin-lin between the points of their union grid
+   !
    ! (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com)
    !-------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso,nsyse
@@ -93,7 +120,7 @@ contains
    integer::mpmin,mpmax,mdmin,mdmax,mtmin,mtmax,m3min,m3max,m4min,m4max
    integer::maxg
    real(kr)::time,za,awr,zain,thrg,en,enext,y
-   real(kr)::y203,y204,y205,y206,y207,yyy,xnext
+   real(kr)::y203,y204,y205,y206,y207,yyy
    real(kr)::a(10000)
    real(kr)::b(6)
    real(kr),dimension(:),allocatable::egas
@@ -118,6 +145,11 @@ contains
    integer::mt5opt,np5,pz5(np5mx),pl5(np5mx),ios
    ! decay option and acer-equivalent mode (IAEA, Oct 2026)
    integer::idec,nm4,mt4(2000),fam(5),lmf6
+   ! levels with break-up flags, messages (DLA, IAEA, 22 Dec 2026)
+   integer::famlr(5),ifam,imsg
+   integer::lofam(5),hifam(5)
+   integer,parameter::izfam(5)=(/1001,1002,1003,2003,2004/)
+   real(kr),parameter::small=1.e-10_kr
    character(len=60)::strng
    character(len=160)::line
    real(kr)::dyr(5)
@@ -230,6 +262,8 @@ contains
    enddo
    if (iverf.ne.4) nx=n2h
    nw=nx
+   if (6*nx.gt.size(a)) call error('gaspr',&
+     'endf dictionary too long for the work array',' ')
    call dictio(nendf,0,0,a(1),nb,nw)
    mf6mt5=0
    mf6m18=0
@@ -294,6 +328,8 @@ contains
    l205=0
    l206=0
    l207=0
+   nsum=0
+   ncomp=0
    if (mf6mt5.ne.0) then
       write(nsyso,'(/'' mf6,mt5 found'')')
       mfd=6
@@ -309,30 +345,32 @@ contains
       l207=0
       np5=0
       do ik=1,nk
-         call tab1io(nendf,0,0,a(1),nb,nw)
+         ! the yield is read directly into six: a(10000) overflowed
+         ! with long yield tables (DLA, IAEA, 22 Dec 2026)
+         if (lsix+2*npage+1000.gt.nsixmx)&
+           call error('gaspr','storage for mf6/mt5 yields exceeded',&
+             'increase nsixmx')
+         call tab1io(nendf,0,0,six(lsix),nb,nw)
          izap=nint(c1h)
          law=l2h
-         ll=1+nw
+         ll=lsix+nw
          do while (nb.ne.0)
-            call moreio(nendf,0,0,a(ll),nb,nw)
+            if (ll+npage.gt.nsixmx)&
+              call error('gaspr','storage for mf6/mt5 yields exceeded',&
+                'increase nsixmx')
+            call moreio(nendf,0,0,six(ll),nb,nw)
             ll=ll+nw
          enddo
-         nw=ll-1
+         nw=ll-lsix
          ! keep the yields of all products except photons and
          ! electrons (balance check and residual decay) (DLA, IAEA)
          if (izap.gt.0.and.izap.ne.11) then
-            if (lsix+nw.gt.nsixmx)&
-              call error('gaspr','storage for mf6/mt5 yields exceeded',&
-                'increase nsixmx')
             if (np5.ge.np5mx)&
               call error('gaspr','too many mf6/mt5 products',&
                 'increase np5mx')
             np5=np5+1
             pz5(np5)=izap
             pl5(np5)=lsix
-            do i=1,nw
-               six(lsix+i-1)=a(i)
-            enddo
             lsix=lsix+nw
          endif
          if (law.eq.6) then
@@ -424,6 +462,51 @@ contains
       endif
    enddo
 
+   !--families of levels mt600-849 with a break-up flag (lr=1 or 22-36):
+   !--their levels are used instead of mt103-107 (DLA, IAEA, 22 Dec 2026)
+   lofam(1)=mpmin
+   hifam(1)=mpmax
+   lofam(2)=mdmin
+   hifam(2)=mdmax
+   lofam(3)=mtmin
+   hifam(3)=mtmax
+   lofam(4)=m3min
+   hifam(4)=m3max
+   lofam(5)=m4min
+   hifam(5)=m4max
+   famlr=0
+   if (idec.le.2) then
+      call repoz(nscr1)
+      call tofend(nscr1,0,0,a(1))
+      call tofend(nscr1,0,0,a(1))
+      idone=0
+      do while (idone.eq.0)
+         call contio(nscr1,0,0,a(1),nb,nw)
+         if (mth.eq.0.or.mth.gt.m4max) then
+            idone=1
+         else
+            ifam=0
+            do i=1,5
+               if (mth.ge.lofam(i).and.mth.le.hifam(i)) ifam=i
+            enddo
+            if (ifam.gt.0) then
+               en=0
+               call gety1(en,enext,idis,y,nscr1,a(1))
+               lr=l2h
+               if (lr.eq.1.or.(lr.ge.22.and.lr.le.36)) famlr(ifam)=1
+            endif
+            call tosend(nscr1,0,0,a(1))
+         endif
+      enddo
+      if (itemp.eq.1) then
+         do i=1,5
+            if (famlr(i).eq.1) write(nsyso,'(/'' levels mt'',i3,''-'',&
+              &i3,'' with break-up flags (lr): used instead of mt'',i3)')&
+              lofam(i),hifam(i),102+i
+         enddo
+      endif
+   endif
+
    !--check the reactions in file 3 for gas threshold
    call repoz(nscr1)
    call tofend(nscr1,0,0,a(1))
@@ -466,7 +549,7 @@ contains
    ! checked; mt19-21 and mt38 are partials of mt18) (DLA, IAEA, Oct 2026)
    if (mth.eq.18.and.mf6m18.eq.1) then
       call gas6y(nendf,matd,mth,six,lsix5,nsixmx,&
-        k203,k204,k205,k206,k207)
+        k203,k204,k205,k206,k207,0)
       if (k203+k204+k205+k206+k207.gt.0) then
          if (enext.lt.thrg) thrg=enext
       endif
@@ -527,12 +610,16 @@ contains
    if (mth.eq.105) izr=izr-1003
    if (mth.eq.106) izr=izr-2003
    if (mth.eq.107) izr=izr-2004
-   !--always skip levels for mt103-107
-   if (mth.ge.mpmin.and.mth.le.mpmax) go to 245
-   if (mth.ge.mdmin.and.mth.le.mdmax) go to 245
-   if (mth.ge.mtmin.and.mth.le.mtmax) go to 245
-   if (mth.ge.m3min.and.mth.le.m3max) go to 245
-   if (mth.ge.m4min.and.mth.le.m4max) go to 245
+   !--always skip levels for mt103-107, except the levels of a family
+   !--with break-up flags (DLA, IAEA, 22 Dec 2026)
+   ifam=0
+   do i=1,5
+      if (mth.ge.lofam(i).and.mth.le.hifam(i)) ifam=i
+   enddo
+   if (ifam.gt.0) then
+      if (famlr(ifam).eq.0) go to 245
+      izg=1
+   endif
    if (mth.eq.108) izr=izr-4008
    if (mth.eq.109) izr=izr-6012
    if (mth.eq.111) izr=izr-2002
@@ -639,6 +726,17 @@ contains
       egas(i)=en
    enddo
    ngas=i
+   ! a gas threshold taken from a partial section can be a rounding
+   ! unit below the first mt1 point: both were written, equal on the
+   ! tape (DLA, IAEA, 22 Dec 2026)
+   if (ngas.ge.2) then
+      if (egas(2)-egas(1).le.small*egas(2)) then
+         do i=2,ngas-1
+            egas(i)=egas(i+1)
+         enddo
+         ngas=ngas-1
+      endif
+   endif
    if (itemp.eq.1) write(nsyso,'(/'' found'',i6,'' points'')') ngas
    call tosend(nscr1,0,0,a(1))
    if (itemp.eq.1) write(nsyso,&
@@ -650,6 +748,10 @@ contains
       enddo
    enddo
    has16=0
+   ! messages on the yield tables for the first temperature only
+   ! (DLA, IAEA, 22 Dec 2026)
+   imsg=0
+   if (itemp.eq.1) imsg=1
 
    !--loop over other reactions and
    !--sum up gas production values
@@ -685,7 +787,7 @@ contains
       else if (lmf6.eq.1) then
          ! particles tabulated in file 6
          call gas6y(nendf,matd,mth,six,lsix5,nsixmx,&
-           k203,k204,k205,k206,k207)
+           k203,k204,k205,k206,k207,imsg)
          if (k203.gt.0) y203=111
          if (k204.gt.0) y204=111
          if (k205.gt.0) y205=111
@@ -709,7 +811,7 @@ contains
    ! light charged particles in mf6/mt18 (DLA, IAEA, Oct 2026)
    if (mth.eq.18.and.mf6m18.eq.1) then
       call gas6y(nendf,matd,mth,six,lsix5,nsixmx,&
-        k203,k204,k205,k206,k207)
+        k203,k204,k205,k206,k207,imsg)
       if (k203+k204+k205+k206+k207.eq.0) go to 310
       en=0
       call gety1(en,enext,idis,y,nscr1,a(1))
@@ -744,12 +846,19 @@ contains
    if (mth.eq.43) go to 310
    if (mth.ge.46.and.mth.le.50) go to 310
    if (mth.ge.92.and.mth.le.101) go to 310
-   !--always skip levels for mt103-107
-   if (mth.ge.mpmin.and.mth.le.mpmax) go to 310
-   if (mth.ge.mdmin.and.mth.le.mdmax) go to 310
-   if (mth.ge.mtmin.and.mth.le.mtmax) go to 310
-   if (mth.ge.m3min.and.mth.le.m3max) go to 310
-   if (mth.ge.m4min.and.mth.le.m4max) go to 310
+   !--always skip levels for mt103-107, except the levels of a family
+   !--with break-up flags, used instead of mt103-107 (DLA, IAEA,
+   !--22 Dec 2026)
+   ifam=0
+   do i=1,5
+      if (mth.ge.lofam(i).and.mth.le.hifam(i)) ifam=i
+   enddo
+   if (ifam.gt.0) then
+      if (famlr(ifam).eq.0) go to 310
+   endif
+   if (mth.ge.103.and.mth.le.107) then
+      if (famlr(mth-102).eq.1) go to 310
+   endif
    if (mth.eq.152.or.mth.eq.153.or.mth.eq.160.or.mth.eq.161)go to 310
    en=0
    call gety1(en,enext,idis,y,nscr1,a(1))
@@ -884,7 +993,7 @@ contains
          enddo
          if (lr1.eq.1) then
             call gas6y(nendf,matd,mth,six,lsix5,nsixmx,&
-              k203,k204,k205,k206,k207)
+              k203,k204,k205,k206,k207,imsg)
             if (k203.gt.0) y203=111
             if (k204.gt.0) y204=111
             if (k205.gt.0) y205=111
@@ -1108,6 +1217,81 @@ contains
    else if (mth.ge.875.and.mth.le.891) then
       ! (n,2n) given only by levels (DLA, IAEA, Oct 2026)
       izr=izr-2
+   else if (ifam.gt.0) then
+      ! level of a family with break-up flags: the emitted particle,
+      ! the break-up particles of lr and the residual (DLA, IAEA,
+      ! 22 Dec 2026)
+      izr=izr-izfam(ifam)
+      if (ifam.eq.1) y203=1
+      if (ifam.eq.2) y204=1
+      if (ifam.eq.3) y205=1
+      if (ifam.eq.4) y206=1
+      if (ifam.eq.5) y207=1
+      if (lr.eq.22) then
+         izr=izr-2004
+         y207=y207+1
+      else if (lr.eq.23) then
+         izr=izr-6012
+         y207=y207+3
+      else if (lr.eq.24) then
+         izr=izr-2005
+         y207=y207+1
+      else if (lr.eq.25) then
+         izr=izr-2006
+         y207=y207+1
+      else if (lr.eq.28) then
+         izr=izr-1001
+         y203=y203+1
+      else if (lr.eq.29) then
+         izr=izr-4008
+         y207=y207+2
+      else if (lr.eq.30) then
+         izr=izr-4009
+         y207=y207+2
+      else if (lr.eq.32) then
+         izr=izr-1002
+         y204=y204+1
+      else if (lr.eq.33) then
+         izr=izr-1003
+         y205=y205+1
+      else if (lr.eq.34) then
+         izr=izr-2003
+         y206=y206+1
+      else if (lr.eq.35) then
+         izr=izr-5010
+         y204=y204+1
+         y207=y207+2
+      else if (lr.eq.36) then
+         izr=izr-5011
+         y205=y205+1
+         y207=y207+2
+      else if (lr.eq.1) then
+         ! all the products given in mf6 (the emitted particle too):
+         ! their yields, no residual decay
+         do ii=1,nm6
+            if (mt6(ii).eq.mth) lr1=1
+         enddo
+         if (lr1.eq.1) then
+            call gas6y(nendf,matd,mth,six,lsix5,nsixmx,&
+              k203,k204,k205,k206,k207,imsg)
+            y203=0
+            y204=0
+            y205=0
+            y206=0
+            y207=0
+            if (k203.gt.0) y203=111
+            if (k204.gt.0) y204=111
+            if (k205.gt.0) y205=111
+            if (k206.gt.0) y206=111
+            if (k207.gt.0) y207=111
+            m203=k203
+            m204=k204
+            m205=k205
+            m206=k206
+            m207=k207
+            izr=0
+         endif
+      endif
    endif
    ! light or particle-unstable residuals (not for mt5, where izr is
    ! the compound nucleus and the residuals are in mf6) (IAEA, Oct 2026)
@@ -1142,7 +1326,7 @@ contains
       if (y203.gt.hund) then
          ip=2
          ir=1
-         call terpa(yyy,egas(i),xnext,idis,six(m203),ip,ir)
+         yyy=gyld(six,m203,egas(i))
          sgas(1,i)=sgas(1,i)+yyy*y
       else
          sgas(1,i)=sgas(1,i)+y203*y
@@ -1150,7 +1334,7 @@ contains
       if (y204.gt.hund) then
          ip=2
          ir=1
-         call terpa(yyy,egas(i),xnext,idis,six(m204),ip,ir)
+         yyy=gyld(six,m204,egas(i))
          sgas(2,i)=sgas(2,i)+yyy*y
       else
          sgas(2,i)=sgas(2,i)+y204*y
@@ -1158,7 +1342,7 @@ contains
       if (y205.gt.hund) then
          ip=2
          ir=1
-         call terpa(yyy,egas(i),xnext,idis,six(m205),ip,ir)
+         yyy=gyld(six,m205,egas(i))
          sgas(3,i)=sgas(3,i)+yyy*y
       else
          sgas(3,i)=sgas(3,i)+y205*y
@@ -1166,7 +1350,7 @@ contains
       if (y206.gt.hund) then
          ip=2
          ir=1
-         call terpa(yyy,egas(i),xnext,idis,six(m206),ip,ir)
+         yyy=gyld(six,m206,egas(i))
          sgas(4,i)=sgas(4,i)+yyy*y
       else
          sgas(4,i)=sgas(4,i)+y206*y
@@ -1174,7 +1358,7 @@ contains
       if (y207.gt.hund) then
          ip=2
          ir=1
-         call terpa(yyy,egas(i),xnext,idis,six(m207),ip,ir)
+         yyy=gyld(six,m207,egas(i))
          sgas(5,i)=sgas(5,i)+yyy*y
       else
          sgas(5,i)=sgas(5,i)+y207*y
@@ -1216,7 +1400,9 @@ contains
          if (sgas(jg,i).ne.zero) idone=1
       enddo
       if (idone.eq.1) then
-         ii=ii-1
+         ! first point: the last zero (the first point if non-zero),
+         ! as written below (DLA, IAEA, 22 Dec 2026)
+         ii=max(ii-1,1)
          nsec=nsec+1
          if (jg.eq.1) n203=ngas-ii+1
          if (jg.eq.2) n204=ngas-ii+1
@@ -1240,10 +1426,15 @@ contains
    k=k+nw
    if (iverf.ne.4) nx=n2h
    do while (nb.ne.0)
+      ! guard of the work array (DLA, IAEA, 22 Dec 2026)
+      if (k+npage.gt.size(a)) call error('gaspr',&
+        'mf1 description too long for the work array',' ')
       call moreio(nscr1,0,0,a(k),nb,nw)
       k=k+nw
    enddo
    nw=nx
+   if (k+6*(nx+6).gt.size(a)) call error('gaspr',&
+     'mf1 dictionary too long for the work array',' ')
    call dictio(nscr1,0,0,a(k),nb,nw)
    nold=0
    do i=1,nx
@@ -1276,7 +1467,8 @@ contains
       a(j+2)=0
       a(j+3)=3
       a(j+4)=203
-      a(j+5)=int((n203+2)/3)
+      ! NC counts the 3 header records (DLA, IAEA, 22 Dec 2026)
+      a(j+5)=3+int((n203+2)/3)
       a(j+6)=1
       j=j+6
    endif
@@ -1285,7 +1477,8 @@ contains
       a(j+2)=0
       a(j+3)=3
       a(j+4)=204
-      a(j+5)=int((n204+2)/3)
+      ! NC counts the 3 header records (DLA, IAEA, 22 Dec 2026)
+      a(j+5)=3+int((n204+2)/3)
       a(j+6)=1
       j=j+6
    endif
@@ -1294,7 +1487,8 @@ contains
       a(j+2)=0
       a(j+3)=3
       a(j+4)=205
-      a(j+5)=int((n205+2)/3)
+      ! NC counts the 3 header records (DLA, IAEA, 22 Dec 2026)
+      a(j+5)=3+int((n205+2)/3)
       a(j+6)=1
       j=j+6
    endif
@@ -1303,7 +1497,8 @@ contains
       a(j+2)=0
       a(j+3)=3
       a(j+4)=206
-      a(j+5)=int((n206+2)/3)
+      ! NC counts the 3 header records (DLA, IAEA, 22 Dec 2026)
+      a(j+5)=3+int((n206+2)/3)
       a(j+6)=1
       j=j+6
    endif
@@ -1312,7 +1507,8 @@ contains
       a(j+2)=0
       a(j+3)=3
       a(j+4)=207
-      a(j+5)=int((n207+2)/3)
+      ! NC counts the 3 header records (DLA, IAEA, 22 Dec 2026)
+      a(j+5)=3+int((n207+2)/3)
       a(j+6)=1
       j=j+6
    endif
@@ -1462,21 +1658,26 @@ contains
    return
    end subroutine gaspr
 
-   subroutine gas6y(nendf,matd,mt,six,l0,nmax,k203,k204,k205,k206,k207)
+   subroutine gas6y(nendf,matd,mt,six,l0,nmax,k203,k204,k205,k206,k207,&
+     imsg)
    !-------------------------------------------------------------------
    ! Read the yields of the light charged particles (1001, 1002, 1003,
    ! 2003, 2004) of File 6, section mt, into six starting at l0 and
    ! return their locations (0 if the particle is not given).  Used
    ! for MT51-91 with LR=1 (breakup particles given in File 6).
    ! (DLA, IAEA, Oct 2026)
+   ! imsg=1: message for yield tables with interpolation laws other
+   ! than lin-lin (DLA, IAEA, 22 Dec 2026)
    !-------------------------------------------------------------------
    use endf  ! provides endf routines and variables
-   use util  ! provides error
+   use util  ! provides error,mess
    ! externals
-   integer::nendf,matd,mt,l0,nmax,k203,k204,k205,k206,k207
+   integer::nendf,matd,mt,l0,nmax,k203,k204,k205,k206,k207,imsg
    real(kr)::six(*)
    ! internals
    integer::nb,nw,nk,ik,izap,law,ll,ne,ie,nmu,imu,lsix,i,mfd,mtd,kold,knew,ksum
+   integer::intl
+   character(len=60)::strng
    real(kr),dimension(:),allocatable::a
 
    allocate(a(500000))
@@ -1486,6 +1687,7 @@ contains
    k206=0
    k207=0
    lsix=l0
+   call sumdrop(l0)
    call repoz(nendf)
    mfd=6
    mtd=mt
@@ -1498,12 +1700,24 @@ contains
       law=l2h
       ll=1+nw
       do while (nb.ne.0)
+         ! guard of the work array (DLA, IAEA, 22 Dec 2026)
+         if (ll+npage.gt.size(a)) call error('gas6y',&
+           'mf6 yield too long for the work array',' ')
          call moreio(nendf,0,0,a(ll),nb,nw)
          ll=ll+nw
       enddo
       nw=ll-1
       if (izap.eq.1001.or.izap.eq.1002.or.izap.eq.1003.or.&
         izap.eq.2003.or.izap.eq.2004) then
+         if (imsg.eq.1) then
+            intl=intlaw(a)
+            if (intl.ne.2) then
+               write(strng,'(''yield of zap='',i5,'' in mf6/mt'',i3,&
+                 &'' has int='',i2)') izap,mt,intl
+               call mess('gas6y',strng,&
+                 'used with its law at the mt1 points')
+            endif
+         endif
          if (lsix+nw.gt.nmax)&
            call error('gas6y','storage for mf6 yields exceeded',&
              'increase nsixmx')
@@ -1590,9 +1804,12 @@ contains
    real(kr),dimension(:),allocatable::xg,yi
    real(kr)::sz,sa,rz,ra,rzmin,rzmax,ramin,ramax,ezmin,ezmax,eamin,eamax
    real(kr)::xnext,yy,g,dy(5),ymaxun
+   real(kr)::xmin,xmax,x1,y1,xl,yl
+   integer::j0,intl
    character(len=70)::strng
    real(kr),parameter::tol=0.05e0_kr
    real(kr),parameter::eps=1.e-9_kr
+   real(kr),parameter::shade=1.00001e0_kr
    real(kr),parameter::zero=0
    real(kr),parameter::one=1
    data igas/1001,1002,1003,2003,2004/
@@ -1609,10 +1826,50 @@ contains
    !--a yield is discontinuous gets an extra point just below it
    nx=0
    do i=1,np5
-      nx=nx+2*nint(six(pl5(i)+5))
+      nx=nx+2*nint(six(pl5(i)+5))+2
    enddo
    allocate(xg(nx))
+   !--a yield that starts (ends) with a non-zero value inside the
+   !--range of the other products: step in the totals (was a ramp from
+   !--(to) the next union point), message (DLA, IAEA, 22 Dec 2026)
+   xmin=1.e30_kr
+   xmax=0
+   do i=1,np5
+      l=pl5(i)
+      j0=l+6+2*nint(six(l+4))
+      np=nint(six(l+5))
+      xmin=min(xmin,six(j0))
+      xmax=max(xmax,six(j0+2*np-2))
+   enddo
    ng=0
+   do i=1,np5
+      l=pl5(i)
+      j0=l+6+2*nint(six(l+4))
+      np=nint(six(l+5))
+      x1=six(j0)
+      y1=six(j0+1)
+      xl=six(j0+2*np-2)
+      yl=six(j0+2*np-1)
+      if (y1.ne.zero.and.x1.gt.xmin*(one+eps)) then
+         ng=ng+1
+         xg(ng)=x1*(one-eps)
+      endif
+      if (yl.ne.zero.and.shade*xl.lt.xmax) then
+         ng=ng+1
+         xg(ng)=shade*xl
+         write(strng,'(''yield of zap='',i6,'' in mf6/mt5 ends at'',&
+           &1p,e11.4,'' eV'')') pz5(i),xl
+         call mess('gas5y',strng,&
+           'non-zero; zero above (evaluation issue)')
+      endif
+      intl=intlaw(six(l))
+      if (intl.ne.2) then
+         write(strng,'(''yield of zap='',i6,'' in mf6/mt5 has int='',&
+           &i2)') pz5(i),intl
+         call mess('gas5y',strng,&
+           'used with its law at the mt1 points')
+      endif
+   enddo
    do i=1,np5
       l=pl5(i)
       nr=nint(six(l+4))
@@ -1799,6 +2056,17 @@ contains
          six(lsix+6)=ng
          six(lsix+7)=2
          lg(j)=lsix
+         ! components of the total, used at the mt1 points with their
+         ! own laws (DLA, IAEA, 22 Dec 2026)
+         call sumnew(lsix)
+         do i=1,np5
+            if (pz5(i).eq.igas(j)) then
+               call sumadd(pl5(i),one)
+            else if (idec.eq.1) then
+               call decgas(pz5(i),dy,iu,ideco)
+               if (iu.eq.1.and.dy(j).ne.zero) call sumadd(pl5(i),dy(j))
+            endif
+         enddo
          lsix=lsix+8+2*ng
       endif
    enddo
@@ -1824,22 +2092,31 @@ contains
    integer::ka,kb,lsix,nmax,kc
    real(kr)::six(*)
    ! internals
-   integer::na,nb,ng,i,j,ipa,ira,ipb,irb,idis
-   real(kr)::ya,yb,xnext
+   integer::na,nb,ng,i,j,ipa,ira,ipb,irb,idis,nx
+   real(kr)::ya,yb,xnext,xmin,xmax
    real(kr),dimension(:),allocatable::xg
+   real(kr),parameter::eps=1.e-9_kr
+   real(kr),parameter::shade=1.00001e0_kr
+   real(kr),parameter::zero=0
+   real(kr),parameter::one=1
 
    na=nint(six(ka+5))
    nb=nint(six(kb+5))
-   allocate(xg(na+nb))
-   do i=1,na
-      xg(i)=six(ka+6+2*nint(six(ka+4))+2*(i-1))
-   enddo
-   do i=1,nb
-      xg(na+i)=six(kb+6+2*nint(six(kb+4))+2*(i-1))
-   enddo
-   call shsort(xg,na+nb)
+   ! steps of the tables (repeated energies) and non-zero ends inside
+   ! the range of the other table get a point on each side (they were
+   ! merged into ramps) (DLA, IAEA, 22 Dec 2026)
+   allocate(xg(2*(na+nb)+4))
+   nx=0
+   call sumtx(six(ka),xg,nx)
+   call sumtx(six(kb),xg,nx)
+   xmin=min(six(ka+6+2*nint(six(ka+4))),six(kb+6+2*nint(six(kb+4))))
+   xmax=max(six(ka+4+2*nint(six(ka+4))+2*na),&
+     six(kb+4+2*nint(six(kb+4))+2*nb))
+   call sumte(six(ka),xmin,xmax,xg,nx)
+   call sumte(six(kb),xmin,xmax,xg,nx)
+   call shsort(xg,nx)
    ng=1
-   do i=2,na+nb
+   do i=2,nx
       if (xg(i).ne.xg(ng)) then
          ng=ng+1
          xg(ng)=xg(i)
@@ -1866,6 +2143,11 @@ contains
       six(kc+8+2*(j-1))=xg(j)
       six(kc+9+2*(j-1))=ya+yb
    enddo
+   ! components of the sum, used at the mt1 points with their own laws
+   ! (DLA, IAEA, 22 Dec 2026)
+   call sumnew(kc)
+   call sumcp(ka)
+   call sumcp(kb)
    lsix=lsix+8+2*ng
    deallocate(xg)
    return
@@ -2027,6 +2309,217 @@ contains
    enddo
    return
    end subroutine acrsel
+
+   subroutine sumtx(t,xg,nx)
+   !-------------------------------------------------------------------
+   ! Energies of the TAB1 table t appended to xg; a repeated energy
+   ! (step) gets a point just below it.  (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nx
+   real(kr)::t(*),xg(*)
+   ! internals
+   integer::nr,np,j0,j
+   real(kr),parameter::eps=1.e-9_kr
+   real(kr),parameter::one=1
+
+   nr=nint(t(5))
+   np=nint(t(6))
+   j0=6+2*nr
+   do j=1,np
+      nx=nx+1
+      xg(nx)=t(j0+2*j-1)
+      if (j.lt.np) then
+         if (t(j0+2*j+1).eq.t(j0+2*j-1)) then
+            nx=nx+1
+            xg(nx)=t(j0+2*j-1)*(one-eps)
+         endif
+      endif
+   enddo
+   return
+   end subroutine sumtx
+
+   subroutine sumte(t,xmin,xmax,xg,nx)
+   !-------------------------------------------------------------------
+   ! Non-zero ends of the TAB1 table t inside (xmin,xmax): a point just
+   ! below its first energy and one where terpa gives zero above its
+   ! last energy.  (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nx
+   real(kr)::t(*),xmin,xmax,xg(*)
+   ! internals
+   integer::nr,np,j0
+   real(kr),parameter::eps=1.e-9_kr
+   real(kr),parameter::shade=1.00001e0_kr
+   real(kr),parameter::zero=0
+   real(kr),parameter::one=1
+
+   nr=nint(t(5))
+   np=nint(t(6))
+   j0=6+2*nr
+   if (t(j0+2).ne.zero.and.t(j0+1).gt.xmin*(one+eps)) then
+      nx=nx+1
+      xg(nx)=t(j0+1)*(one-eps)
+   endif
+   if (t(j0+2*np).ne.zero.and.shade*t(j0+2*np-1).lt.xmax) then
+      nx=nx+1
+      xg(nx)=shade*t(j0+2*np-1)
+   endif
+   return
+   end subroutine sumte
+
+   integer function intlaw(t)
+   !-------------------------------------------------------------------
+   ! Interpolation law of the TAB1 table t: 2 if lin-lin everywhere,
+   ! otherwise the first law other than 2.  (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::t(*)
+   ! internals
+   integer::nr,i
+
+   nr=nint(t(5))
+   intlaw=2
+   do i=1,nr
+      if (nint(t(6+2*i)).ne.2) then
+         intlaw=nint(t(6+2*i))
+         return
+      endif
+   enddo
+   return
+   end function intlaw
+
+   subroutine sumnew(k)
+   !-------------------------------------------------------------------
+   ! Register the table at six(k) as a sum of other tables; its
+   ! components are added with sumadd or sumcp.  (DLA, IAEA, 22 Dec
+   ! 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   integer::k
+
+   if (nsum.ge.nsmx) call error('sumnew',&
+     'too many sums of yield tables','increase nsmx')
+   nsum=nsum+1
+   sumk(nsum)=k
+   sum0(nsum)=ncomp+1
+   sumn(nsum)=0
+   return
+   end subroutine sumnew
+
+   subroutine sumadd(k,c)
+   !-------------------------------------------------------------------
+   ! Add the table at six(k) with the coefficient c to the last sum
+   ! registered.  (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   integer::k
+   real(kr)::c
+
+   if (ncomp.ge.ncsmx) call error('sumadd',&
+     'too many components of yield sums','increase ncsmx')
+   ncomp=ncomp+1
+   cmpk(ncomp)=k
+   cmpc(ncomp)=c
+   sumn(nsum)=sumn(nsum)+1
+   return
+   end subroutine sumadd
+
+   subroutine sumcp(k)
+   !-------------------------------------------------------------------
+   ! Add the table at six(k) to the last sum registered: its own
+   ! components if it is a sum itself, otherwise the table.
+   ! (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::k
+   ! internals
+   integer::is,i,i0,n
+   real(kr),parameter::one=1
+
+   is=sumfind(k)
+   if (is.eq.0) then
+      call sumadd(k,one)
+   else
+      ! the components are copied: the last sum is registered after it
+      i0=sum0(is)
+      n=sumn(is)
+      do i=i0,i0+n-1
+         call sumadd(cmpk(i),cmpc(i))
+      enddo
+   endif
+   return
+   end subroutine sumcp
+
+   subroutine sumdrop(l0)
+   !-------------------------------------------------------------------
+   ! Forget the sums stored in six from l0 on (the storage is used
+   ! again).  (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::l0
+
+   do while (nsum.gt.0)
+      if (sumk(nsum).lt.l0) exit
+      ncomp=sum0(nsum)-1
+      nsum=nsum-1
+   enddo
+   return
+   end subroutine sumdrop
+
+   integer function sumfind(k)
+   !-------------------------------------------------------------------
+   ! Index of the sum stored at six(k) (0 if the table is not a sum).
+   ! (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::k
+   ! internals
+   integer::is
+
+   sumfind=0
+   do is=nsum,1,-1
+      if (sumk(is).eq.k) then
+         sumfind=is
+         return
+      endif
+   enddo
+   return
+   end function sumfind
+
+   real(kr) function gyld(six,k,e)
+   !-------------------------------------------------------------------
+   ! Yield of the table at six(k) at the energy e: if the table is a
+   ! sum, the sum of its components, each interpolated with its own
+   ! law; otherwise the table with its law.  (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides terpa
+   ! externals
+   integer::k
+   real(kr)::six(*),e
+   ! internals
+   integer::is,i,ip,ir,idis
+   real(kr)::y,xnext
+
+   is=sumfind(k)
+   if (is.eq.0) then
+      ip=2
+      ir=1
+      call terpa(gyld,e,xnext,idis,six(k),ip,ir)
+   else
+      gyld=0
+      do i=sum0(is),sum0(is)+sumn(is)-1
+         ip=2
+         ir=1
+         call terpa(y,e,xnext,idis,six(cmpk(i)),ip,ir)
+         gyld=gyld+cmpc(i)*y
+      enddo
+   endif
+   return
+   end function gyld
 
    subroutine shsort(x,n)
    !-------------------------------------------------------------------
