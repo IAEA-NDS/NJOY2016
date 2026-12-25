@@ -18,6 +18,7 @@ module endf
    public a11
    ! threshold placeholders of the spectra (DLA, IAEA, 21 Dec 2026)
    public mrkchn
+   public regr3
 
    !--Public variables
    integer,public::npage=306
@@ -2183,6 +2184,206 @@ contains
    xnext=xbig
    return
    end subroutine gety2
+
+   subroutine regr3(nin,nout,mode,eg,ng,npo,ncs)
+   !--------------------------------------------------------------------
+   ! Copy the TAB1 record of an MF3 section, and its send record, from
+   ! nin to nout on the common energy grid eg(1:ng) (increasing).
+   !    mode=1  the points of the section are kept and the energies of
+   !            eg inside its range that it does not have are added
+   !    mode=2  the section is written at the energies of eg inside its
+   !            range (a section that is zero everywhere is copied)
+   ! The values at the energies that are not points of the section are
+   ! interpolated lin-lin, so the function is the same; a section with
+   ! another interpolation law is copied as it is.  An energy of eg is
+   ! a point of the section when they agree within 1e-10 (the grids of
+   ! reconr have points one unit of the ninth digit apart).
+   ! The head record has been read, and written, by the caller.
+   ! nout=0: the section is only read.  npo returns the number of
+   ! points of the section as written and ncs its number of card images
+   ! (send record not counted).  Positive units are bcd, negative
+   ! ones blocked binary; the modes of nin and nout may differ.
+   ! (DLA, IAEA, 23 Dec 2026)
+   ! mode<0: as -mode for one TAB1 record of a section that has
+   ! several (Files 10 and 13): the send record is neither read nor
+   ! written; ncs counts the record as if it were alone in its
+   ! section (head included).  (DLA, IAEA, 23 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides error,sigfig
+   ! externals
+   integer::nin,nout,mode,ng,npo,ncs
+   real(kr)::eg(*)
+   ! internals
+   integer::nb,nw,l,nr,np,i,j,no,ibase,k,istart,iend,ib,na
+   integer::mat0,mf0,mt0,imode
+   real(kr)::x,y,xnx,ynx,x1,xn,e,h(4)
+   logical::lcopy
+   real(kr),dimension(:),allocatable::a,t,xo,yo
+   real(kr),parameter::eps=1.e-10_kr
+   real(kr),parameter::zero=0
+
+   !--read the whole record
+   imode=iabs(mode)
+   mat0=math
+   mf0=mfh
+   mt0=mth
+   na=npage+60
+   allocate(a(na))
+   l=1
+   call tab1io(nin,0,0,a(l),nb,nw)
+   nr=nint(a(5))
+   np=nint(a(6))
+   h(1:4)=a(1:4)
+   if (nb.ne.0) then
+      na=6+2*nr+2*np+npage+60
+      allocate(t(na))
+      t(1:nw)=a(1:nw)
+      call move_alloc(t,a)
+   endif
+   l=l+nw
+   do while (nb.ne.0)
+      if (l+npage.gt.na) call error('regr3','storage exceeded',' ')
+      call moreio(nin,0,0,a(l),nb,nw)
+      l=l+nw
+   enddo
+   ibase=6+2*nr
+   x1=a(ibase+1)
+   xn=a(ibase+2*np-1)
+
+   !--points of the section on the common grid
+   lcopy=nr.ne.1.or.nint(a(8)).ne.2.or.np.lt.2.or.ng.le.0
+   if (imode.eq.2.and..not.lcopy) then
+      lcopy=.true.
+      do i=1,np
+         if (a(ibase+2*i).ne.zero) lcopy=.false.
+      enddo
+   endif
+   allocate(xo(np+max(ng,0)+2))
+   allocate(yo(np+max(ng,0)+2))
+   no=0
+   if (lcopy) then
+      do i=1,np
+         no=no+1
+         xo(no)=a(ibase+2*i-1)
+         yo(no)=a(ibase+2*i)
+      enddo
+   else if (imode.eq.1) then
+      j=1
+      do i=1,np
+         x=a(ibase+2*i-1)
+         y=a(ibase+2*i)
+         no=no+1
+         xo(no)=x
+         yo(no)=y
+         if (i.lt.np) then
+            xnx=a(ibase+2*i+1)
+            ynx=a(ibase+2*i+2)
+            do while (j.le.ng)
+               if (eg(j).ge.xnx*(1-eps)) exit
+               if (eg(j).gt.x*(1+eps)) then
+                  no=no+1
+                  xo(no)=eg(j)
+                  yo(no)=sigfig(y+(ynx-y)*(eg(j)-x)/(xnx-x),7,0)
+               endif
+               j=j+1
+            enddo
+         endif
+      enddo
+   else
+      i=1
+      do j=1,ng
+         e=eg(j)
+         if (e.lt.x1*(1-eps)) cycle
+         if (e.gt.xn*(1+eps)) exit
+         do while (i.lt.np-1)
+            if (a(ibase+2*i+1).gt.e*(1+eps)) exit
+            i=i+1
+         enddo
+         x=a(ibase+2*i-1)
+         y=a(ibase+2*i)
+         xnx=a(ibase+2*i+1)
+         ynx=a(ibase+2*i+2)
+         no=no+1
+         xo(no)=e
+         if (abs(e-x).le.eps*e) then
+            yo(no)=y
+         else if (abs(e-xnx).le.eps*e.or.xnx.le.x) then
+            yo(no)=ynx
+         else
+            yo(no)=sigfig(y+(ynx-y)*(e-x)/(xnx-x),7,0)
+         endif
+      enddo
+      if (no.lt.2) then
+         ! no two energies of the grid in its range: as it is
+         no=0
+         do i=1,np
+            no=no+1
+            xo(no)=a(ibase+2*i-1)
+            yo(no)=a(ibase+2*i)
+         enddo
+         lcopy=.true.
+      endif
+   endif
+   npo=no
+   ncs=2+(2*nr+5)/6+(2*no+5)/6
+
+   !--write the record in pages
+   if (nout.ne.0) then
+      math=mat0
+      mfh=mf0
+      mth=mt0
+      if (allocated(t)) deallocate(t)
+      allocate(t(ibase+npage+60))
+      t(1:4)=h(1:4)
+      t(5)=nr
+      t(6)=no
+      if (lcopy) then
+         t(7:ibase)=a(7:ibase)
+      else
+         t(7)=no
+         t(8)=2
+      endif
+      k=ibase
+      istart=1
+      do
+         iend=no
+         if (iend-istart.ge.npage/2) iend=istart+npage/2-1
+         j=k
+         do ib=istart,iend
+            t(j+1)=xo(ib)
+            t(j+2)=yo(ib)
+            j=j+2
+         enddo
+         nw=j
+         if (k.ne.0) then
+            k=0
+            call tab1io(0,nout,0,t(1),nb,nw)
+         else
+            call moreio(0,nout,0,t(1),nb,nw)
+         endif
+         if (nb.eq.0) exit
+         istart=iend+1
+      enddo
+   endif
+
+   !--send record
+   if (mode.gt.0) then
+      call contio(nin,0,0,a(1),nb,nw)
+      if (mfh.ne.0.and.mth.ne.0) call error('regr3',&
+        'send record expected',' ')
+      if (nout.ne.0) then
+         math=mat0
+         mfh=mf0
+         mth=mt0
+         call asend(nout,0)
+      endif
+   endif
+   deallocate(a)
+   deallocate(xo)
+   deallocate(yo)
+   if (allocated(t)) deallocate(t)
+   return
+   end subroutine regr3
 
    subroutine mrkchn(ne,en,wd,sl,e0,thr,i1,i2,es,lch)
    !--------------------------------------------------------------------
