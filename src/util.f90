@@ -19,10 +19,18 @@ contains
    ! Machine dependent error exit routine.
    ! Use system fatal error exit if available.
    !--------------------------------------------------------------------
-   use mainio ! provides nsyso,nsyse
+   use mainio ! provides nsyso,nsyse,nsysr,nsyer
    ! externals
    character::from*(*),mess1*(*),mess2*(*)
 
+   ! listing redirected by the caller: back to the real units, so that
+   ! the error is seen (DLA, IAEA, 23 Dec 2026)
+   if (nsysr.ne.0) then
+      nsyso=nsysr
+      nsyse=nsyer
+      nsysr=0
+      nsyer=0
+   endif
    write(nsyso,'(/'' ***error in '',a,''***'',a)') from,trim(mess1)
    if (len_trim(mess2).gt.0) write(nsyso,'(22x,a)') trim(mess2)
    write(nsyso,'('' '')')
