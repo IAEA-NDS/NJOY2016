@@ -579,16 +579,16 @@ contains
    !                   onsets of the damage, and points dividing
    !                   the intervals wider than 1 %; only the
    !                   candidates needed are kept.  Every section
-   !                   of mf3, mf10 and mf13 of the temperature
-   !                   (the files reconr puts on its grid) is
-   !                   written on the common grid (the points of
-   !                   the input tape are kept; its sections get
-   !                   the new nodes by linear interpolation) and
-   !                   the dictionary is corrected.  Every value
-   !                   of the sections of heatr is computed at
-   !                   its node.  Run heatr after
-   !                   reconr and broadr and before gaspr, purr,
-   !                   acer and groupr.
+   !                   of mf3, mf10, mf13 and mf23 of the temperature
+   !                   (the files reconr puts on its grid) is written
+   !                   on the common grid (the points of the input
+   !                   tape are kept; its sections get the new nodes
+   !                   by linear interpolation) and the dictionary is
+   !                   corrected; if no node is added the tape is
+   !                   written directly.  Every value of the sections
+   !                   of heatr is computed at its node.  Run heatr
+   !                   after reconr and broadr and before gaspr,
+   !                   purr, acer and groupr.
    ! card 3      for npk gt 0 only
    !    mtk      mt numbers for partial kermas desired
    !             total (mt301) will be provided automatically.
@@ -633,7 +633,7 @@ contains
    ! internals
    integer::ntemp,local,npkk,i,nz,j,isave,iz,loc,nzq,nz0
    integer::nscr,nend4,nend6,iold,inew,itemp,idone,nb,nw
-   integer::noutr,nsg
+   integer::noutr,nsg,nadd
    real(kr)::time,flag
    ! at most npkusr=10 partial kermas (card 2).  npkmax is the
    ! number of words of the records with the kinematic limits and the
@@ -1174,16 +1174,30 @@ contains
                call hsel(iold,inew)
                ! the nodes of the model are computed (DLA, IAEA, 23 Dec 2026)
                call hpas2(iold,inew,nscr,nend4,nend6,local)
-               noutr=nout
-               nout=17
-               if (noutr.lt.0) nout=-nout
-               call openz(nout,1)
-               call repoz(nout)
-               call hout(iold)
-               nsg=nout
-               nout=noutr
-               call hgrid(nsg,nout)
-               call closz(nsg)
+               ! if no node was added the grid of the tape is the
+               ! common grid already: the tape is written directly
+               ! (DLA, IAEA, 25 Dec 2026)
+               nadd=0
+               do i=1,ngt
+                  if (kgr(i).gt.0) nadd=nadd+1
+               enddo
+               if (nadd.gt.0) then
+                  noutr=nout
+                  nout=17
+                  if (noutr.lt.0) nout=-nout
+                  call openz(nout,1)
+                  call repoz(nout)
+                  call hout(iold)
+                  nsg=nout
+                  nout=noutr
+                  call hgrid(nsg,nout,itemp)
+                  call closz(nsg)
+               else
+                  call hout(iold)
+                  write(nsyso,'(/&
+                    &'' common grid: nodes added to the tape . '',i10)')&
+                    nadd
+               endif
             else
                call hout(iold)
             endif
@@ -11260,7 +11274,7 @@ contains
    return
    end subroutine hstru
 
-   subroutine hgrid(nsg,nou)
+   subroutine hgrid(nsg,nou,itemp)
    !-------------------------------------------------------------------
    ! Copy the material written by hout on the scratch tape nsg to the
    ! output tape with all its MF3 sections on the common grid: the
@@ -11274,13 +11288,21 @@ contains
    ! on its union grid too (one table per final state in File 10; the
    ! total photon production in File 13): every table gets the nodes
    ! added inside its range.  (DLA, IAEA, 23 Dec 2026)
+   ! The same for File 23, the fourth file that reconr writes on its
+   ! union grid (one table per section, as File 3).  (DLA, IAEA,
+   ! 25 Dec 2026)
+   ! Gas production sections (mt203-207) found on the tape are from a
+   ! gaspr run before heatr: at the nodes added they get the lin-lin
+   ! value, not the gas production; a message asks for gaspr after
+   ! heatr.  (DLA, IAEA, 25 Dec 2026)
    !-------------------------------------------------------------------
    use mainio ! provides nsyso
-   use util ! provides repoz,error
+   use util ! provides repoz,error,mess
    use endf ! provides endf routines and variables
    ! externals
-   integer::nsg,nou
+   integer::nsg,nou,itemp
    ! internals
+   integer::ngasf
    integer::nb,nw,i,j,na,n3,npo,ncs,mt,nx,inow,nwd,idict,ia,mfi,mti
    integer::ng,npa,ntb,k,nc1,mfs,n1013
    integer,parameter::n3max=1200
@@ -11304,28 +11326,33 @@ contains
    n3=0
    npa=0
    n1013=0
+   ngasf=0
    do
       call contio(nsg,0,0,a,nb,nw)
       if (math.le.0) exit
       if (mfh.eq.0) cycle
-      if (mfh.eq.3) then
+      if (mfh.eq.3.or.mfh.eq.23) then
+         mfs=mfh
          mt=mth
          ng=na
-         if (mt.ge.221.and.mt.le.250) ng=0
-         ! (an internal partial is not written by this run: a section
-         ! of the input tape with its number goes on the common grid
-         ! as the others; DLA, IAEA, 25 Dec 2026)
-         do i=2,npk
-            if (mtp(i).eq.mt.and..not.lhidp(mt)) ng=0
-         enddo
+         if (mfs.eq.3) then
+            if (mt.ge.221.and.mt.le.250) ng=0
+            if (mt.ge.203.and.mt.le.207) ngasf=ngasf+1
+            ! (an internal partial is not written by this run: a
+            ! section of the input tape with its number goes on the
+            ! common grid as the others; DLA, IAEA, 25 Dec 2026)
+            do i=2,npk
+               if (mtp(i).eq.mt.and..not.lhidp(mt)) ng=0
+            enddo
+         endif
          call regr3(nsg,0,1,ea,ng,npo,ncs)
          n3=n3+1
          if (n3.gt.n3max) call error('hgrid',&
-           'too many sections in File 3',' ')
+           'too many sections in Files 3 and 23',' ')
          mt3(n3)=mt
          nc3(n3)=ncs
-         mf3s(n3)=3
-         if (mt.eq.1) npa=npo
+         mf3s(n3)=mfs
+         if (mfs.eq.3.and.mt.eq.1) npa=npo
       else if (mfh.eq.10.or.mfh.eq.13) then
          ! tables of the section: ns final states (File 10); the
          ! total and, if there are several, the nk photons (File 13)
@@ -11350,6 +11377,11 @@ contains
          call tosend(nsg,0,0,a)
       endif
    enddo
+
+   ! gas sections of a gaspr run before heatr (DLA, IAEA, 25 Dec 2026)
+   if (ngasf.gt.0.and.na.gt.0.and.itemp.eq.1) call mess('heatr',&
+     'mt203-207 on the input tape: lin-lin at the nodes added',&
+     'run gaspr after heatr to compute them on the common grid')
 
    !--second pass: dictionary
    call repoz(nsg)
@@ -11383,7 +11415,7 @@ contains
       ia=idict+6*(i-1)
       mfi=nint(a(ia+2))
       mti=nint(a(ia+3))
-      if (mfi.eq.3.or.mfi.eq.10.or.mfi.eq.13) then
+      if (mfi.eq.3.or.mfi.eq.10.or.mfi.eq.13.or.mfi.eq.23) then
          do j=1,n3
             if (mf3s(j).eq.mfi.and.mt3(j).eq.mti) a(ia+4)=nc3(j)
          enddo
@@ -11425,16 +11457,18 @@ contains
          cycle
       endif
       call contio(0,nou,0,a,nb,nw)
-      if (mfh.eq.3) then
+      if (mfh.eq.3.or.mfh.eq.23) then
          mt=mth
          ng=na
-         if (mt.ge.221.and.mt.le.250) ng=0
-         ! (an internal partial is not written by this run: a section
-         ! of the input tape with its number goes on the common grid
-         ! as the others; DLA, IAEA, 25 Dec 2026)
-         do i=2,npk
-            if (mtp(i).eq.mt.and..not.lhidp(mt)) ng=0
-         enddo
+         if (mfh.eq.3) then
+            if (mt.ge.221.and.mt.le.250) ng=0
+            ! (an internal partial is not written by this run: a
+            ! section of the input tape with its number goes on the
+            ! common grid as the others; DLA, IAEA, 25 Dec 2026)
+            do i=2,npk
+               if (mtp(i).eq.mt.and..not.lhidp(mt)) ng=0
+            enddo
+         endif
          call regr3(nsg,nou,1,ea,ng,npo,ncs)
       else if (mfh.eq.10.or.mfh.eq.13) then
          mfs=mfh
