@@ -62,6 +62,8 @@ contains
    real(kr)::eavi,avl,avcm,sign,dele,avav,zaid,gl,awp,awr,q,yld
    real(kr)::av,del
    real(kr)::awprec,awpp
+   real(kr)::ylo,yhi
+   integer::mf1215
    integer,parameter::mmax=1000
    integer::mfm(mmax),mtm(mmax),nr6(mmax)
    real(kr)::fnubar(300)
@@ -130,7 +132,6 @@ contains
    za=nint(scr(1))
    ia=mod(za,1000)
    iz=(za-ia)/1000
-   print*,iz,ia,is,za
    call hdatio(nin,0,0,scr,nb,nw)
    if (iverf.ge.5) nx=n2h
    do while (nb.ne.0)
@@ -149,14 +150,18 @@ contains
    mt107=0
    mt452=0
    mt456=0
+   mf1215=0
    call dictio(nin,0,0,scr,nb,nw)
    do i=1,nw,6
       mfd=nint(scr(i+2))
       mtd=nint(scr(i+3))
+      if (mfd.ge.12.and.mfd.le.15) mf1215=mf1215+1
       if (mfd.eq.1.and.mtd.eq.452) mt452=1
       if (mfd.eq.1.and.mtd.eq.456) mt456=1
       if (mfd.ge.3.and.mfd.lt.30.and.(mtd.eq.2.or.mtd.gt.4)) then
-         if (mfd.eq.3) ntr=ntr+1
+         ! mf3/mt201-207 are production cross sections, not reactions:
+         ! left out of the reaction list and the total (DLA, IAEA, 21 Dec 2026)
+         if (mfd.eq.3.and.(mtd.lt.201.or.mtd.gt.207)) ntr=ntr+1
          if (mtd.eq.2) ielas=1
          if (mfd.eq.3.and.(mtd.ge.600.and.mtd.le.649)) mt103=1
          if (mfd.eq.3.and.(mtd.ge.650.and.mtd.le.699)) mt104=1
@@ -176,6 +181,11 @@ contains
          if (mfd.eq.6) mf6=1
       endif
    enddo
+
+   ! photons of files 12-15 are not processed: say so (DLA, IAEA, 21 Dec 2026)
+   if (mf1215.gt.0) call mess('acephn',&
+     'photon data in files 12-15 are not processed',&
+     'only the photons given in file 6 are in the ace file')
 
    !--save the nubar tabulation, if present
    mtxnu=0
@@ -269,6 +279,11 @@ contains
             if (mth.eq.105.and.mt105.ne.0) go to 99
             if (mth.eq.106.and.mt106.ne.0) go to 99
             if (mth.eq.107.and.mt107.ne.0) go to 99
+            if (mth.ge.201.and.mth.le.207) then
+               write(text,'(''mf3/mt'',i3,'' is a production cross section'')') mth
+               call mess('acephn',text,'not a reaction: left out of the total')
+               go to 99
+            endif
             e=0
             call gety1(e,enext,idis,s,nin,scr)
             e=enext
@@ -381,6 +396,14 @@ contains
                ! retrieve izap and the law
                izap=nint(scr(1))
                law=nint(scr(4))
+               ! MF6 LAW=6 (n-body phase space, ace law 66) is defined for
+               ! a projectile with mass: not valid for incident photons
+               ! (DLA, IAEA, 21 Dec 2026)
+               if (law.eq.6) then
+                  write(text,'(''mf6 mt'',i3,'' zap'',i6)') mth,izap
+                  call error('acephn',&
+                    'law=6 (ace law 66) not valid for incident photons',text)
+               endif
                ! count particle producing reactions
                if (izap.eq.1) nneut=nneut+1
                if (izap.eq.0) nphot=nphot+1
@@ -420,11 +443,17 @@ contains
                   y=0
                   i=0
                   ynext=0
-                  do while (ynext.le.zero)
+                  ! bounded by the table: a yield zero everywhere read
+                  ! past its end (DLA, IAEA, 21 Dec 2026)
+                  do while (ynext.le.zero.and.i.lt.npp-1)
                      i=i+1
                      e=scr(5+2*nrr+2*i)
                      ynext=scr(6+2*nrr+2*i+2)
                   enddo
+                  if (ynext.le.zero) then
+                     write(text,'(''izap='',i6,'' in mf6/mt='',i3)') izap,mth
+                     call mess('acephn','yield zero at all energies for',text)
+                  endif
                   if (e.lt.thresh) e=thresh
                   if (izap.eq.1.and.e.lt.tneut) tneut=e
                   if (izap.eq.0.and.e.lt.tphot) tphot=e
@@ -523,6 +552,27 @@ contains
                      jscr=jscr+nw
                   enddo
                   ll=jscr
+                  if (law.eq.3) then
+                     ! partner given with law 3 (two-body, isotropic): no
+                     ! distribution to read; the recoil energy is linear
+                     ! in e, the ends of the yield table are enough (DLA, IAEA, 21 Dec 2026)
+                     ne=2
+                     llh=ll
+                     scr(llh)=0
+                     scr(llh+1)=0
+                     scr(llh+2)=0
+                     scr(llh+3)=0
+                     scr(llh+4)=1
+                     scr(llh+5)=ne
+                     scr(llh+6)=ne
+                     scr(llh+7)=2
+                     scr(llh+8)=scr(7+2*nint(scr(5)))
+                     scr(llh+10)=scr(5+2*nint(scr(5))+2*nint(scr(6)))
+                     do ie=1,ne
+                        e=scr(llh+6+2*ie)
+                        scr(llh+7+2*ie)=awp*(e+q*emev)/(awr-awp)
+                     enddo
+                  else
                   call tab2io(nin,0,0,scr(ll),nb,nw)
                   lep=nint(scr(ll+3))
                   ne=nint(scr(ll+5))
@@ -550,6 +600,7 @@ contains
                      scr(llh+6+2*ie)=e
                      scr(llh+7+2*ie)=awp*(e+q*emev)/(awr-awp)
                   enddo
+                  endif
                   mtt=0
                   ir=0
                   do while (mtt.ne.mth)
@@ -607,7 +658,9 @@ contains
    icapt=0
    do ii=1,mtx
       if (mfm(ii).eq.3.and.mtm(ii).eq.102) icapt=1
-      if (mfm(ii).eq.6.and.mtm(ii).eq.102.and.nr6(ii).gt.0) icapt=0
+      ! mf6/mt102 without recoil gets e+q in the next block: e was
+      ! added twice (DLA, IAEA, 21 Dec 2026)
+      if (mfm(ii).eq.6.and.mtm(ii).eq.102) icapt=0
    enddo
    do ii=1,ntr
       mt=int(xss(mtr+ii-1))
@@ -1145,11 +1198,52 @@ contains
                         ss=0
                         if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
                         xss(phn+2+ie-it)=xss(phn+2+ie-it)+h*ss
-                        if (xss(tot+ie-1).ne.zero)&
-                          xss(thn+ie-1)=xss(thn+ie-1)&
-                          +h*ss/xss(tot+ie-1)
+                        ! balance as for law 1: subtracted from e+q of a
+                        ! section without recoil, charged particles added
+                        ! back once with the particle heating (it was added
+                        ! here for every particle) (DLA, IAEA, 21 Dec 2026)
+                        do ii=1,mtx
+                           if (mfm(ii).eq.6.and.mtm(ii).eq.mt.and.&
+                             nr6(ii).eq.0.and.xss(tot+ie-1).ne.zero)&
+                             xss(thn+ie-1)=xss(thn+ie-1)&
+                             -h*ss/xss(tot+ie-1)
+                        enddo
                      enddo
                      ilaw2mt5=0
+
+                  !--law 3 (two-body, isotropic) and its law 4 partner:
+                  !--isotropic (no angular table), heating as law 2
+                  !--(DLA, IAEA, 21 Dec 2026)
+                  else if ((izap.eq.ip.and.law.eq.3).or.&
+                    (izarec.eq.ip.and.law.eq.3)) then
+                     jp=i
+                     xss(landp+jp-1)=0
+                     if (izarec.eq.-1) then
+                        awpp=awp
+                     else
+                        awpp=awprec
+                     endif
+                     ylo=scr(7+2*nint(scr(5)))
+                     yhi=scr(5+2*nint(scr(5))+2*nint(scr(6)))
+                     nrr=1
+                     npp=2
+                     do ie=it,nes
+                        e=xss(esz+ie-1)/emev
+                        h=0
+                        if (xss(esz+ie-1).ge.ylo.and.xss(esz+ie-1).le.yhi)&
+                          h=(awr-awpp)*(e+q)/awr
+                        call terpa(yld,e*emev,en,idis,scr,npp,nrr)
+                        h=yld*h
+                        ss=0
+                        if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
+                        xss(phn+2+ie-it)=xss(phn+2+ie-it)+h*ss
+                        do ii=1,mtx
+                           if (mfm(ii).eq.6.and.mtm(ii).eq.mt.and.&
+                             nr6(ii).eq.0.and.xss(tot+ie-1).ne.zero)&
+                             xss(thn+ie-1)=xss(thn+ie-1)&
+                             -h*ss/xss(tot+ie-1)
+                        enddo
+                     enddo
                   else
                      call skip6(nin,0,0,scr,law)
                   endif
@@ -1214,12 +1308,14 @@ contains
             ! neglecting photon momentum.
             do j=iaa,nes
                e=xss(esz+j-1)/emev
-               ebar=(awr-awp)*(e-abs(q))/awr
+               ! e+q of this reaction was added with its production:
+               ! only the neutron energy is subtracted (e+q was added
+               ! twice; abs(q) was wrong for q > 0) (DLA, IAEA, 21 Dec 2026)
+               ebar=(awr-awp)*(e+q)/awr
                hh=ebar*xss(2+k+j-iaa)
                xss(phn+2+j-it)=xss(phn+2+j-it)+hh
-               hh=(e-abs(q))*xss(2+k+j-iaa)-hh
                if (xss(tot+j-1).ne.zero)&
-                  xss(thn+j-1)=xss(thn+j-1)+hh/xss(tot+j-1)
+                  xss(thn+j-1)=xss(thn+j-1)-hh/xss(tot+j-1)
             enddo
          endif
       enddo
@@ -1393,7 +1489,8 @@ contains
                            y=2
                         elseif (mth.eq.17.or.mth.eq.25.or.mth.eq.42.or.&
                                 mth.eq.157.or.mth.eq.172.or.mth.eq.177.or.&
-                                mth.eq.179.or.(mth.ge.181.and.mth.le.199)) then
+                                mth.eq.179.or.mth.eq.180.or.mth.eq.181.or.&
+                                mth.eq.199) then
                            y=3
                         elseif (mth.eq.37.or.mth.eq.156.or.mth.eq.165.or.&
                                 mth.eq.169.or.mth.eq.173.or.mth.eq.178.or.&
@@ -1409,6 +1506,11 @@ contains
                            y=7
                         elseif (mth.eq.161) then
                            y=8
+                        ! the list of the production block (mt 180-199
+                        ! corrected 9 Oct 2026 only there) (DLA, IAEA, 21 Dec 2026)
+                        elseif (mth.eq.182.or.(mth.ge.191.and.mth.le.193)&
+                                .or.mth.eq.197) then
+                           y=0
                         endif
                      endif
                      call terpa(theta,e,en,idis,scr,npp,nrr)
@@ -1494,10 +1596,11 @@ contains
                      xss(last+2)=0               ! IDAT set to 0
                      nex=nex+3                   ! nex points to NR
 
-                     !--we can only process law=1, 2, and 4 currently
-                     if (law.ne.1.and.law.ne.2.and.law.ne.4) then
+                     !--we can only process law=1, 2, 3 and 4 currently
+                     !--(law 3 added (DLA, IAEA, 21 Dec 2026))
+                     if (law.ne.1.and.law.ne.2.and.law.ne.3.and.law.ne.4) then
                         call mess('acephn','can only do law=1,',&
-                          ' law=2, or law=4 currently')
+                          ' law=2, law=3 or law=4 currently')
                         call skip6(nin,0,0,scr,law)
                      else if (law.eq.1) then
                         ll=jscr
@@ -1697,17 +1800,26 @@ contains
                                  endif
 
                               endif
-                              ! average lab energy
-                              if (ig.ne.1) then
-                                 eavi=xss(nex+1+ig)
-                                 if (lang.ne.2.or.na.eq.0) then
-                                    avl=eavi
-                                 else
-                                    avcm=sqrt(2*eavi/amass)
-                                    sign=1
-                                    avl=eavl(akal,amass,avcm,avadd,&
-                                      rkal,sign)
-                                 endif
+                              ! average lab energy: discrete lines are
+                              ! summed as lines (they entered the trapezoid
+                              ! as a density: <E'> = 0 for one line, < 0 for
+                              ! lines given in decreasing order) and the
+                              ! continuum is integrated from its own first
+                              ! point (the first interval started at E' = 0);
+                              ! no kalbach conversion for photons (amass = 0)
+                              ! (DLA, IAEA, 21 Dec 2026)
+                              eavi=xss(nex+1+ig)
+                              if (lang.ne.2.or.na.eq.0.or.amass.le.zero) then
+                                 avl=eavi
+                              else
+                                 avcm=sqrt(2*eavi/amass)
+                                 sign=1
+                                 avl=eavl(akal,amass,avcm,avadd,&
+                                   rkal,sign)
+                              endif
+                              if (ig.le.nd) then
+                                 avlab=avlab+xss(nex+1+ig+ng)*avl
+                              else if (ig.gt.nd+1) then
                                  dele=xss(nex+1+ig)-xss(nex+ig)
                                  if (lep.eq.1) then
                                     avav=xss(nex+ig+ng)*(avll+avl)/2
@@ -1716,8 +1828,8 @@ contains
                                       +xss(nex+ig+1+ng)*avl)/2
                                  endif
                                  avlab=avlab+avav*dele
-                                 avll=avl
                               endif
+                              avll=avl
                            enddo  !end of loop over secondary energies
                            ! renormalize cummulative probabilities
                            renorm=one/xss(nex+1+3*ng)
@@ -1738,6 +1850,8 @@ contains
 
                         !add in contribution to heating
                         !for this subsection
+                        if (lld+nes-iaa.gt.nwscr) call error('acephn',&
+                          'scr array overflow in law 1 heating',' ')
                         nrr=1
                         npp=2
                         do ie=iaa,nes
@@ -1796,7 +1910,9 @@ contains
                               ll=ll+nw
                            enddo
                         enddo
-                     else if (law.eq.4) then
+                     else if (law.eq.3.or.law.eq.4) then
+                        ! law 3 (two-body, isotropic) as law 4: law 33,
+                        ! no data to read (DLA, IAEA, 21 Dec 2026)
                         xss(last+1)=33
                         xss(nex)=0
                         xss(nex+1)=2

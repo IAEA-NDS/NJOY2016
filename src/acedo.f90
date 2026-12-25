@@ -237,9 +237,11 @@ contains
                   if (nr.ne.1.or.intr.ne.2) then
                      xss(l)=nr
                      l=l+1
+                     ! nbt(1..nr), int(1..nr) as for mf3 (the pairs were
+                     ! interleaved) (DLA, IAEA, 20 Dec 2026)
                      do i=1,nr
-                        xss(l+2*i-2)=scr(5+2*i)
-                        xss(l+2*i-1)=scr(6+2*i)
+                        xss(l+i-1)=scr(5+2*i)
+                        xss(l+nr+i-1)=scr(6+2*i)
                      enddo
                      l=l+2*nr
                   else

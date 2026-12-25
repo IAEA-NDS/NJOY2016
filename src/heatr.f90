@@ -22,10 +22,89 @@ module heatm
    integer,parameter::nrmax=2000
    integer::nrt
    real(kr)::ert(nrmax),rrt(nrmax)
+   ! mean-energy factor of the generated recoil, for the upper
+   ! kinematic limit (DLA, IAEA, 18 Dec 2026)
+   real(kr)::het(nrmax)
    ! recoil of the mt5 residuals without distribution
    ! (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com, 6 Oct 2026)
    integer::n5t
-   real(kr)::e5t(nrmax),d5t(nrmax),h5t(nrmax)
+   ! the table has every node of the grid above the mt5 threshold: its
+   ! size is not limited to nrmax (DLA, IAEA, 22 Dec 2026)
+   real(kr),dimension(:),allocatable::e5t,d5t,h5t
+   ! nodes of the grid of the pendf tape (hinit), for mt5tab
+   ! (DLA, IAEA, 22 Dec 2026)
+   integer::ngr=0
+   real(kr),dimension(:),allocatable::egr
+   ! common grid of the output tape (DLA, IAEA, 23 Dec 2026).  tolgr>0
+   ! (card 2): heatr adds nodes to the grid of the input tape and
+   ! writes every MF3 section of the temperature on the same grid.
+   ! egt: nodes of the tape, then the grid heatr computes on (hcand);
+   ! kgr(i) = 0 node of the tape, 1 point of the subdivision, 2 energy
+   ! of the evaluation; ecn: energies of the evaluation (hstru);
+   ! thgr: thresholds of the reactions; stgr: widest interval ratio
+   real(kr)::tolgr=0
+   integer::ngt=0,ngc=0
+   ! second pass of the common grid (hpas2): lpas2 is true while it
+   ! runs.  Results of the first pass that do not depend on the grid
+   ! are kept for it: the tables of oprtab (nopc tables, packed in
+   ! topc) and the damage of the tables of File 5 computed by conbar
+   ! (pairs incident energy, damage in the order they were computed,
+   ! by reaction, packed in trpc; krpc = 1 keeping, 2 giving back).
+   ! (DLA, IAEA, 23 Dec 2026)
+   logical::lpas2=.false.
+   integer,parameter::nopmx=1000
+   integer::nopc=0,ntopc=0
+   integer::mtopc(nopmx),idopc(nopmx),nropc(nopmx),ioopc(nopmx)
+   real(kr),dimension(:),allocatable::topc
+   integer,parameter::nrpmx=1000
+   integer::nrpc=0,ntrpc=0,irpc=0,jrpc=0,krpc=0
+   integer::mtrpc(nrpmx),iorpc(nrpmx),nvrpc(nrpmx)
+   real(kr),dimension(:),allocatable::trpc
+   real(kr),dimension(:),allocatable::egt,ecn
+   ! etp: nodes of the pendf tape, kept to know which side of a step a
+   ! node is (lowsid) (DLA, IAEA, 24 Dec 2026)
+   real(kr),dimension(:),allocatable::etp
+   integer::ntp=0
+   ! edk: energies on the two sides of a discontinuity of a table of
+   ! the evaluation (repeated energy; table that starts or ends with
+   ! a value different from zero inside the grid): always kept
+   ! (kgr = 4)
+   integer::ndk=0
+   real(kr),dimension(:),allocatable::edk
+   ! ecpl: mean laboratory energy of the charged particle of a discrete
+   ! level at the last energy of disbar (ebar is zero for these: the
+   ! particle is deposited locally); a test quantity of hsel
+   real(kr)::ecpl=0
+   ! ebl6: mean energy of a product of File 6 interpolated lin-lin
+   ! between the incident energies of its tables, as acer does for the
+   ! heating of the particle blocks (-1: not set); a test quantity of
+   ! hsel (DLA, IAEA, 23 Dec 2026)
+   real(kr)::ebl6=-1
+   integer,dimension(:),allocatable::kgr
+   real(kr)::elgr,ehgr,thgr(999)
+   real(kr),parameter::stgr=1.01e0_kr
+   ! model between two computed nodes and selection of the nodes
+   ! (DLA, IAEA, 23 Dec 2026).  Each reaction adds to a column of the
+   ! records sigma times a factor g (heating per reaction ...); between
+   ! two nodes both are taken linear, so the column is its straight
+   ! line minus qmod t (1-t), qmod = sum over the reactions of
+   ! (sigma2-sigma1)(g2-g1) (qacc).  tqv: test quantities that are not
+   ! columns of the records (1 photon production; 2-6 production of
+   ! p, d, t, he3, alpha; 7-11 energy they carry), qtq their term.
+   ! nqc: columns modelled (the accumulators at the end of the record
+   ! are not); kgr = 3 marks a node of the model (hsel).
+   integer,parameter::ntq=11
+   integer::nqc=0,npq=0
+   logical::lqm=.false.
+   real(kr),dimension(:,:),allocatable::qmod,tqv,qtq
+   ! (160 = ncrec, words of the scratch records)
+   real(kr)::gpq(160),gpt(ntq),spq,cbq(160),dtq(ntq)
+   ! nodes of an interval narrower than this are the two sides of a
+   ! step: no node is put between them
+   ! two sides of a step: one unit of the last digit of the tape apart
+   ! (1e-9 to 1e-6 of the energy); reconr leaves intervals of 1e-5 in
+   ! narrow resonances, which are intervals as the others
+   real(kr),parameter::wstep=2.e-6_kr
    integer::n5mt,mt5l(maxmf5)
    ! File 4 sections and angular tables for the anisotropy correction
    ! of the multi-neutron recoil (anitab, anipz) (DLA, IAEA, Oct 2026)
@@ -85,6 +164,23 @@ module heatm
       1.57260305E-02_kr, 1.34630479E-02_kr, 1.11681395E-02_kr,&
       8.84675983E-03_kr, 6.50445797E-03_kr, 4.14703326E-03_kr,&
       1.78328072E-03_kr/)
+   ! 8-point Gauss-Legendre rule on (-1,1): the one rule of this module
+   ! for the integrals of the damage function, of the recoil energies
+   ! and of the mean momenta over a secondary energy, a cosine or a
+   ! photon energy interval (the 64-point rule above is kept where it
+   ! was used).  A 4-point rule is left only where nodes are stored
+   ! for the recoil convolutions. (DLA, IAEA, 18 Dec 2026)
+   integer,parameter::ng8=8
+   real(kr),dimension(ng8),parameter::g8x=(/&
+     -0.9602898564975362e0_kr,-0.7966664774136267e0_kr,&
+     -0.5255324099163290e0_kr,-0.1834346424956498e0_kr,&
+      0.1834346424956498e0_kr, 0.5255324099163290e0_kr,&
+      0.7966664774136267e0_kr, 0.9602898564975362e0_kr/)
+   real(kr),dimension(ng8),parameter::g8w=(/&
+      0.1012285362903771e0_kr, 0.2223810344533744e0_kr,&
+      0.3137066458778869e0_kr, 0.3626837833783617e0_kr,&
+      0.3626837833783617e0_kr, 0.3137066458778869e0_kr,&
+      0.2223810344533744e0_kr, 0.1012285362903771e0_kr/)
    integer::ne,kchk,iprint,lqs(nqamax),lprk
    integer::kkerma,mtrec,mtrec1,mtrec2
    real(kr),dimension(:),allocatable::qbar
@@ -107,6 +203,89 @@ module heatm
    ! from capdam, capmul and disbar (same model as the damage); <0 when
    ! not computed.  kkerma=2 lower limit (DLA, IAEA, 2 Nov 2026)
    real(kr)::erecv,erecm
+   ! yield of the File 6 product of the last sixbar call (DLA, IAEA, 17 Dec 2026)
+   real(kr)::yp6=0
+   ! legendre expansions of File 6 (cm) that become negative: lraw6 asks
+   ! h6ddx and h6dis for the value with its sign (see mu6 of getsix);
+   ! mtn6,izn6 list the products already reported (DLA, IAEA, 18 Dec 2026)
+   logical::lraw6=.false.
+   ! part of the value of h6ddx that depends on the secondary energy
+   ! only, kept for the cosine loop of mu6 when lcf6 is set: kcf6=0 zero
+   ! at every cosine, 1 legendre coefficients cf6(1:ncf6), 2 kalbach
+   ! (f0 scf6, r rcf6, slope acf6), 3 not kept (tabulated cosines);
+   ! plq6 the legendre polynomials at the 64 cosines of getsix
+   ! (speed only: the values are bit by bit those of the 64 calls)
+   ! (DLA, IAEA, 24 Dec 2026)
+   logical::lcf6=.false.
+   integer::kcf6=3,ncf6=0
+   real(kr)::cf6(65),scf6,rcf6,acf6
+   logical::lplq6=.false.
+   real(kr)::plq6(65,64)
+   ! one of the two File 4 tables used by hgtfle has negative values
+   ! (DLA, IAEA, 20 Dec 2026)
+   logical::lnegfl=.false.
+   ! rule for the distributions corrected by legfit or legpos, which are
+   ! not polynomials (DLA, IAEA, 20 Dec 2026)
+   integer,parameter::nqn=200
+   real(kr)::xqn(nqn),wqn(nqn)
+   ! reaction cross section at the current energy of nheat (DLA, IAEA, 19 Dec 2026)
+   real(kr)::xsnow=1
+   ! interpolation between the incident energies of a spectrum table:
+   ! a lower table whose secondary-energy range is below ubdeg times
+   ! the range of the upper table is a degenerate threshold table
+   ! (placeholder at the threshold of the reaction); in that interval
+   ! the two tables are mixed as they are (DLA, IAEA, 19 Dec 2026)
+   real(kr),parameter::ubdeg=0.1_kr
+   ! threshold placeholders (mrkchn of endf): threshold of the reaction
+   ! being processed (0 = none) and list, for the subsections jmrk of
+   ! its File 6, of the incident energies emrk that become that of the
+   ! threshold, smrk (mrktab, mrkenr); jmk6 is the subsection of sixbar
+   ! (DLA, IAEA, 21 Dec 2026)
+   real(kr),parameter::thrwid=1.e-3_kr
+   integer,parameter::nmrkmx=2000
+   integer::nmrk=0,jmk6=0
+   integer::jmrk(nmrkmx)
+   real(kr)::e0mk=0,emrk(nmrkmx),smrk(nmrkmx)
+   integer,parameter::nn6max=200
+   integer::nn6=0
+   integer::mtn6(nn6max),izn6(nn6max)
+   ! photons lumped in mt3 distributed among the nonelastic reactions
+   ! without photon data (gheat): nk9 extra values in the scratch
+   ! records (0 = not used) after position kw9, lk9 = option possible
+   ! (photons transported, not kkerma=1), eplo-ephi = range of incident
+   ! energy with own photon data for each mt (DLA, IAEA, 18 Dec 2026)
+   integer::nk9=0,kw9=0
+   ! words of the scratch records (was 96: 10 partials; 14 with the
+   ! internal ones need 100) (DLA, IAEA, 25 Dec 2026)
+   integer,parameter::ncrec=160
+   ! internal partials (kkerma>=2): partial kermas that the rules use
+   ! and the user did not request; computed, not written to the tape
+   ! (DLA, IAEA, 25 Dec 2026)
+   integer::nhid=0,mthid(4)
+   ! lowest threshold of the reactions that emit a particle after a
+   ! neutron ((n,2n), (n,n'x)), 0 if none (gheat; kcons3)
+   ! (DLA, IAEA, 25 Dec 2026)
+   real(kr)::enx3=0
+   ! second block of na9 values after position ka9: the part of each
+   ! weight that the reaction must emit as photons (energy balance above
+   ! its upper kinematic limit); na9=nk9 when the limits are computed,
+   ! 0 otherwise (one factor on the whole weight, as before)
+   ! (DLA, IAEA, 24 Dec 2026)
+   integer::na9=0,ka9=0
+   ! third block of nb9 values after position kb9: the prompt photon
+   ! energy of fission (EGP of MF1/MT458 x cross section), given after
+   ! the fixed part and before the free part; nb9=nk9 when the limits
+   ! are computed and MT458 is given, 0 otherwise
+   ! (DLA, IAEA, 24 Dec 2026)
+   integer::nb9=0,kb9=0
+   ! primary photons of File 6 (discrete e'<0): lpsh6 = their energy is
+   ! |e'|+e*awr/(awr+1) (binding part given, JENDL); .false. for the
+   ! ENDF/B-VIII.1 convention (|e'| is the photon energy at each incident
+   ! energy); npm6 = message given (DLA, IAEA, 18 Dec 2026)
+   logical::lpsh6=.true.
+   integer::npm6=0
+   logical::lk9=.false.
+   real(kr)::eplo(999),ephi(999)
    ! kkerma=3: group accumulators stored after the kinematic limits
    ! in each energy record, ngk=18 words: for the groups 1 inelastic
    ! (mt4, 51-91), 2 capture (mt102), 3 (n,xn) (mt16, 17, 37, 152,
@@ -167,6 +346,35 @@ module heatm
    ! exact path of tabdmn and anadmn (neutron-only reactions with
    ! Files 4 and 5; set by conbar, never for fission)
    logical::lcvx=.false.
+   ! break-up of the residual nucleus (flag LR of File 3): nbk
+   ! fragments (charge, mass in neutron masses) set by brkset; lrbk,
+   ! qmbk, qibk are LR, QM and QI of the reaction (set by nheat);
+   ! lbkc: the residual of the continuum mt91 breaks up (set by
+   ! conbar, used by cvdam); ibkm: message given
+   ! (DLA, IAEA, 18 Dec 2026)
+   integer,parameter::nbkmx=5
+   integer::nbk=0,lrbk=0,ibkm=0
+   real(kr)::zbk(nbkmx),abk(nbkmx),qmbk=0,qibk=0
+   logical::lbkc=.false.
+   ! charged particles that the evaluation does not describe, emitted
+   ! after the neutrons of the file ((n,np), (n,na), (n,2na), ...):
+   ! list, emitter, Q value and Lindhard constants set by cpkset, damage
+   ! by cpkdam.  lcpk: cvdam adds their kick at every momentum node of
+   ! the neutrons (set by conbar); lcp6: the same in the recoil
+   ! generated from the neutron of File 6 (set by nheat; kcp6=1 once
+   ! getsix has done it in the current pass)
+   ! (DLA, IAEA, 24 Dec 2026)
+   ! cvne: bins in the energy of the neutrons for the last momentum of
+   ! several neutrons (cpksum)
+   logical::lcpk=.false.,lcp6=.false.
+   integer::ncpk=0,nncp=0,kcp6=0
+   integer,parameter::cvne=16
+   real(kr)::zcpk(3),acpk(3),rlcp(4),flcp(4),qcpk=0,zecp=0,aecp=0
+   ! lbk6: the two-body recoil of a File 6 reaction breaks up, its
+   ! fragments share ebk6 (set by sixbar, used by getsix)
+   ! (DLA, IAEA, 19 Dec 2026)
+   logical::lbk6=.false.
+   real(kr)::ebk6=0
 
    ! target
    integer::izat
@@ -224,8 +432,7 @@ contains
    ! card 2
    !    matd     material to be processed
    !    npk      number of partial kermas desired (default=0)
-   !             (at most 10 with the kinematic limits: iprint=2
-   !             or kkerma=1,2; 34 otherwise)
+   !             (at most 10)
    !    nqa      number of user q values (default=0)
    !    ntemp    number of temperatures to process
    !             (default=0, meaning all on pendf)
@@ -348,24 +555,64 @@ contains
    !               - Old krecoil values: 2 -> mtrec=5,
    !                 1 -> mtrec=6999, 3 -> mtrec=1999 (but mt102
    !                 is now included in these ranges).
+   !    tolgr    common grid of the output tape (default=0)
+   !             (DLA, IAEA, 23 Dec 2026)
+   !             = 0 : the output tape keeps the grid of the input
+   !                   pendf tape (as before)
+   !             > 0 : fractional tolerance, at most 0.1 (0.005 in
+   !                   the inputs of the IAEA libraries).  heatr
+   !                   adds to the grid of each temperature the
+   !                   nodes needed for the heating mt301, the
+   !                   kinematic limit mt443 and the damage mt444
+   !                   to be linearly interpolable within tolgr,
+   !                   also as heating per collision (section /
+   !                   total, the form of the ace files), and for
+   !                   the quantities that acer tabulates on the
+   !                   same grid: the photon production and the
+   !                   production and heating of p, d, t, he3 and
+   !                   alpha.  The other sections of heatr (the
+   !                   partial kermas, mt442, mt445-447) are not
+   !                   tested; all are computed at every node.
+   !                   Candidates: the energies of the evaluation
+   !                   that are not in the grid, the two sides of
+   !                   the discontinuities of its tables, the
+   !                   onsets of the damage, and points dividing
+   !                   the intervals wider than 1 %; only the
+   !                   candidates needed are kept.  Every section
+   !                   of mf3, mf10, mf13 and mf23 of the temperature
+   !                   (the files reconr puts on its grid) is written
+   !                   on the common grid (the points of the input
+   !                   tape are kept; its sections get the new nodes
+   !                   by linear interpolation) and the dictionary is
+   !                   corrected; if no node is added the tape is
+   !                   written directly.  Every value of the sections
+   !                   of heatr is computed at its node.  Run heatr
+   !                   after reconr and broadr and before gaspr,
+   !                   purr, acer and groupr.
    ! card 3      for npk gt 0 only
    !    mtk      mt numbers for partial kermas desired
    !             total (mt301) will be provided automatically.
    !             partial kerma for reaction mt is mt+300
    !             and may not be properly defined unless
    !             a gamma file for mt is on endf tape.
+   !             (mt+300 above 447 is a heating too, e.g. 455
+   !             for mt155; values above 999 are not allowed:
+   !             mt700-849 are in 403-407, mt875-891 in 316)
+   !             (DLA, IAEA, 19 Dec 2026)
    !             special values allowed--
    !               303   non-elastic (all but mt2)
    !               304   inelastic (mt51 thru 91)
+   !               316   (n,2n), also given by levels mt875-891
    !               318   fission (mt18 or mt19, 20, 21, 38)
-   !               401   disappearance (mt102 thru 120)
+   !               401   disappearance (mt102 thru 120, 155,
+   !                     182, 191-193, 197)
    !               442   total photon ev-barns
    !               443   total kinematic kerma (high limit)
    !             damage energy production values--
    !               444   total
    !               445   elastic (mt2)
    !               446   inelastic (mt51 thru 91)
-   !               447   disappearance (mt102 thru 120)
+   !               447   disappearance (as 401)
    !          cards 4 and 5 for nqa gt 0 only
    ! card 4
    !    mta      mt numbers for users q values
@@ -378,6 +625,7 @@ contains
    !
    ! (DLA, IAEA, Oct 2026)
    !-------------------------------------------------------------------
+   use mathm ! provides legnod
    use mainio ! provides nsysi,nsyso
    use util   ! provides timer,openz,error,mess,repoz,closz
    use endf   ! provides endf routines and variables
@@ -385,16 +633,28 @@ contains
    ! internals
    integer::ntemp,local,npkk,i,nz,j,isave,iz,loc,nzq,nz0
    integer::nscr,nend4,nend6,iold,inew,itemp,idone,nb,nw
+   integer::noutr,nsg,nadd
    real(kr)::time,flag
-   ! up to 10 partial kermas with the kinematic limits
-   ! (kchk=1: 3*npk+7 words), 34 without (npk+3); arrays sized 50
-   ! (DLA, IAEA, Oct 2026)
-   integer,parameter::npkmax=55
+   ! at most npkusr=10 partial kermas (card 2).  npkmax is the
+   ! number of words of the records with the kinematic limits and the
+   ! groups of kkerma=3 (3*npk+7+ngk = 55 for 10 partials), not a
+   ! number of partials; the arrays of mt numbers have 50 words
+   ! (DLA, IAEA, Oct 2026).  The limit of 10 is checked when card 2
+   ! is read: 11 to 19 partials were accepted and 20 or more
+   ! corrupted the memory without a message; the texts said "34
+   ! without the kinematic check" (DLA, IAEA, 24 Dec 2026)
+   ! 25 Dec 2026: 67 words with the four internal partials of
+   ! kkerma>=2 (3*14+7+18); the limit of the user stays at 10
+   integer,parameter::npkmax=80
+   integer,parameter::npkusr=10
+   integer,parameter::mtint(4)=(/302,304,318,402/)
    integer::mtk(2+npkmax)
    real(kr)::z(17)
    real(kr),dimension(:),allocatable::tmp
    real(kr),parameter::qtest=99.e6_kr
-   real(kr),parameter::qflag=-1.e-9_kr
+   ! flag below any q value: with -1.e-9 a table ending with a negative
+   ! q lost its last values (DLA, IAEA, 18 Dec 2026)
+   real(kr),parameter::qflag=-1.e30_kr
    real(kr),parameter::zero=0
    integer,parameter::maxqbar=10000
    integer::mtkk,mtkchk
@@ -404,6 +664,8 @@ contains
    write(nsyso,&
      '(/'' heatr...prompt kerma'',48x,f8.1,''s'')') time
    write(nsyse,'(/'' heatr...'',60x,f8.1,''s'')') time
+
+   call legnod(nqn,xqn,wqn)
 
    !--read user input.
    nplot=0
@@ -420,7 +682,16 @@ contains
    break=0
    kkerma=0
    mtrec=0
-   read(nsysi,*) matd,npk,nqa,ntemp,local,iprint,break,kkerma,mtrec
+   ! tolgr: tolerance of the common grid, 0 = the grid of the input
+   ! tape as it is (DLA, IAEA, 23 Dec 2026)
+   tolgr=0
+   read(nsysi,*) matd,npk,nqa,ntemp,local,iprint,break,kkerma,mtrec,&
+     tolgr
+   if (tolgr.lt.zero.or.tolgr.gt.0.1e0_kr) call error('heatr',&
+     'illegal tolgr','0 (off) or the tolerance, at most 0.1')
+   ! at most 10 partial kermas (DLA, IAEA, 24 Dec 2026)
+   if (npk.gt.npkusr) call error('heatr',&
+     'requested too many kerma mt-s.','at most 10 partial kermas')
    ! mtrec (replaces krecoil): mt or range of mt's of MF6
    ! whose recoil subsections are removed (DLA, IAEA, Oct 2026)
    mtrec1=0
@@ -489,11 +760,18 @@ contains
    if (kchk.eq.1) npkk=3*npk+7+ngk
    if (npkk.gt.npkmax) call error('heatr',&
      'requested too many kerma mt-s.',&
-     'at most 10 with the kinematic check, 34 without')
+     'at most 10 partial kermas')
    if (nqa.gt.nqamax)&
      call error('heatr','requested too many q values.',' ')
    if (npk.gt.0) then
       read(nsysi,*) (mtk(i),i=1,npk)
+      ! the mt number of a partial has three digits
+      ! (DLA, IAEA, 19 Dec 2026)
+      do i=1,npk
+         if (mtk(i).gt.999) call error('heatr',&
+           'partial kerma mt above 999 cannot be written.',&
+           'mt700-849: use mt403-407; mt875-891: mt316')
+      enddo
    endif
    if (kkerma.eq.1) then
       if (npk.gt.0) then
@@ -510,13 +788,42 @@ contains
             endif
             if (npkk.gt.npkmax) call error('heatr',&
               'requested too many kerma mt-s.',&
-     'at most 10 with the kinematic check, 34 without')
+     'at most 10 partial kermas')
             mtk(npk)=443
          endif
        else
          npk=1
          mtk(npk)=443
        endif
+   endif
+   ! kkerma>=2: the rules use the partial kermas of elastic and
+   ! inelastic scattering, fission and capture (lower limit of capture
+   ! with the photon kicks, photons lumped in mt3, mt301 not below
+   ! the sum of its parts plus the limit of the rest: kcons2, kcons3,
+   ! gheat).  They acted only on the partials requested, so that mt301
+   ! depended on the list: FENDL-3.2d Mo-95 and Br-79 (photons lumped
+   ! in mt3) without mt402 in the list, mt301 up to 100 % lower at
+   ! low energy.  The ones not requested are added here as internal
+   ! partials: computed as the others, not written to the output tape
+   ! (hout).  (DLA, IAEA, 25 Dec 2026)
+   nhid=0
+   if (kkerma.ge.2) then
+      do j=1,4
+         mtkk=0
+         do i=1,npk
+            if (mtk(i).eq.mtint(j)) mtkk=i
+         enddo
+         if (mtkk.eq.0) then
+            npk=npk+1
+            mtk(npk)=mtint(j)
+            nhid=nhid+1
+            mthid(nhid)=mtint(j)
+         endif
+      enddo
+      npkk=3*npk+7+ngk
+      if (npkk.gt.npkmax) call error('heatr',&
+        'requested too many kerma mt-s.',&
+        'at most 10 partial kermas')
    endif
    allocate(tmp(maxqbar))
    loc=1
@@ -617,10 +924,26 @@ contains
    write(nsyso,'(&
      &'' total kerma option (kkerma) .......... '',i10/&
      &'' MF6 recoil removal (mtrec) ........... '',i10)') kkerma,mtrec
+   write(nsyso,'(&
+     &'' common grid tolerance (tolgr, 0 off) . '',f10.4)') tolgr
    if (ntemp.eq.0) ntemp=100
-   if (npk.ge.3) write(nsyso,'(&
-     &'' partial kerma mt-s desired ........... '',i10)') mtp(3)
-   if (npk.ge.4) write(nsyso,'(40x,i10)')(mtp(i),i=4,npk)
+   ! the internal partials are listed apart (DLA, IAEA, 25 Dec 2026)
+   j=0
+   do i=3,npk
+      if (lhidp(mtp(i))) cycle
+      j=j+1
+      if (j.eq.1) write(nsyso,'(&
+        &'' partial kerma mt-s desired ........... '',i10)') mtp(i)
+      if (j.gt.1) write(nsyso,'(40x,i10)') mtp(i)
+   enddo
+   j=0
+   do i=3,npk
+      if (.not.lhidp(mtp(i))) cycle
+      j=j+1
+      if (j.eq.1) write(nsyso,'(&
+        &'' internal partials (not written) ...... '',i10)') mtp(i)
+      if (j.gt.1) write(nsyso,'(40x,i10)') mtp(i)
+   enddo
    if (nqa.ne.0) then
       write(nsyso,'(&
         &'' auxiliary reactions .................. '',i10)') mta(1)
@@ -819,6 +1142,8 @@ contains
             endif
 
             !--analyze dictionary and read energy grids.
+            ! (DLA, IAEA, 18 Dec 2026)
+            lk9=(local.eq.0.and.kkerma.ne.1)
             call hinit(iold,nend4,nend6,nscr)
             ! reactions without photon data (diagnostic)
             ! (DLA, IAEA, 18 Oct 2026)
@@ -842,12 +1167,56 @@ contains
             endif
 
             !--write kermas on pendf tape.
-            call hout(iold)
+            ! tolgr>0: the tape of this temperature goes to a scratch
+            ! unit and hgrid copies it with all its MF3 sections on
+            ! the common grid (DLA, IAEA, 23 Dec 2026)
+            if (tolgr.gt.zero) then
+               call hsel(iold,inew)
+               ! the nodes of the model are computed (DLA, IAEA, 23 Dec 2026)
+               call hpas2(iold,inew,nscr,nend4,nend6,local)
+               ! if no node was added the grid of the tape is the
+               ! common grid already: the tape is written directly
+               ! (DLA, IAEA, 25 Dec 2026)
+               nadd=0
+               do i=1,ngt
+                  if (kgr(i).gt.0) nadd=nadd+1
+               enddo
+               if (nadd.gt.0) then
+                  noutr=nout
+                  nout=17
+                  if (noutr.lt.0) nout=-nout
+                  call openz(nout,1)
+                  call repoz(nout)
+                  call hout(iold)
+                  nsg=nout
+                  nout=noutr
+                  call hgrid(nsg,nout,itemp)
+                  call closz(nsg)
+               else
+                  call hout(iold)
+                  write(nsyso,'(/&
+                    &'' common grid: nodes added to the tape . '',i10)')&
+                    nadd
+               endif
+            else
+               call hout(iold)
+            endif
          endif
       endif
    enddo
 
    !--heatr is finished.
+   if (allocated(egr)) deallocate(egr)
+   if (allocated(egt)) deallocate(egt)
+   if (allocated(etp)) deallocate(etp)
+   ntp=0
+   if (allocated(qmod)) deallocate(qmod)
+   if (allocated(tqv)) deallocate(tqv)
+   if (allocated(qtq)) deallocate(qtq)
+   if (allocated(ecn)) deallocate(ecn)
+   if (allocated(edk)) deallocate(edk)
+   if (allocated(kgr)) deallocate(kgr)
+   if (allocated(e5t)) deallocate(e5t,d5t,h5t)
    if (allocated(c458)) deallocate(c458)
    if (allocated(cpoly)) deallocate(cpoly)
    if (allocated(hpoly)) deallocate(hpoly)
@@ -907,7 +1276,7 @@ contains
    integer::ifiss,i519,nb,nw,n6,nx,i,ifini,ii6,lf,n,nk,nfc,ifc
    integer::mfd,mtd,j,idone,mf4,mt4,ie,nmu,imu,npkk,idis
    integer::ielem,ik,nr,idnx,nen,law
-   integer::lrel,nmod
+   integer::lrel,nmod,nlib6
    integer::i6t,nl,l
    integer::lct6,iph102,nrec102,n4rec102,npho102,ipm102,lep6,nbad6
    integer::ie1bad,iok,nwl
@@ -917,11 +1286,18 @@ contains
    real(kr),dimension(:),allocatable::rb
    character(60)::strng2
    integer::nscr6,l0,nb0,nw0
+   ! yields where the cross section is zero (DLA, IAEA, 23 Dec 2026)
+   integer::nyz,nyz6,mat6s,mf6s,mt6s
+   real(kr)::yzm
+   logical::lx3
+   real(kr),dimension(:),allocatable::a3x
    integer::nrm,nrmt,imiss
+   ! residual of File 6 given without distribution (DLA, IAEA, 19 Dec 2026)
+   integer::ilp6,nhv0,nhvd,izhv0
    logical::inrec,norec
    integer::nk6(maxmf6)
    real(kr)::zar,awrr,e,enext,y,yld,test,efix
-   real(kr)::c(64)
+   real(kr)::c(ncrec)
    character(60)::strng
    real(kr),dimension(:),allocatable::scr
    ! File 6 yield buffer: 5248 words needed in NDLIB (JENDL-5 MT201-207
@@ -948,6 +1324,7 @@ contains
    mt107=0
    mt16=0
    nmiss4=0
+   ibkm=0
    mgam=0
    ifiss=0
    mt19=0
@@ -970,6 +1347,9 @@ contains
    call findf(matd,1,451,nendf)
    call contio(nendf,0,0,c(1),nb,nw)
    n6=n2h
+   nlib6=n1h
+   lpsh6=.true.
+   npm6=0
    call contio(nendf,0,0,c(1),nb,nw)
    nx=0
    if (n1h.ne.0) then
@@ -987,6 +1367,10 @@ contains
       if (c2h.gt.etop) etop=c2h
       lrel=l1h
       nmod=n2h
+      ! convention of the primary photons of File 6, as acer (acelpp):
+      ! ENDF/B-VIII.1 (nlib=0, nver=8, lrel=1) gives the photon energy
+      ! at each incident energy (DLA, IAEA, 18 Dec 2026)
+      if (nlib6.eq.0.and.nmod.eq.8.and.lrel.eq.1) lpsh6=.false.
    endif
    allocate(scr(npage+50))
    call hdatio(nendf,0,0,scr,nb,nw)
@@ -1468,6 +1852,10 @@ contains
             norec=(mtrec.lt.0.and.mth.ge.mtrec1.and.mth.le.mtrec2.and.&
               .not.((mth.ge.18.and.mth.le.21).or.mth.eq.38))
             imiss=0
+            ilp6=0
+            nhv0=0
+            nhvd=0
+            izhv0=0
             lct6=nint(scr(4))
             iph102=0
             nrec102=0
@@ -1477,9 +1865,20 @@ contains
             zar=c1h+1
             awrr=c2h+1
             ielem=mod(nint(c1h),1000)
+            ! cross section of this reaction in the evaluation, for the
+            ! check of its yields (DLA, IAEA, 23 Dec 2026)
+            mat6s=math
+            mf6s=mfh
+            mt6s=mth
+            call lod3(nendf,mt6s,a3x,lx3)
+            math=mat6s
+            mfh=mf6s
+            mth=mt6s
+            nyz6=0
+            yzm=0
             do ik=1,nk
                l=1
-               call tab1io(nscr6,nend6,0,scr(l),nb,nw)
+               call tab1io(nscr6,0,0,scr(l),nb,nw)
                l=l+nw
                ! the whole yield TAB1 must fit in scr (DLA, IAEA, 5 Nov 2026)
                if (6+2*nint(scr(5))+2*nint(scr(6)).gt.size(scr)) then
@@ -1488,12 +1887,42 @@ contains
                   call error('hinit',strng,'increase nwscr6')
                endif
                do while (nb.ne.0)
-                  call moreio(nscr6,nend6,0,scr(l),nb,nw)
+                  call moreio(nscr6,0,0,scr(l),nb,nw)
                   l=l+nw
+               enddo
+               ! a yield above the number of nucleons given at an energy
+               ! where the cross section of the reaction is zero (a
+               ! production divided by zero in the evaluation; FENDL-3.2d
+               ! Cr-52 mt5: 5.5e8 and 1.1e9 at 11.5 and 12 MeV) is zero
+               ! times a number at that energy, but between it and the
+               ! next energy with cross section the yield interpolated by
+               ! its law gave hundreds of barns of production: it takes
+               ! the yield of the nearest energy of its table where the
+               ! cross section is not zero.  (DLA, IAEA, 23 Dec 2026)
+               if (lx3) then
+                  call yzfix(scr,a3x,awr+1,nyz,yzm)
+                  nyz6=nyz6+nyz
+               endif
+               l=1
+               call tab1io(0,nend6,0,scr(l),nb,nw)
+               do while (nb.ne.0)
+                  l=l+nw
+                  call moreio(0,nend6,0,scr(l),nb,nw)
                enddo
                nr=n1h
                zap=c1h
                law=l2h
+               ! last light particle with a distribution; heavy products
+               ! with and without distribution (DLA, IAEA, 19 Dec 2026)
+               if (nint(zap).gt.0.and.nint(zap).le.2004.and.law.ne.0) ilp6=ik
+               if (nint(zap).gt.2004) then
+                  if (law.eq.0) then
+                     nhv0=nhv0+1
+                     izhv0=nint(zap)
+                  else
+                     nhvd=nhvd+1
+                  endif
+               endif
                if (nint(zap).eq.0) then
                   i6p=i6p+1
                   mt6yp(i6p)=mth
@@ -1649,6 +2078,24 @@ contains
                   if (mth.eq.102.and..not.norec) ipm102=1
                endif
             endif
+            ! residual given only without distribution (law 0) in a
+            ! section other than mt5 (mt5tab), capture (photon momentum)
+            ! and fission: sixbar skips it and, the charge of the section
+            ! being balanced, no recoil was generated: no recoil in the
+            ! upper kinematic limit and no recoil damage (same in the
+            ! LANL code; ENDF/B-VIII.1 Mn-54 and Os-191 mt24, Pm-145
+            ! mt103).  It is treated as a section that does not give the
+            ! recoil: one-particle recoil from the last light particle
+            ! that has a distribution. (DLA, IAEA, 19 Dec 2026)
+            if (mt6no(ii6).eq.0.and.nhv0.gt.0.and.nhvd.eq.0.and.&
+              ilp6.gt.0.and.mth.ne.5.and.mth.ne.102.and..not.norec.and.&
+              .not.((mth.ge.18.and.mth.le.21).or.mth.eq.38)) then
+               write(strng,'(''mf6, mt'',i3,'' gives recoil za='',i6,&
+                 &'' with law=0'')') mth,izhv0
+               call mess('hinit',strng,&
+                 'one-particle recoil approx. used.')
+               mt6no(ii6)=ilp6
+            endif
             ! the photon-momentum recoil for mt102 is
             ! computed from the first photon subsection (it was taken
             ! from the last subsection, wrong when the recoil is last)
@@ -1677,6 +2124,13 @@ contains
                      mt6no(ii6)=0
                   endif
                endif
+            endif
+            if (nyz6.gt.0) then
+               write(strng,'(''mf6 mt'',i3,'':'',i5,'' yields up to'',&
+                 &1p,e9.2,'' where mt'',i3,'' is zero'')')&
+                 mth,nyz6,yzm,mth
+               call mess('hinit',strng,&
+                 'yield of the nearest energy with cross section used')
             endif
             if (norec.and.imiss.ne.0) then
                write(strng,'(''mf6, mt'',i3,&
@@ -1712,14 +2166,40 @@ contains
    call atend(nend4,nscr)
    call repoz(nend4)
    call repoz(nscr)
+   ! photons lumped in mt3 and partial kermas requested: one weight
+   ! per kerma in the scratch records (DLA, IAEA, 18 Dec 2026)
+   nk9=0
+   if (lk9.and.npk.ge.3) then
+      do i=1,ngd
+         if (mtgd(i).eq.3) nk9=npk-1
+      enddo
+   endif
+   if (nk9.gt.0) call phrang(nscr)
    call repoz(nendf)
 
    !--store energy grid of the total cross section.
    call findf(matd,3,1,nin)
    npkk=npk
    if (kchk.eq.1) npkk=3*npk-2+ngk
+   ! weights for the mt3 photons (DLA, IAEA, 18 Dec 2026)
+   kw9=npkk
+   npkk=npkk+nk9
+   ! fixed part of the weights (DLA, IAEA, 24 Dec 2026)
+   ka9=npkk
+   na9=0
+   if (kchk.eq.1) na9=nk9
+   npkk=npkk+na9
+   ! prompt photons of fission (DLA, IAEA, 24 Dec 2026)
+   kb9=npkk
+   nb9=0
+   if (kchk.eq.1.and.mt458.eq.1) nb9=nk9
+   npkk=npkk+nb9
    if (mgam.gt.0) npkk=npkk+3
    if (mgam.eq.0.and.i6.gt.0) npkk=npkk+1
+   ! the scratch records have ncrec words (DLA, IAEA, 24 Dec 2026)
+   if (npkk.gt.ncrec) call error('heatr',&
+     'too many partial kermas with photons lumped in mt3',&
+     'scratch record above its length')
    do i=1,npkk
       c(i)=0
    enddo
@@ -1732,6 +2212,17 @@ contains
    allocate(bufo(nbuf))
    ne=0
    nen=1
+   ngr=0
+   lpas2=.false.
+   nopc=0
+   ntopc=0
+   nrpc=0
+   ntrpc=0
+   krpc=0
+   ! the nodes of the tape are stored first (egt); with tolgr>0 the
+   ! candidate nodes are merged with them (hcand), and heatr computes
+   ! at all of them (DLA, IAEA, 23 Dec 2026)
+   ngt=0
    do while (nen.gt.0)
       ne=ne+1
       test=enext*fact
@@ -1740,13 +2231,53 @@ contains
       call gety1(e,enext,idis,y,nin,scr)
       nen=ne
       if (enext.gt.big-big/100) nen=-nen
-      c(1)=e
-      call loada(nen,c,npkk,iold,bufo,nbuf)
+      call addgt(e)
       if (idis.gt.0.and.idnx.gt.0) idnx=0
       if (idis.gt.0.and.idnx.eq.0) idnx=1
       if (idis.eq.0) idnx=0
    enddo
+   if (allocated(kgr)) deallocate(kgr)
+   ! the nodes of the tape are kept (DLA, IAEA, 24 Dec 2026)
+   if (allocated(etp)) deallocate(etp)
+   allocate(etp(max(ngt,1)))
+   ntp=ngt
+   if (ngt.gt.0) etp(1:ngt)=egt(1:ngt)
+   if (tolgr.gt.zero) then
+      call hcand(nendf)
+      call repoz(nendf)
+   endif
+   ne=ngt
+   do i=1,ne
+      e=egt(i)
+      c(1)=e
+      ! node of the grid for mt5tab (DLA, IAEA, 22 Dec 2026)
+      call addgr(e)
+      nen=i
+      if (i.eq.ne) nen=-nen
+      call loada(nen,c,npkk,iold,bufo,nbuf)
+   enddo
    elast=e
+   ! storage of the model (DLA, IAEA, 23 Dec 2026)
+   lqm=tolgr.gt.zero
+   if (allocated(qmod)) deallocate(qmod)
+   if (allocated(tqv)) deallocate(tqv)
+   if (allocated(qtq)) deallocate(qtq)
+   if (lqm) then
+      nqc=npk
+      if (kchk.eq.1) nqc=3*npk-2+ngk
+      nqc=nqc+nk9
+      ! and their fixed part (DLA, IAEA, 24 Dec 2026)
+      if (kchk.eq.1) nqc=nqc+nk9
+      ! and the prompt photons of fission (DLA, IAEA, 24 Dec 2026)
+      if (kchk.eq.1.and.mt458.eq.1) nqc=nqc+nk9
+      allocate(qmod(nqc,ne))
+      allocate(tqv(ntq,ne))
+      allocate(qtq(ntq,ne))
+      qmod=0
+      tqv=0
+      qtq=0
+      dtq=0
+   endif
    call tosend(nin,0,0,scr)
    deallocate(bufo)
    deallocate(scr)
@@ -2098,6 +2629,19 @@ contains
    integer::ipfr,irfr,ipnp,irnp,ipgp,irgp
    integer::npkt,intt,isave,npkkk,nwmax,iflag
    integer::i5add
+   logical::lopf
+   ! light charged particles given in the File 6 section (izg6) and
+   ! flag of a reaction with one that is not given (DLA, IAEA,
+   ! 24 Dec 2026)
+   integer,parameter::ng6mx=60
+   integer::ng6,izg6(ng6mx)
+   logical::l6ncp
+   ! l6cap: none of them is given and the recoil is generated: the
+   ! section has what Files 4 and 5 would give
+   logical::l6cap
+   ! cross section of the reaction at the node, for the model
+   ! (DLA, IAEA, 23 Dec 2026)
+   real(kr)::sgq
    integer::nnr,ncr,zcr(3),acr(3)
    logical::lf5,lfis
    real(kr)::dfis
@@ -2107,10 +2651,15 @@ contains
    real(kr)::ebarp,yldp,yp,hp,damep,ebal6p,hmin,hmax,tt
    real(kr)::hmx,hcv
    real(kr)::qfr,qnp,qgp,efr
+   real(kr)::egp9,wb9
+   ! mean laboratory energy of the neutron of the current File 6
+   ! section at every energy of the grid (-1: not given), for capmul
+   ! (DLA, IAEA, 24 Dec 2026)
+   real(kr),dimension(:),allocatable::en6n
    real(kr)::hrec,arres
    integer::kgb,kg
    integer::nnres,ncres,zcres(3),acres(3)
-   real(kr)::c(64)
+   real(kr)::c(ncrec)
    integer::imt(50)
    character(60)::strng,strng1,strng2
    real(kr),dimension(:),allocatable::b
@@ -2148,10 +2697,25 @@ contains
    allocate(scr(npage+50))
    allocate(bufo(nbuf))
    allocate(bufn(nbuf))
+   allocate(en6n(max(ne,1)))
+   en6n=-1
    awfac=1/awr
    aw1fac=1/(awr+1)
    npkk=npk
    if (kchk.eq.1) npkk=3*npk-2+ngk
+   ! weights for the mt3 photons (DLA, IAEA, 18 Dec 2026)
+   kw9=npkk
+   npkk=npkk+nk9
+   ! fixed part of the weights (DLA, IAEA, 24 Dec 2026)
+   ka9=npkk
+   na9=0
+   if (kchk.eq.1) na9=nk9
+   npkk=npkk+na9
+   ! prompt photons of fission (DLA, IAEA, 24 Dec 2026)
+   kb9=npkk
+   nb9=0
+   if (kchk.eq.1.and.mt458.eq.1) nb9=nk9
+   npkk=npkk+nb9
    if (mgam.gt.0) npkk=npkk+3
    if (mgam.eq.0.and.i6.gt.0) npkk=npkk+1
    npkkk=0
@@ -2163,8 +2727,16 @@ contains
    ipk=2
    do while (idame.eq.0.and.ipk.lt.npk)
       ipk=ipk+1
-      if (mtp(ipk).ge.444) idame=1
+      if (ldamp(mtp(ipk))) idame=1
    enddo
+   ! kkerma>=2: the lower kinematic limits use the recoil energy and
+   ! the damage of the reactions (capdam, capmul, disbar, conbar),
+   ! which were computed only when a damage partial was requested:
+   ! without mt444 in the list the limits were zero there and mt301
+   ! came out lower (FENDL-3.2d Mo-95 -37 % at 968 eV, N-14 -4.7 % at
+   ! 8.6 MeV).  With kkerma>=2 they are always computed; mt444-447
+   ! are written only if requested.  (DLA, IAEA, 25 Dec 2026)
+   if (kkerma.ge.2) idame=1
    n6=0
    j6=0
    i6g=0
@@ -2174,6 +2746,9 @@ contains
    jrec=0
    last6=0
    new6=0
+   ng6=0
+   l6ncp=.false.
+   l6cap=.false.
    qsave=0
    pnue=0
 
@@ -2212,6 +2787,10 @@ contains
 
    !--compute heating from this section.
   120 continue
+   ! flags of the File 6 subsection (set at 179) (DLA, IAEA, 24 Dec 2026)
+   l6ncp=.false.
+   l6cap=.false.
+   kcp6=0
    e=0
    call gety1(e,thresh,idis,y,nin,b)
    thresh=sigfig(thresh,7,0)
@@ -2219,6 +2798,14 @@ contains
    q=c2h
    qendf=q
    lr=l2h
+   ! for the damage of a residual that breaks up (DLA, IAEA, 18 Dec 2026)
+   lrbk=lr
+   qmbk=t
+   qibk=q
+   ! threshold for the placeholder tables; the Q of mt5 is not that of
+   ! its reactions (DLA, IAEA, 21 Dec 2026)
+   e0mk=0
+   if (q.lt.0.and.mth.ne.5.and.awrt.gt.0) e0mk=-q*(awrt+1)/awrt
    qs=0
    q0=0
    h0=0
@@ -2245,6 +2832,13 @@ contains
       call tosend(nend6,0,0,scr)
       go to 105
    endif
+   ! threshold placeholders of its tables (DLA, IAEA, 21 Dec 2026)
+   nmrk=0
+   if (e0mk.gt.0) then
+      call mrktab(nend6,n6)
+      call findf(matd,6,mtd,nend6)
+      call contio(nend6,0,0,scr,nb,nw)
+   endif
    ! fission given in File 6: damage table from the
    ! neutron subsection, then position again at the section start
    ! (DLA, IAEA, 5 Oct 2026)
@@ -2256,10 +2850,20 @@ contains
    endif
    i6g=i6g+1
    ! one-particle recoil correction for multi-particle emission
+   ! also for the upper kinematic limit (DLA, IAEA, 18 Dec 2026)
    nrt=0
-   if (idame.gt.0.and.mt6no(i6g).gt.0.and.mtd.ne.5.and.mtd.ne.102.and.&
-     .not.((mtd.ge.18.and.mtd.le.21).or.mtd.eq.38))&
-     call oprtab(nend6,matd,mtd,scr(1),scr(2),lct,n6,mt6no(i6g))
+   if ((idame.gt.0.or.kchk.ne.0).and.mt6no(i6g).gt.0.and.mtd.ne.5.and.&
+     mtd.ne.102.and..not.((mtd.ge.18.and.mtd.le.21).or.mtd.eq.38)) then
+      ! the table does not depend on the grid: that of the first pass
+      ! is used in the second pass of the common grid
+      ! (DLA, IAEA, 23 Dec 2026)
+      lopf=.false.
+      if (lpas2) call oprback(mtd,mt6no(i6g),lopf)
+      if (.not.lopf) then
+         call oprtab(nend6,matd,mtd,scr(1),scr(2),lct,n6,mt6no(i6g))
+         if (tolgr.gt.zero.and..not.lpas2) call oprkeep(mtd,mt6no(i6g))
+      endif
+   endif
    ! mt5 residuals without distribution (LAW=0) or not
    ! given: recoil from the momentum balance of the light particles,
    ! added once, in the first subsection processed (DLA, IAEA, 6 Oct 2026)
@@ -2283,6 +2887,7 @@ contains
    if (j6.eq.n6.and.mt6no(i6g).eq.0) last6=1
    new6=0
    if (j6.eq.1.and.irec.eq.0) new6=1
+   if (new6.eq.1) en6n=-1
   124 continue
 
    !--adjust fission q to e(in)=0 prompt value
@@ -2344,6 +2949,10 @@ contains
    icon=1
    q0=0
    if (lr.ne.0.and.lr.ne.31) q0=t
+   ! inelastic levels of an isomeric target: QM is the energy of the
+   ! isomer (ELIS), it was not in the balance (QM=0 for targets in
+   ! the ground state) (DLA, IAEA, 17 Dec 2026)
+   if (iverf.ge.6.and.mth.ge.51.and.mth.le.91) q0=t
    if (iimt.ne.0) q0=qs
    if (mth.eq.91) go to 160
    yld=1
@@ -2367,6 +2976,15 @@ contains
    if (iverf.le.5.and.mth.ge.700.and.mth.le.799) go to 171
    if (iverf.ge.6.and.mth.ge.600.and.mth.le.849) go to 171
    q0=q
+   ! a constant user q is used here too, as the tabulated one: in the
+   ! balance and in the recoil (gheat uses it for the capture photons);
+   ! it was ignored without a message (DLA, IAEA, 18 Dec 2026)
+   if (iimt.ne.0) then
+      if (qs.lt.qtest) then
+         q0=qs
+         q=qs
+      endif
+   endif
    if (idame.gt.0) call capdam(e,dame,q,za,awr,mtd)
    go to 180
   171 continue
@@ -2389,6 +3007,10 @@ contains
    if (iverf.le.5.and.mth.eq.780) qsave=q
    if (iverf.le.5) q0=qsave
    if (iverf.ge.6) q0=t
+   ! constant user q in the balance, as for mt51-91 (DLA, IAEA, 18 Dec 2026)
+   if (iimt.ne.0) then
+      if (qs.lt.qtest) q0=qs
+   endif
    yld=1
    nwa=na
    call disbar(e,ebar,dame,q,za,awr,nend4,matd,mtd,a,nwa)
@@ -2398,6 +3020,10 @@ contains
    yld=1
    if (iverf.le.5) q0=qsave
    if (iverf.ge.6) q0=t
+   ! constant user q in the balance (DLA, IAEA, 18 Dec 2026)
+   if (iimt.ne.0) then
+      if (qs.lt.qtest) q0=qs
+   endif
    if (idame.gt.0) call capdam(e,dame,q,za,awr,mtd)
    go to 180
    ! file 6 reactions
@@ -2460,6 +3086,31 @@ contains
          izap=nint(zat+1-zap)
       endif
    endif
+   ! light charged particles given in this section; at its last
+   ! subsection: does the reaction emit one that is not given?
+   ! (DLA, IAEA, 24 Dec 2026)
+   if (new6.eq.1) ng6=0
+   if (irec.eq.0.and.izap.gt.1000.and.izap.le.2004.and.ng6.lt.ng6mx) then
+      ng6=ng6+1
+      izg6(ng6)=izap
+   endif
+   l6ncp=.false.
+   l6cap=.false.
+   if (last6.eq.1.and.(kchk.ne.0.or.idame.gt.0)) then
+      l6ncp=cpng(mtd,izg6,ng6)
+      l6cap=l6ncp.and.ng6.eq.0.and.irec.gt.0
+      if (l6ncp.and..not.lpas2) then
+         write(strng1,'(''mt'',i3,'': charged particle not given in '',&
+           &''file 6'')') mtd
+         if (l6cap) then
+            call mess('nheat',strng1,&
+              'limits and damage as for the reaction in files 4 and 5')
+         else
+            call mess('nheat',strng1,&
+              'upper kinematic limit = energy balance before photons')
+         endif
+      endif
+   endif
    if (iprint.ne.1) go to 182
    if (qs.ge.qtest) go to 178
    if (idame.eq.0) write(nsyso,'(/&
@@ -2504,6 +3155,10 @@ contains
    call finda(nn,c,npkk,iold,bufo,nbuf)
    e=c(1)
    e=sigfig(e,9,0)
+   if (lqm) then
+      cbq(1:nqc)=c(1:nqc)
+      sgq=0
+   endif
    if (new6.eq.1) c(npkk)=0
    if (mtd.ne.2) go to 193
    if (e.lt.elst.and.nn.lt.ne) go to 193
@@ -2537,6 +3192,7 @@ contains
   193 continue
    if (e.lt.thresh) go to 290
    call gety1(e,enext,idis,y,nin,b) ! y is the reaction cross section
+   sgq=y
    ! check for energy-dependent q
    if (iimt.gt.0) then
       if (qa(iimt).ge.qtest) then
@@ -2546,15 +3202,55 @@ contains
       endif
    endif
    erecv=-1
+   xsnow=y
+   ebl6=-1
    if (icon.eq.1) call disbar(e,ebar,dame,q,za,awr,&
      nend4,matd,mtd,a,nwa)
    if (icon.eq.2) call conbar(e,ebar,dame,nendf,nscr,matd,mtd,&
      a,nwa,d,nwm,yld,q)
    if (icon.eq.0.and.idame.gt.0) call capdam(e,dame,q,za,awr,mtd)
+   ! reaction that gives only its neutron in File 6: the kick of the
+   ! charged particles at every cm energy and cosine of the neutron
+   ! (getsix, rec6cm) (DLA, IAEA, 24 Dec 2026)
+   lcp6=.false.
+   if (icon.lt.0.and.irec.gt.0.and.l6cap.and.idame.gt.0) then
+      call cpkset(mtd,za,awr,q)
+      lcp6=ncpk.gt.0.and.nncp.eq.1
+   endif
    if (icon.lt.0)&
      call sixbar(e,ebar,yld,dame,nend6,a,nwa,nscr,d,nwm,n6,j6,irec,jrec,iflag)
+   lcp6=.false.
+   ! mean energy of the neutron of this section (DLA, IAEA, 24 Dec 2026)
+   if (icon.lt.0.and.irec.eq.0.and.izap.eq.1.and.nn.le.size(en6n))&
+     en6n(nn)=ebar
    ! one-particle recoil: correction for the other emitted particles (DLA, IAEA)
-   if (icon.lt.0.and.irec.gt.0.and.nrt.gt.0) dame=dame*oprfac(e)
+   ! (not where the kick of the charged particles has been integrated
+   ! for the only neutron of the reaction, kcp6) (DLA, IAEA, 24 Dec 2026)
+   if (icon.lt.0.and.irec.gt.0.and.nrt.gt.0.and.kcp6.eq.0)&
+     dame=dame*oprfac(e)
+   ! reaction that gives none of its charged particles in File 6 (only
+   ! the neutron; (n,na), (n,np), (n,nd), (n,nt)): damage as for the
+   ! same reaction given in Files 4 and 5, capmul (sequential emission,
+   ! the charged particle with the LANL method: its kick on the
+   ! residual, the partition of the true residual and the damage of the
+   ! particle itself).  It was the damage of the recoil generated from
+   ! the neutron alone, the charged particle left inside the residual
+   ! (same in the LANL code): per reaction 0.65-0.93 of the other
+   ! representation for (n,np), 0.35-0.40 for (n,na) (FENDL-3.2d
+   ! Cd-110, Ta-181 written in File 6).  (DLA, IAEA, 24 Dec 2026)
+   ! With the mean energy of the neutron that the section gives
+   ! (DLA, IAEA, 24 Dec 2026)
+   ! Not where getsix has integrated the kick over the distribution of
+   ! the neutron (kcp6; cm data, LAW=1, one neutron): capmul is left for
+   ! the other cases (DLA, IAEA, 24 Dec 2026)
+   if (icon.lt.0.and.irec.gt.0.and.l6cap.and.idame.gt.0.and.&
+     kcp6.eq.0) then
+      if (nn.le.size(en6n)) then
+         call capmul(e,dame,q,za,awr,mtd,en6n(nn))
+      else
+         call capmul(e,dame,q,za,awr,mtd)
+      endif
+   endif
    if (yld0.eq.zero) yld0=yld
    ! correct fission q for current incident energy
    if ((mtd.ge.18.and.mtd.le.21).or.mtd.eq.38) then
@@ -2615,6 +3311,9 @@ contains
          h=ebar*yld*y
       else
          h=h0*y
+         ! fission photons given in File 6: their energy, not the
+         ! prompt fission energy (DLA, IAEA, 17 Dec 2026)
+         if (izap.eq.0) h=ebar*yp6*y
       endif
       dame=dame*y
       c(npkk)=c(npkk)+h
@@ -2663,9 +3362,16 @@ contains
             h=h0*y
             if (idame.gt.0) dfis=fis6dm(e)
          endif
+         ! prompt fission photons given in File 6 are transported:
+         ! out of the heating, as those of Files 12 and 13
+         ! (DLA, IAEA, 17 Dec 2026)
+         if (izap.eq.0.and.local.eq.0) h=h-ebar*yp6*y
          dame=dfis*y
       endif
    endif
+
+   ! test quantities of the selection of nodes (DLA, IAEA, 23 Dec 2026)
+   if (lqm) call tqacc(mtd,icon,irec,izap,yld,ebar,y,h)
 
    !--accumulate total and partial heating factors.
    c(2)=c(2)+h+ebal6
@@ -2718,13 +3424,22 @@ contains
       ! partial kermas
       do ii=1,nmt
          indxx=imt(ii)
-         if (mtp(indxx).ge.444) c(indxx)=c(indxx)+dame
-         if (mtp(indxx).lt.442) c(indxx)=c(indxx)+h+ebal6
+         if (ldamp(mtp(indxx))) c(indxx)=c(indxx)+dame
+         if (.not.lspec(mtp(indxx))) c(indxx)=c(indxx)+h+ebal6
       enddo
    endif
 
    !--compute kinematic limits on heating, if desired.
-   if (kchk.eq.0) go to 290
+   if (kchk.eq.0) then
+      ! weight for the mt3 photons: the heating of the reaction (no
+      ! kinematic limits here); with File 6, the energy that its
+      ! products do not carry (DLA, IAEA, 18 Dec 2026)
+      if (nk9.gt.0.and.icon.ge.0)&
+        call k9acc(c,h,zero,zero,mtd,e,imt,nmt)
+      if (nk9.gt.0.and.icon.lt.0)&
+        call k9acc(c,ebal6,zero,zero,mtd,e,imt,nmt)
+      go to 290
+   endif
    if (icon.lt.0) go to 275
    if (mtd.ne.2) go to 215
    hmin=h
@@ -2775,14 +3490,20 @@ contains
    test=10
    if (mtd.ne.16.or.awr.lt.test) go to 265
    hmin=0
-   hmax=y*(e+ebar)/(awr-1)
+   ! upper limit: recoil of the residual with the momentum of the two
+   ! neutrons, emitted independently and isotropically in the
+   ! laboratory (the LANL formula, e+ebar, has the momentum of one
+   ! neutron) (DLA, IAEA, 18 Dec 2026)
+   hmax=y*(e+2*ebar)/(awr-1)
    if (hmax.gt.h) hmax=h
    go to 285
   265 continue
    test=10
    if (mtd.ne.17.or.awr.lt.test) go to 270
    hmin=0
-   hmax=y*(e+2*ebar)/(awr-2)
+   ! three neutrons (the LANL formula, e+2*ebar, has two)
+   ! (DLA, IAEA, 18 Dec 2026)
+   hmax=y*(e+3*ebar)/(awr-2)
    if (hmax.gt.h) hmax=h
    go to 285
   270 continue
@@ -2792,6 +3513,24 @@ contains
   275 continue
    hmin=h
    hmax=h
+   ! recoil generated for a reaction that emits several particles
+   ! (one-particle recoil): the upper limit takes the mean recoil
+   ! energy of the independent emission of all of them (factor of
+   ! oprtab, not below 1); the lower limit keeps the one-particle
+   ! value (DLA, IAEA, 18 Dec 2026)
+   if (irec.gt.0.and.nrt.gt.0) hmax=h*max(one,oprhef(e))
+   ! reaction that emits a light charged particle which the section
+   ! does not give ((n,np), (n,na), (n,nd), (n,nt) with only the
+   ! neutron): its energy is part of ebal6, the energy that the
+   ! products given do not carry, and is deposited locally: the upper
+   ! limit is the energy balance before the photons, as for the same
+   ! reaction given in Files 4 and 5 (hmax=h above).  It was the
+   ! generated recoil alone, as in the LANL code: FENDL-3.2d Cd-110
+   ! mt22-33 written in File 6, mt443 10.6 % below the same data in
+   ! Files 4 and 5 at 20 MeV.  The lower limit keeps the recoil (the
+   ! energy of the particle is not a kinematic bound).
+   ! (DLA, IAEA, 24 Dec 2026)
+   if (l6ncp.and.last6.eq.1.and.ebal6.gt.zero) hmax=max(hmax,h+ebal6)
   285 continue
    ! no lower kinematic limit for fission. Its heating
    ! comes from MF1/MT458 (h0 = EFR+EGP), not from an energy balance,
@@ -2818,17 +3557,26 @@ contains
    ! for the fit uncertainty and for nuclides without systematics;
    ! kkerma=2: mt301 lower by at most 9.4e-4 (ENDF/B-VIII.1 Pu-240),
    ! mt444 unchanged (DLA, IAEA, 17 Oct 2026)
+   ! prompt photon energy of fission (EGP of MF1/MT458, polynomial or
+   ! table at e) x cross section: what fission gives to the photons
+   ! lumped in mt3 before the free part of the weights (k9acc); h=0 in
+   ! the MF6 subsections after the first one (DLA, IAEA, 24 Dec 2026)
+   wb9=0
    if ((mtd.ge.18.and.mtd.le.21).or.mtd.eq.38) then
       hmin=0
       if (mt458.eq.1) then
          if (lfc.eq.0) then
             efr=c458(1+nply*18)
+            egp9=c458(7+nply*18)
             do i=nply-1,0,-1
                efr=efr*e+c458(1+i*18)
+               egp9=egp9*e+c458(7+i*18)
             enddo
          else
             efr=qfr
+            egp9=qgp
          endif
+         if (h.gt.zero) wb9=y*max(zero,egp9)
          if (e.gt.efrs) efr=efrst-efrslp*(e-efrs)
          ! h=0 in the MF6 subsections after the first one (h0 counted
          ! once): no limit added there
@@ -2907,12 +3655,21 @@ contains
    c(2+npkt)=c(2+npkt)+hmin
    c(2+2*npkt)=c(2+2*npkt)+hmx
   283 continue
+   ! weight for the mt3 photons: heating above the lower limit (with
+   ! File 6, the energy that its products do not carry)
+   ! (DLA, IAEA, 18 Dec 2026)
+   ! and above the upper limit: the photons it must emit
+   ! (DLA, IAEA, 24 Dec 2026)
+   ! fission: its prompt photon energy from MF1/MT458
+   ! (DLA, IAEA, 24 Dec 2026)
+   if (nk9.gt.0)&
+     call k9acc(c,h+ebal6-hmin,h+ebal6-hmx,wb9,mtd,e,imt,nmt)
    if (nmt.eq.0) go to 290
    do 286 ii=1,nmt
    indxx=imt(ii)
    if (mtp(indxx).eq.442) go to 286
    if (mtp(indxx).eq.443) go to 284
-   if (mtp(indxx).ge.444) go to 286
+   if (ldamp(mtp(indxx))) go to 286
    if (kchk.ne.1) go to 286
    c(indxx+npkt)=c(indxx+npkt)+hmin
    c(indxx+2*npkt)=c(indxx+2*npkt)+hmx
@@ -2923,6 +3680,7 @@ contains
 
    !--store results on scratch and go to next energy.
   290 continue
+   if (lqm) call qacc(nn,c,sgq)
    intt=nn
    if (intt.eq.ne) intt=-intt
    call loada(intt,c,npkk,inew,bufn,nbuf)
@@ -2980,9 +3738,212 @@ contains
    deallocate(scr)
    deallocate(bufn)
    deallocate(bufo)
+   deallocate(en6n)
    call skiprz(nin,-4)
    return
    end subroutine nheat
+
+   subroutine phrang(nscr)
+   !-------------------------------------------------------------------
+   ! Range of incident energy where each reaction has its own photon
+   ! data in Files 12 and 13 (from the last zero before the first yield
+   ! or production cross section above zero to the first zero after
+   ! the last one, as gheat takes them); the whole range for the
+   ! reactions with photons in File 6.  (DLA, IAEA, 18 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides endf routines and variables
+   use util ! provides repoz,sigfig
+   ! externals
+   integer::nscr
+   ! internals
+   integer::nb,nw,i,jdis,mt
+   real(kr)::e,enxt,y,el,elow,ehigh,test
+   real(kr),dimension(:),allocatable::scr
+   real(kr),parameter::big=1.e10_kr
+   real(kr),parameter::zero=0
+
+   eplo=big
+   ephi=0
+   do i=1,i6p
+      if (mt6yp(i).ge.1.and.mt6yp(i).le.999) then
+         eplo(mt6yp(i))=0
+         ephi(mt6yp(i))=big
+      endif
+   enddo
+   allocate(scr(npage+50))
+   call repoz(nscr)
+   test=big-big/100
+   do
+      call contio(nscr,0,0,scr,nb,nw)
+      if (math.lt.0) exit
+      if (math.eq.0.or.mfh.eq.0.or.mth.eq.0) cycle
+      if (mfh.lt.12) then
+         call tofend(nscr,0,0,scr)
+         cycle
+      endif
+      if (mfh.gt.13) exit
+      mt=mth
+      if (mt.lt.1.or.mt.gt.999.or.mt.eq.460) then
+         call tosend(nscr,0,0,scr)
+         cycle
+      endif
+      e=0
+      call gety1(e,enxt,jdis,y,nscr,scr)
+      e=enxt
+      el=sigfig(e,7,0)
+      elow=big
+      ehigh=0
+      do while (e.lt.test)
+         call gety1(e,enxt,jdis,y,nscr,scr)
+         if (y.gt.zero.and.e.lt.elow) elow=el
+         if (y.gt.zero) ehigh=0
+         if (ehigh.eq.zero.and.y.eq.zero) ehigh=sigfig(e,7,0)
+         el=sigfig(e,7,0)
+         e=enxt
+      enddo
+      if (ehigh.eq.zero) ehigh=sigfig(e,7,0)
+      if (elow.lt.big) then
+         if (elow.lt.eplo(mt)) eplo(mt)=elow
+         if (ehigh.gt.ephi(mt)) ephi(mt)=ehigh
+      endif
+      call tosend(nscr,0,0,scr)
+   enddo
+   call repoz(nscr)
+   deallocate(scr)
+   return
+   end subroutine phrang
+
+   logical function ownph(mt,e)
+   !-------------------------------------------------------------------
+   ! True if reaction mt has its own photon data at incident energy e:
+   ! given for mt, or for the sum it belongs to (mt4 for the levels
+   ! 51-91, mt18 for the fission chances, mt103-107 for the charged-
+   ! particle levels, mt16 for mt875-891).  (DLA, IAEA, 18 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides iverf
+   integer::mt,mp
+   real(kr)::e
+   real(kr),parameter::small=1.e-10_kr
+
+   ownph=.false.
+   if (mt.lt.1.or.mt.gt.999) return
+   if (e.ge.eplo(mt)*(1-small).and.e.le.ephi(mt)*(1+small)) ownph=.true.
+   mp=0
+   if (mt.ge.51.and.mt.le.91) mp=4
+   if (mt.eq.19.or.mt.eq.20.or.mt.eq.21.or.mt.eq.38) mp=18
+   if (mt.ge.875.and.mt.le.891) mp=16
+   if (iverf.ge.6) then
+      if (mt.ge.600.and.mt.le.649) mp=103
+      if (mt.ge.650.and.mt.le.699) mp=104
+      if (mt.ge.700.and.mt.le.749) mp=105
+      if (mt.ge.750.and.mt.le.799) mp=106
+      if (mt.ge.800.and.mt.le.849) mp=107
+   else
+      if (mt.ge.700.and.mt.le.719) mp=103
+      if (mt.ge.720.and.mt.le.739) mp=104
+      if (mt.ge.740.and.mt.le.759) mp=105
+      if (mt.ge.760.and.mt.le.779) mp=106
+      if (mt.ge.780.and.mt.le.799) mp=107
+   endif
+   if (mp.gt.0) then
+      if (e.ge.eplo(mp)*(1-small).and.e.le.ephi(mp)*(1+small))&
+        ownph=.true.
+   endif
+   return
+   end function ownph
+
+   subroutine k9acc(c,w,wf,wb,mtd,e,imt,nmt)
+   !-------------------------------------------------------------------
+   ! Weight of reaction mtd for the photons lumped in mt3: w = its
+   ! energy-balance heating above its lower kinematic limit, that is,
+   ! the largest photon energy it can give (for a reaction with File 6
+   ! without photons, the energy that its products do not carry).
+   ! Summed for all the
+   ! reactions (c(kw9+1)) and for each partial kerma requested
+   ! (c(kw9+i-1) for mtp(i)).  Elastic scattering, capture when it has
+   ! no photon data at all (it takes its share first, gheat) and the
+   ! reactions with their own photon data at this energy have no
+   ! weight.  (DLA, IAEA, 18 Dec 2026)
+   ! wf = its energy-balance heating above its UPPER kinematic limit:
+   ! the photon energy it must emit (fixed part of the weight, not
+   ! above w): the whole weight for the reactions whose products are
+   ! all known (levels, mt91, (n,2n), (n,3n), File 6 with all its
+   ! products), zero for those that emit charged particles which the
+   ! evaluation does not describe (upper limit = energy balance).
+   ! Stored after the weights when the limits are computed (na9>0).
+   ! (DLA, IAEA, 24 Dec 2026)
+   ! wb = prompt photon energy of fission from MF1/MT458 (zero for the
+   ! other reactions): the part of the weight above the fixed part,
+   ! not above wb, is stored in a third block (nb9>0) and given
+   ! before the free part.  (DLA, IAEA, 24 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::mtd,imt(*),nmt
+   real(kr)::c(*),w,wf,wb,e
+   ! internals
+   integer::ii,indxx
+   real(kr)::a,b
+   real(kr),parameter::zero=0
+   real(kr),parameter::big=1.e10_kr
+
+   if (w.le.zero) return
+   if (mtd.lt.4.or.mtd.gt.999) return
+   ! capture without any photon data takes its share first (gheat)
+   if (mtd.eq.102.and.eplo(102).ge.big) return
+   if (ownph(mtd,e)) return
+   c(kw9+1)=c(kw9+1)+w
+   a=0
+   if (na9.gt.0) a=max(zero,min(w,wf))
+   if (na9.gt.0) c(ka9+1)=c(ka9+1)+a
+   b=0
+   if (nb9.gt.0) b=max(zero,min(w-a,wb))
+   if (nb9.gt.0) c(kb9+1)=c(kb9+1)+b
+   do ii=1,nmt
+      indxx=imt(ii)
+      if (.not.lspec(mtp(indxx))) then
+         c(kw9+indxx-1)=c(kw9+indxx-1)+w
+         if (na9.gt.0) c(ka9+indxx-1)=c(ka9+indxx-1)+a
+         if (nb9.gt.0) c(kb9+indxx-1)=c(kb9+indxx-1)+b
+      endif
+   enddo
+   return
+   end subroutine k9acc
+
+   logical function lhidp(mt)
+   !-------------------------------------------------------------------
+   ! Internal partial of kkerma>=2: used by the rules, not requested,
+   ! not written to the tape.  (DLA, IAEA, 25 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::mt
+   integer::i
+   lhidp=.false.
+   do i=1,nhid
+      if (mthid(i).eq.mt) lhidp=.true.
+   enddo
+   return
+   end function lhidp
+
+   logical function lspec(mt)
+   !-------------------------------------------------------------------
+   ! Special partials: 442 photon ev-barns, 443 kinematic kerma,
+   ! 444-447 damage.  Every other partial is a heating (300+MT or a
+   ! group); before, every partial >= 444 was taken as damage, so
+   ! that 300+MT of MT152-200 and MT600-699 gave the damage of the
+   ! reaction (DLA, IAEA, 19 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::mt
+   lspec=mt.ge.442.and.mt.le.447
+   return
+   end function lspec
+
+   logical function ldamp(mt)
+   !-------------------------------------------------------------------
+   ! Damage partials 444-447 (DLA, IAEA, 19 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::mt
+   ldamp=mt.ge.444.and.mt.le.447
+   return
+   end function ldamp
 
    subroutine indx(npk,mtp,mt19,mt,imt,nmt)
    !-------------------------------------------------------------------
@@ -2992,15 +3953,16 @@ contains
    ! Special values allowed are
    !     303=nonelastic (all but MT2)
    !     304=inelastic (MT51-91)
+   !     316=(n,2n), also given by levels (MT875-891)
    !     318=fission (MT18 or MT19-21 and MT38)
-   !     401=disappearance (MT102-120)
+   !     401=disappearance (MT102-120, 155, 182, 191-193, 197)
    !     442=total photon ev-barns in kerma
    !     443=kinematic kerma
    ! Damage energy identifiers
    !     444=total
    !     445=elastic
    !     446=inelastic (MT51-MT91)
-   !     447=total capture (MT102-MT120)
+   !     447=total capture (MT102-MT120, 155, 182, 191-193, 197)
    ! (DLA, IAEA)
    !-------------------------------------------------------------------
    use endf ! provides iverf
@@ -3008,7 +3970,12 @@ contains
    integer::npk,mtp(*),mt19,mt,imt(*),nmt
    ! internals
    integer::i,mtpi,iflag
+   logical::ldis
 
+   ! neutron disappearance reactions that ENDF-102 adds to MT102-117
+   ! (MT101), and (n,2n) given by levels (DLA, IAEA, 19 Dec 2026)
+   ldis=mt.eq.155.or.mt.eq.182.or.(mt.ge.191.and.mt.le.193).or.&
+     mt.eq.197
    nmt=0
    if (npk.lt.3) return
    do i=3,npk
@@ -3020,6 +3987,8 @@ contains
       if (mtpi.eq.445.and.mt.eq.2) iflag=1
       if (mtpi.eq.446.and.mt.ge.51.and.mt.le.91) iflag=1
       if (mtpi.eq.447.and.mt.ge.102.and.mt.le.120) iflag=1
+      if (mtpi.eq.447.and.ldis) iflag=1
+      if (mtpi.eq.316.and.mt.ge.875.and.mt.le.891) iflag=1
       if (iverf.lt.6) then
          if (mtpi.eq.447.and.mt.ge.700.and.mt.le.799) iflag=1
       else
@@ -3035,6 +4004,7 @@ contains
       endif
       if (mtpi.eq.401) then
          if (mt.ge.102.and.mt.le.120) iflag=1
+         if (ldis) iflag=1
          if (iverf.lt.6.and.mt.ge.700.and.mt.lt.800) iflag=1
          if (iverf.ge.6.and.mt.ge.600.and.mt.lt.850) iflag=1
       endif
@@ -3096,15 +4066,9 @@ contains
    real(kr)::awp2,thr2,afac2,arat2,r2,b2,g2,e2,u
    real(kr)::damn,daml,el,er,ea,ec,et,bc,ep,dum,epa
    real(kr)::ern,erl,erk
-   real(kr),dimension(4),parameter::qp=(/&
-      -.86114e0_kr,-.33998e0_kr,.33998e0_kr,.86114e0_kr/)
-   real(kr),dimension(4),parameter::qw=(/&
-     .34785e0_kr,.65215e0_kr,.65215e0_kr,.34785e0_kr/)
    real(kr),parameter::third=.333333333e0_kr
    real(kr),parameter::econ=1.029e6_kr
    real(kr),parameter::eps=1.e-10_kr
-   real(kr),parameter::step=1.1e0_kr
-   integer,parameter::nq=4
    real(kr),parameter::zero=0
    save en,damn,el,daml,ern,erl
    save zx,ax,denom,z,aw1fac,lmul,l2b,awp2,thr2,afac2,arat2
@@ -3168,8 +4132,15 @@ contains
       el=en
       daml=damn
       erl=ern
-      e=step*el
-      if (e.lt.ee*(1-eps)) e=(1-eps)*ee
+      ! every energy is computed.  The damage and the mean recoil
+      ! energy were computed at the ends of panels of 10 % (e=1.1*el)
+      ! and interpolated lin-lin inside (panels inherited from LANL):
+      ! up to 2.7 % in the kinematic limit of a charged-particle
+      ! reaction where the Coulomb-barrier kink of the model falls in
+      ! a panel (FENDL-3.2d N-14 (n,d) at 7.8 MeV), and the value at
+      ! an energy depended on the energies asked before it (second
+      ! pass of the common grid) (DLA, IAEA, 23 Dec 2026)
+      e=ee
       dame=0
       erk=0
       if (mtd.eq.102) then
@@ -3217,10 +4188,10 @@ contains
             ! recoil of the residual nucleus (Lindhard constants are
             ! reset because the particle term below changes them) (DLA, IAEA)
             dum=df(zero,z-zx,awr+1-ax,z,awr)
-            do iq=1,nq
-               er=(et-2*sqrt(et*ax*ea)*qp(iq)+ax*ea)*aw1fac
-               dame=dame+qw(iq)*df(er,z-zx,awr+1-ax,z,awr)/2
-               erk=erk+qw(iq)*er/2
+            do iq=1,ng8
+               er=(et-2*sqrt(et*ax*ea)*g8x(iq)+ax*ea)*aw1fac
+               dame=dame+g8w(iq)*df(er,z-zx,awr+1-ax,z,awr)/2
+               erk=erk+g8w(iq)*er/2
             enddo
             ! damage of the emitted charged particle itself, as done
             ! in sixbar for File 6 particles: lab energy
@@ -3231,9 +4202,9 @@ contains
             bc=ax*e*aw1fac*aw1fac
             epa=ea*(awr+1-ax)*aw1fac
             dum=df(zero,zx,ax,z,awr)
-            do iq=1,nq
-               ep=epa+bc+2*sqrt(epa*bc)*qp(iq)
-               dame=dame+qw(iq)*df(ep,zx,ax,z,awr)/2
+            do iq=1,ng8
+               ep=epa+bc+2*sqrt(epa*bc)*g8x(iq)
+               dame=dame+g8w(iq)*df(ep,zx,ax,z,awr)/2
             enddo
             dum=df(zero,z-zx,awr+1-ax,z,awr)
          endif
@@ -3454,7 +4425,7 @@ contains
    return
    end subroutine mulpart
 
-   subroutine capmul(ee,dame,q,za,awr,mtd)
+   subroutine capmul(ee,dame,q,za,awr,mtd,enf)
    !-------------------------------------------------------------------
    ! Damage energy for reactions emitting several particles without
    ! File 6: (n,np), (n,na), (n,2na), ... given with File 5 (conbar)
@@ -3465,28 +4436,45 @@ contains
    ! charged particles following the LANL method, each with
    ! min(vc,U/n), vc=1.029*z*Ze/(a**(1/3)+(Ae-1)**(1/3)) MeV for the
    ! emitting nucleus (Ze,Ae) and n the number of charged particles
-   ! still to be emitted.  For one charged particle and no neutron this
-   ! is the capdam result.  The momenta of all emitted particles are
-   ! added incoherently (isotropic, uncorrelated): K=sum(m_i*eps_i)/Ar,
+   ! still to be emitted.  Each of these energies eps_i is the kinetic
+   ! energy released in that emission, shared by the particle,
+   ! eps_i*(M_i-m_i)/M_i, and the nucleus left (two-body, emitter of
+   ! mass M_i), so that the products carry no more than eavail; for
+   ! one charged particle and no neutron this is the capdam result
+   ! (before 19 Dec 2026 eps_i was taken as the energy of the particle
+   ! and the recoil was added on top) (DLA, IAEA, 19 Dec 2026).
+   ! The kicks of the successive emissions are added incoherently
+   ! (isotropic, uncorrelated): K=Ar*sum(eps_i*m_i/(M_i*(M_i-m_i))),
    ! er=B+K-2*sqrt(B*K)*mu, B=Ar*e/(awr+1)**2, averaged over mu with a
-   ! 4-point Gauss rule; the Lindhard partition is computed for the
+   ! 8-point Gauss rule; the Lindhard partition is computed for the
    ! true residual nucleus (Zr,Ar).  The damage of each emitted charged
-   ! particle (lab energy eps+bc+2*sqrt(eps*bc)*mu, bc=a*e/(awr+1)**2)
-   ! is added, as sixbar does for File 6 particles.  Neutron-only reactions (nc=0,
+   ! particle (lab energy epc+bc+2*sqrt(epc*bc)*mu, bc=a*e/(awr+1)**2,
+   ! epc=eps*(M-m)/M) is added, as sixbar does for File 6 particles.
+   ! Neutron-only reactions (nc=0,
    ! nn>1) without File 4/5/6 data are treated with the neutron part
    ! only.
    ! (DLA, IAEA)
+   ! enf (optional, >= 0): mean laboratory energy per neutron given by
+   ! the evaluation at this incident energy (File 5 spectrum, or the
+   ! neutron subsection of File 6).  Each neutron then releases
+   ! (enf-ee/(awr+1)**2)*M/(M-1) (its mean energy in the frame of the
+   ! emitter, shared with the nucleus left), not above what is left,
+   ! instead of the mean of the evaporation spectrum; the charged
+   ! particles take min(vc,U/n) of what the neutrons of the file
+   ! leave.  The evaporation mean was 0.5 to 1.2 MeV away from the
+   ! neutron of the files: against a Monte Carlo of the emission with
+   ! the neutron spectrum of the file the damage of (n,na) was 4 to 7 %
+   ! off (FENDL-3.2d Mo-92 -6.6 %, Cd-110 +5.3 %), now 0.1 %.
+   ! (DLA, IAEA, 24 Dec 2026)
    !-------------------------------------------------------------------
    ! externals
    integer::mtd
    real(kr)::ee,dame,q,za,awr
+   real(kr),intent(in),optional::enf
    ! internals
    integer::nn,nc,i,iq,zc(3),ac(3),ncp
    real(kr)::z,ea,u,ae,ze,ex,vc,sk,b,er,bc,ep,dum,epc(3)
-   real(kr),dimension(4),parameter::qp=(/&
-      -.86114e0_kr,-.33998e0_kr,.33998e0_kr,.86114e0_kr/)
-   real(kr),dimension(4),parameter::qw=(/&
-     .34785e0_kr,.65215e0_kr,.65215e0_kr,.34785e0_kr/)
+   logical::lnf
    real(kr),parameter::third=.333333333e0_kr
    real(kr),parameter::econ=1.029e6_kr
    real(kr),parameter::zero=0
@@ -3503,9 +4491,20 @@ contains
    ze=z
    sk=0
    ! neutrons
+   ! sk: sum of the squared velocity kicks of the nucleus left,
+   ! eps*m/(M*(M-m)) (DLA, IAEA, 19 Dec 2026)
+   ! neutron of the file (DLA, IAEA, 24 Dec 2026)
+   lnf=.false.
+   if (present(enf)) lnf=enf.ge.zero
    do i=1,nn
-      ex=evapmean(u,ae-1)
-      sk=sk+ex
+      if (ae-1.le.zero) return
+      if (lnf) then
+         ex=max(zero,enf-ee/((awr+1)*(awr+1)))*ae/(ae-1)
+         if (ex.gt.u) ex=max(u,zero)
+      else
+         ex=evapmean(u,ae-1)
+      endif
+      sk=sk+ex/(ae*(ae-1))
       u=u-ex
       ae=ae-1
    enddo
@@ -3515,21 +4514,23 @@ contains
       vc=econ*zc(i)*ze/(ac(i)**third+(ae-1)**third)
       ex=min(vc,u/(nc-i+1))
       if (ex.lt.zero) ex=0
-      epc(i)=ex
-      sk=sk+ac(i)*ex
+      ! energy of the particle and kick of the nucleus left
+      ! (DLA, IAEA, 19 Dec 2026)
+      epc(i)=ex*(ae-ac(i))/ae
+      sk=sk+ac(i)*ex/(ae*(ae-ac(i)))
       u=u-ex
       ae=ae-ac(i)
       ze=ze-zc(i)
    enddo
    if (ae.lt.0.5_kr.or.ze.lt.0.5_kr) return
-   sk=sk/ae
+   sk=sk*ae
    b=ae*ee/((awr+1)*(awr+1))
    ! set the Lindhard constants for this residual nucleus
    er=df(zero,ze,ae,z,awr)
-   do iq=1,4
-      er=b+sk-2*sqrt(b*sk)*qp(iq)
-      dame=dame+qw(iq)*df(er,ze,ae,z,awr)/2
-      erecm=erecm+qw(iq)*er/2
+   do iq=1,ng8
+      er=b+sk-2*sqrt(b*sk)*g8x(iq)
+      dame=dame+g8w(iq)*df(er,ze,ae,z,awr)/2
+      erecm=erecm+g8w(iq)*er/2
    enddo
    ! damage of each emitted charged particle itself (as in sixbar for
    ! File 6 particles): lab energy ep=ex+bc+2*sqrt(ex*bc)*mu with
@@ -3538,15 +4539,160 @@ contains
    do i=1,ncp
       bc=ac(i)*ee/((awr+1)*(awr+1))
       dum=df(zero,real(zc(i),kr),real(ac(i),kr),z,awr)
-      do iq=1,4
-         ep=epc(i)+bc+2*sqrt(epc(i)*bc)*qp(iq)
-         dame=dame+qw(iq)*df(ep,real(zc(i),kr),real(ac(i),kr),z,awr)/2
+      do iq=1,ng8
+         ep=epc(i)+bc+2*sqrt(epc(i)*bc)*g8x(iq)
+         dame=dame+g8w(iq)*df(ep,real(zc(i),kr),real(ac(i),kr),z,awr)/2
       enddo
    enddo
    ! restore the Lindhard constants of the residual nucleus
    if (ncp.gt.0) dum=df(zero,ze,ae,z,awr)
    return
    end subroutine capmul
+
+   subroutine cpkset(mtd,za,awr,q)
+   !-------------------------------------------------------------------
+   ! Charged particles of reaction mtd that the evaluation does not
+   ! describe (mulpart), emitted after its nncp neutrons, for cpkdam:
+   ! emitter (charge of the target, mass aecp=awr+1-nncp), Q value and
+   ! the constants of the damage function (dfcon) of the true residual
+   ! (1) and of each particle (2,...) in the lattice of the target.
+   ! ncpk=0 if the reaction emits no charged particle or leaves no
+   ! nucleus.
+   ! (DLA, IAEA, 24 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::mtd
+   real(kr)::za,awr,q
+   ! internals
+   integer::nn,nc,i,zc(3),ac(3)
+   real(kr)::z,zf,af
+   ncpk=0
+   nncp=0
+   qcpk=q
+   z=nint(za/1000)
+   call mulpart(mtd,nn,nc,zc,ac)
+   if (nc.le.0) return
+   zecp=z
+   aecp=awr+1-nn
+   zf=z
+   af=aecp
+   do i=1,nc
+      zcpk(i)=zc(i)
+      acpk(i)=ac(i)
+      zf=zf-zc(i)
+      af=af-ac(i)
+   enddo
+   if (af.lt.0.5_kr.or.zf.lt.0.5_kr) return
+   call dfcon(zf,af,z,awr,rlcp(1),flcp(1))
+   do i=1,nc
+      call dfcon(zcpk(i),acpk(i),z,awr,rlcp(i+1),flcp(i+1))
+   enddo
+   nncp=nn
+   ncpk=nc
+   return
+   end subroutine cpkset
+
+   real(kr) function cpkdam(er0,u0)
+   !-------------------------------------------------------------------
+   ! Mean damage energy after the emission of the charged particles of
+   ! cpkset from a nucleus (the emitter: target charge, mass aecp)
+   ! that moves with laboratory energy er0 and has the energy u0 left:
+   ! damage of the true residual and of each particle.  The particles
+   ! as in capmul (LANL method): particle i releases
+   ! ex=min(vc,u/(n-i+1)), shared with the nucleus left; the kicks are
+   ! added in quadrature and the direction of the total kick is
+   ! isotropic in the frame of the emitter (exact for one particle):
+   !    er = b + s - 2 sqrt(b s) mu,  b = (Ares/aecp) er0,
+   !    ep = epc + bc + 2 sqrt(epc bc) mu,  bc = (ac/aecp) er0,
+   ! integrated over mu with the 8-point Gauss rule of the module.
+   ! With er0=e/(awr+1), u0=q+awr*e/(awr+1) and no neutron it is capmul.
+   ! (DLA, IAEA, 24 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::er0,u0
+   ! internals
+   integer::i,iq
+   real(kr)::ae,ze,u,ex,vc,sk,b,c,bc,e1,s,epc(3)
+   real(kr),parameter::third=.333333333e0_kr
+   real(kr),parameter::econ=1.029e6_kr
+   real(kr),parameter::zero=0
+   cpkdam=0
+   if (ncpk.le.0) return
+   e1=er0
+   if (e1.lt.zero) e1=0
+   u=u0
+   if (u.lt.zero) u=0
+   ae=aecp
+   ze=zecp
+   sk=0
+   do i=1,ncpk
+      vc=econ*zcpk(i)*ze/(acpk(i)**third+(ae-1)**third)
+      ex=min(vc,u/(ncpk-i+1))
+      if (ex.lt.zero) ex=0
+      epc(i)=ex*(ae-acpk(i))/ae
+      sk=sk+acpk(i)*ex/(ae*(ae-acpk(i)))
+      u=u-ex
+      ae=ae-acpk(i)
+      ze=ze-zcpk(i)
+   enddo
+   sk=sk*ae
+   b=ae*e1/aecp
+   c=2*sqrt(b*sk)
+   s=0
+   do iq=1,ng8
+      s=s+g8w(iq)*dflc(b+sk-c*g8x(iq),rlcp(1),flcp(1))/2
+   enddo
+   do i=1,ncpk
+      bc=acpk(i)*e1/aecp
+      c=2*sqrt(epc(i)*bc)
+      do iq=1,ng8
+         s=s+g8w(iq)*dflc(epc(i)+bc+c*g8x(iq),rlcp(i+1),flcp(i+1))/2
+      enddo
+   enddo
+   cpkdam=s
+   return
+   end function cpkdam
+
+   subroutine dfcon(zr,ar,zl,al,rl,f)
+   !-------------------------------------------------------------------
+   ! Constants of the damage function df (Lindhard partition) of an
+   ! ion (zr,ar) in the lattice (zl,al), for dflc: the expressions of
+   ! df, kept by the caller so that several ions can be alternated
+   ! without setting them again.
+   ! (DLA, IAEA, 24 Dec 2026)
+   !-------------------------------------------------------------------
+   real(kr)::zr,ar,zl,al,rl,f
+   real(kr)::el,denom
+   real(kr),parameter::twothd=.666666667e0_kr
+   real(kr),parameter::threeq=.75e0_kr
+   real(kr),parameter::onep5=1.5e0_kr
+   real(kr),parameter::c1=30.724e0_kr
+   real(kr),parameter::c2=.0793e0_kr
+   el=c1*zr*zl*sqrt(zr**twothd+zl**twothd)*(ar+al)/al
+   rl=1/el
+   denom=(zr**twothd+zl**twothd)**threeq*ar**onep5*sqrt(al)
+   f=c2*zr**twothd*sqrt(zl)*(ar+al)**onep5/denom
+   return
+   end subroutine dfcon
+
+   real(kr) function dflc(e,rl,f)
+   !-------------------------------------------------------------------
+   ! Damage function df with the constants of dfcon.
+   ! (DLA, IAEA, 24 Dec 2026)
+   !-------------------------------------------------------------------
+   real(kr)::e,rl,f
+   real(kr)::ep,esq
+   real(kr),parameter::sixth=.166666667e0_kr
+   real(kr),parameter::c3=3.4008e0_kr
+   real(kr),parameter::c4=.40244e0_kr
+   real(kr),parameter::zero=0
+   dflc=0
+   if (e.le.zero.or.e.lt.break) return
+   ep=e*rl
+   esq=sqrt(ep)
+   dflc=e/(1+f*(c3*exp(sixth*log(ep))+c4*esq*sqrt(esq)+ep))
+   return
+   end function dflc
 
    subroutine disbar(ee,ebar,dame,q,za,awr,ntape,matd,mtd,a,nwa)
    !-------------------------------------------------------------------
@@ -3561,9 +4707,16 @@ contains
    ! mass.  The File 4 distribution is used as given in the angular
    ! integrations (no clipping of negative values, as in tabdmn).
    ! (DLA, IAEA, 5 Oct 2026)
+   ! ebar and the damage are computed at every incident energy.  They
+   ! were computed at the ends of panels of 10 per cent in energy (or
+   ! the next File 4 energy) and interpolated lin-lin inside: exact
+   ! for elastic scattering, but for the levels ebar/e goes as
+   ! 1-thresh/e, so the heating was always too high (Fe-56 mt301
+   ! +2.5 per cent at 1.14 MeV), and the damage started from zero
+   ! over a whole panel at its onset.  (DLA, IAEA, 18 Dec 2026)
    !-------------------------------------------------------------------
    use endf ! provides iverf,terp1
-   use mathm ! provides legndr
+   use mathm ! provides legndr,legfit,legtlt
    use physics !get global physics and light particle mass constants
    use util ! provides mess
    ! externals
@@ -3577,7 +4730,8 @@ contains
    character(60)::strng
    real(kr),parameter::wmax=0.999999e0_kr
    real(kr)::fl(65),p(65),zpd,ep,dum,zr,ar
-   real(kr)::erl,ern,erk
+   real(kr)::erl,ern,erk,ebk,ub,hb
+   real(kr),parameter::ubmax=0.99e0_kr
    integer,parameter::nq=64
    real(kr),dimension(64),parameter::qp=(/&
      -9.99305042E-01_kr,-9.96340117E-01_kr,-9.91013371E-01_kr,&
@@ -3626,12 +4780,14 @@ contains
       8.84675983E-03_kr, 6.50445797E-03_kr, 4.14703326E-03_kr,&
       1.78328072E-03_kr/)
    real(kr),parameter::edis=25.e0_kr
-   real(kr),parameter::step=1.1e0_kr
    real(kr),parameter::small=1.e-10_kr
    real(kr),parameter::zero=0
    save imiss,thresh,awp,afact,arat
    save en,cn,el,cl,z,daml,damn,enx,enext,zpd,zr,ar
-   save lwmx,erl,ern
+   save lwmx,erl,ern,ebk
+   ! negative values of the expansion (DLA, IAEA, 20 Dec 2026)
+   integer::kept,nx
+   real(kr)::tl(5),area,fd,xn(nqn),wn(nqn)
 
    !--initialize if e=0.
    e=ee
@@ -3688,6 +4844,11 @@ contains
             zr=z-zpd
             ar=awr+1-awp
          endif
+         ! the residual breaks up (flag LR): its fragments, which
+         ! share qm-qi in its rest frame (DLA, IAEA, 18 Dec 2026)
+         call brkset(lrbk,mtd,zr,ar)
+         ebk=qmbk-qibk
+         if (ebk.lt.zero) ebk=0
          damn=df(e,zr,ar,z,awr)
          daml=damn
          ern=0
@@ -3707,9 +4868,8 @@ contains
    cl=cn
    if (idame.ne.0) daml=damn
    if (idame.ne.0) erl=ern
-   e=step*el
-   if (enext.lt.e*(1-small)) e=enext
-   if (ee.gt.e*(1+small)) e=ee
+   ! every energy is computed (DLA, IAEA, 18 Dec 2026)
+   e=ee
    r=1
    if (mtd.ne.2) then
       if (thresh.ge.e*(1-small)) then
@@ -3734,6 +4894,12 @@ contains
    cn=0
    test=1
    test=test/1000000
+   ! mean laboratory energy of the charged particle of a level, from
+   ! the mean cosine of the file; ebar stays zero for it (deposited
+   ! locally).  Only a test quantity of the selection of nodes of
+   ! the common grid.  (DLA, IAEA, 23 Dec 2026)
+   ecpl=0
+   if (abs(awp-1).gt.test) ecpl=e*(1+2*b*fl(2)+b*b)*afact
    if (abs(awp-1).gt.test) go to 120
 
    !--compute ebar
@@ -3761,21 +4927,64 @@ contains
    ! charged-particle levels come here also without damage option (DLA, IAEA)
    if (idame.eq.0) go to 130
    dum=df(zero,zr,ar,z,awr)
-   do iq=1,nq
-      u=qp(iq)
+   ! the damage function is zero below break and steps to about
+   ! 0.8 break there; the fixed rule on (-1,1) does not see the step
+   ! (elastic damage per reaction off by 4-11 per cent just above
+   ! its onset, 1.5 per cent up to ten times the onset).  The recoil
+   ! energy e2 decreases with u: near the onset (ub < ubmax) the
+   ! damage is integrated with the same rule on (-1,ub), where e2
+   ! is not below break (hb = half the range).  Not for a residual
+   ! that breaks up.  (DLA, IAEA, 21 Dec 2026)
+   hb=1
+   if (nbk.eq.0.and.g.gt.zero) then
+      ub=(1+g*g-break*arat/(e*afact))/(2*g)
+      if (ub.lt.ubmax) hb=(ub+1)/2
+      if (hb.lt.zero) hb=0
+   endif
+   ! an expansion that becomes negative: the damage is that of the
+   ! distribution without negative values that keeps its norm, mean
+   ! cosine and second moment (the rule of groupr and acer); the
+   ! energies depend on the mean cosine only and do not change
+   ! (DLA, IAEA, 20 Dec 2026)
+   kept=-1
+   nx=nq
+   xn(1:nq)=qp
+   wn(1:nq)=qw
+   if (lnegfl.and.imiss.ne.1) then
+      call legfit(fl,nld,tl,kept,area)
+      if (kept.ge.0) then
+         nx=nqn
+         xn=xqn
+         wn=wqn
+      endif
+   endif
+   do iq=1,nx
+      u=xn(iq)
+      if (hb.lt.1) u=-1+hb*(xn(iq)+1)
       call legndr(u,p,nld)
       f=0
       do il=1,nld
          f=f+(2*il-1)*fl(il)*p(il)/2
       enddo
+      fd=f
+      if (kept.ge.0) fd=legtlt(f,u,tl)
+      if (kept.eq.0) f=fd
       e2=e*(1-2*g*u+g*g)*afact/arat
-      dame=dame+qw(iq)*f*df(e2,zr,ar,z,awr)
-      erk=erk+qw(iq)*f*e2
+      if (hb.lt.1.and.e2.lt.break) e2=break
+      ! damage of the fragments when the residual breaks up (the
+      ! damage of the unbroken residual was taken: with the levels
+      ! of Li-6, Li-7, B-10, C-12 the damage was 40 to 60 per cent
+      ! too high) (DLA, IAEA, 18 Dec 2026)
+      if (nbk.gt.0) then
+         dame=dame+wn(iq)*fd*brkdam(e2,ebk,z,awr)
+      else
+         dame=dame+hb*wn(iq)*fd*df(e2,zr,ar,z,awr)
+      endif
+      erk=erk+wn(iq)*f*e2
    enddo
-   ! damage of the emitted charged particle itself (as in sixbar for
-   ! File 6 particles): lab energy ep=e*afact*(1+2*b*u+b*b) (DLA, IAEA)
-   if (zpd.gt.zero.and.r.gt.zero) then
-      dum=df(zero,zpd,awp,z,awr)
+   ! mean recoil energy over all the cosines (not used for elastic)
+   if (hb.lt.1.and.mtd.ne.2) then
+      erk=0
       do iq=1,nq
          u=qp(iq)
          call legndr(u,p,nld)
@@ -3783,8 +4992,23 @@ contains
          do il=1,nld
             f=f+(2*il-1)*fl(il)*p(il)/2
          enddo
+         erk=erk+qw(iq)*f*e*(1-2*g*u+g*g)*afact/arat
+      enddo
+   endif
+   ! damage of the emitted charged particle itself (as in sixbar for
+   ! File 6 particles): lab energy ep=e*afact*(1+2*b*u+b*b) (DLA, IAEA)
+   if (zpd.gt.zero.and.r.gt.zero) then
+      dum=df(zero,zpd,awp,z,awr)
+      do iq=1,nx
+         u=xn(iq)
+         call legndr(u,p,nld)
+         f=0
+         do il=1,nld
+            f=f+(2*il-1)*fl(il)*p(il)/2
+         enddo
+         if (kept.ge.0) f=legtlt(f,u,tl)
          ep=e*(1+2*b*u+b*b)*afact
-         dame=dame+qw(iq)*f*df(ep,zpd,awp,z,awr)
+         dame=dame+wn(iq)*f*df(ep,zpd,awp,z,awr)
       enddo
       ! restore the Lindhard constants of the recoil nucleus (DLA, IAEA)
       dum=df(zero,zr,ar,z,awr)
@@ -3794,7 +5018,7 @@ contains
    if (erk.lt.zero) erk=zero
    ern=erk
 
-   !--interpolate for results.
+   !--results (ee=en here, except for a repeated or lower energy).
   130 continue
    call terp1(el,cl,en,cn,ee,ce,2)
    ebar=ee*ce
@@ -3815,7 +5039,7 @@ contains
    ! externals
    real(kr)::e,zr,ar,zl,al
    ! internals
-   real(kr)::el,rel,denom,fl,ep,dam
+   real(kr)::el,rel,denom,fl,ep,dam,esq
    real(kr),parameter::twothd=.666666667e0_kr
    real(kr),parameter::threeq=.75e0_kr
    real(kr),parameter::sixth=.166666667e0_kr
@@ -3839,11 +5063,196 @@ contains
       df=0
    else
       ep=e*rel
-      dam=e/(1+fl*(c3*ep**sixth+c4*ep**threeq+ep))
+      ! the two powers with a logarithm, an exponential and two square
+      ! roots (same value within round-off; they took most of the time of the damage of the
+      ! recoil spectra of File 6) (DLA, IAEA, 23 Dec 2026)
+      esq=sqrt(ep)
+      dam=e/(1+fl*(c3*exp(sixth*log(ep))+c4*esq*sqrt(esq)+ep))
       df=dam
    endif
    return
    end function df
+
+   subroutine brkset(lr,mtd,zr,ar)
+   !-------------------------------------------------------------------
+   ! Fragments of a residual nucleus (charge zr, mass ar in neutron
+   ! masses) that breaks up as the flag LR of File 3 says, i.e. the
+   ! particles emitted after the first one,
+   !    22 a      23 3a     24 n a    25 2n a   28 p      29 2a
+   !    30 n 2a   32 d      33 t      34 3He    35 d 2a   36 t 2a
+   ! and the nucleus left, if any (charge and mass by difference).
+   ! They are stored in zbk, abk (nbk fragments).  nbk=0, no break-up,
+   ! for the other values of LR (0; 31, 39, 40: photons, internal
+   ! conversion, pair formation) and when the residual cannot give
+   ! these particles (message).
+   ! QM=0 with a break-up flag (the energy of the break-up is missing
+   ! in the file; the heating balance uses the same QM): message, once
+   ! per run of heatr.
+   ! (DLA, IAEA, 18 Dec 2026)
+   !-------------------------------------------------------------------
+   use physics ! light particle masses
+   use util ! provides mess
+   ! externals
+   integer::lr,mtd
+   real(kr)::zr,ar
+   ! internals
+   integer::i,np,kp(3)
+   real(kr)::zs,as,zpt(6),apt(6)
+   character(60)::strng
+   real(kr),parameter::zero=0
+   real(kr),parameter::half=0.5e0_kr
+
+   nbk=0
+   !--particles: 1 n, 2 p, 3 d, 4 t, 5 3He, 6 alpha
+   zpt=(/0,1,1,1,2,2/)
+   apt(1)=1
+   apt(2)=pnratio
+   apt(3)=dnratio
+   apt(4)=tnratio
+   apt(5)=hnratio
+   apt(6)=anratio
+   np=0
+   kp=6
+   select case (lr)
+   case (22)
+      np=1
+   case (23)
+      np=3
+   case (24)
+      np=2
+      kp(1)=1
+   case (25)
+      np=3
+      kp(1)=1
+      kp(2)=1
+   case (28)
+      np=1
+      kp(1)=2
+   case (29)
+      np=2
+   case (30)
+      np=3
+      kp(1)=1
+   case (32)
+      np=1
+      kp(1)=3
+   case (33)
+      np=1
+      kp(1)=4
+   case (34)
+      np=1
+      kp(1)=5
+   case (35)
+      np=3
+      kp(1)=3
+   case (36)
+      np=3
+      kp(1)=4
+   case default
+      return
+   end select
+   zs=zr
+   as=ar
+   do i=1,np
+      nbk=nbk+1
+      zbk(nbk)=zpt(kp(i))
+      abk(nbk)=apt(kp(i))
+      zs=zs-zbk(nbk)
+      as=as-abk(nbk)
+   enddo
+   if (zs.lt.-half.or.as.lt.-half) then
+      write(strng,'(''mt'',i3,'' lr='',i2,'': the residual cannot give'',&
+        &'' these particles'')') mtd,lr
+      call mess('brkset',strng,'damage of the unbroken residual')
+      nbk=0
+      return
+   endif
+   !--nucleus left
+   if (as.gt.half) then
+      nbk=nbk+1
+      zbk(nbk)=zs
+      if (zs.lt.half) zbk(nbk)=0
+      abk(nbk)=as
+   endif
+   if (nbk.lt.2) nbk=0
+   if (nbk.gt.0.and.qmbk.eq.zero.and.ibkm.eq.0) then
+      write(strng,'(''mt'',i3,'' lr='',i2,'': break-up flag with qm=0'')')&
+        mtd,lr
+      call mess('brkset',strng,&
+        'break-up energy missing in qm; fragments share e-ep-er')
+      ibkm=1
+   endif
+   return
+   end subroutine brkset
+
+   real(kr) function brkdam(er,eb,zl,al)
+   !-------------------------------------------------------------------
+   ! Mean damage energy of the fragments (brkset) of a residual
+   ! nucleus with laboratory kinetic energy er that breaks up; the
+   ! fragments share the energy eb in its rest frame, isotropically.
+   ! Two fragments: fragment i (mass m of the total M) has
+   !    e = (m/M) er + ep + 2 u sqrt((m/M) er ep),  ep = eb (M-m)/M,
+   ! with u, the cosine of the decay angle, uniform in (-1,1): the
+   ! damage function is integrated over u with the 8-point Gauss rule
+   ! of the module, the range divided where e crosses the displacement
+   ! energy (step of the damage function).
+   ! Three or more fragments: each with its mean energy,
+   !    e = (m/M) er + eb (1-m/M)/(n-1)   (n-body phase space).
+   ! The Lindhard constants of df are those of the last fragment on
+   ! return: the caller must set them again before using df.
+   ! (DLA, IAEA, 18 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::er,eb,zl,al
+   ! internals
+   integer::i,iq,ks,ns
+   real(kr)::am,e1,e0,a,ep,c,us,ua,ub,u,s,dum
+   real(kr),parameter::zero=0
+   real(kr),parameter::one=1
+
+   brkdam=0
+   if (nbk.lt.2) return
+   am=0
+   do i=1,nbk
+      am=am+abk(i)
+   enddo
+   e1=er
+   if (e1.lt.zero) e1=0
+   e0=eb
+   if (e0.lt.zero) e0=0
+   do i=1,nbk
+      if (zbk(i).gt.zero) then
+         dum=df(zero,zbk(i),abk(i),zl,al)
+         a=abk(i)/am*e1
+         if (nbk.eq.2) then
+            ep=e0*(am-abk(i))/am
+            c=2*sqrt(a*ep)
+            ns=1
+            us=0
+            if (c.gt.zero) then
+               us=(break-a-ep)/c
+               if (us.gt.-one.and.us.lt.one) ns=2
+            endif
+            s=0
+            do ks=1,ns
+               ua=-1
+               ub=1
+               if (ns.eq.2.and.ks.eq.1) ub=us
+               if (ns.eq.2.and.ks.eq.2) ua=us
+               do iq=1,ng8
+                  u=(ua+ub)/2+(ub-ua)/2*g8x(iq)
+                  s=s+g8w(iq)*(ub-ua)/4*df(a+ep+c*u,zbk(i),abk(i),zl,al)
+               enddo
+            enddo
+            brkdam=brkdam+s
+         else
+            ep=e0*(am-abk(i))/am/(nbk-1)
+            brkdam=brkdam+df(a+ep,zbk(i),abk(i),zl,al)
+         endif
+      endif
+   enddo
+   return
+   end function brkdam
 
    real(kr) function erinv(d,zr,ar,zl,al)
    !-------------------------------------------------------------------
@@ -3900,7 +5309,8 @@ contains
    ! Damage: reactions with charged particles ((n,np), (n,na), ...)
    ! use capmul; neutron-only reactions use tabdmn/anadmn with the
    ! evaluated neutron spectrum and the momentum of all nu emitted
-   ! neutrons; fission keeps the original tabdam/anadam treatment.
+   ! neutrons; fission: recoil of the fissioning nucleus from one
+   ! neutron (tabdmn).  anadam and tabdam removed (DLA, IAEA, 22 Dec 2026).
    ! (DLA, IAEA)
    !-------------------------------------------------------------------
    use util ! provides error
@@ -3912,24 +5322,52 @@ contains
    integer::l,mf1,mt1,mfd,idis,nb,nw,iz,il,ik,nktot
    integer::ip,ir,idisc,nr,np,ll,nnr,inn,ie,idone,ii,mtt
    integer::lf,nne,lnow,iraw,ne,nnm,ncm,zcm(3),acm(3),nun,iout
-   logical::lfis
+   logical::lrp5
+   logical::lfis,lbk91
    character(60)::strng
    real(kr)::enext,t1,t2,ehi,fhi,dhi,pe,eihi,etp,f,d,s
+   integer::jr1,jr2,jj,intf5
+   logical::lub5
+   real(kr)::w5,ya0,ya1,yb0,yb1,yx0,yx1
+   real(kr),dimension(:),allocatable,save::c5u1,c5u2
+   ! nodes of the current table interval of each subsection
+   ! (DLA, IAEA, 19 Dec 2026)
+   integer,parameter::nnu5mx=129
+   integer,parameter::ndir5=2
+   integer,parameter::npas5=6
+   real(kr),parameter::tol5=5.e-4_kr
+   real(kr),parameter::flr5=1.e-6_kr
    real(kr)::awr,awfac,aw1fac,z,za
    integer,parameter::nkmax=12
    integer::loc(nkmax)
+   integer,save::iiu5(nkmax)=0,nnu5(nkmax)=0,nru5(nkmax)=0
+   logical,save::oku5(nnu5mx,nkmax)
+   real(kr),save::enu5(nnu5mx,nkmax),dnu5(nnu5mx,nkmax)
    real(kr)::d1(nkmax),d2(nkmax),e1(nkmax),e2(nkmax)
    real(kr),parameter::emax=1.e10_kr
    real(kr),parameter::step=1.5e0_kr
    real(kr),parameter::stepn=1.1e0_kr
    real(kr),parameter::small=1.e-10_kr
    real(kr),parameter::zero=0
-   save nktot,awr,awfac,aw1fac,z,za,mtt,nun,lfis
+   ! kick of the charged particles integrated over the neutrons of the
+   ! file (DLA, IAEA, 24 Dec 2026)
+   logical::lk5
+   ! probabilities of the subsections normalized to their sum
+   ! (DLA, IAEA, 25 Dec 2026)
+   real(kr)::psum5
+   logical,save::lpm5=.false.
+   real(kr),parameter::ptol5=1.e-5_kr
+   save nktot,awr,awfac,aw1fac,z,za,mtt,nun,lfis,lbk91,lk5
    save loc,d1,d2,e1,e2,mf1,mt1
 
    !--initialize if e=0.
    if (e.eq.zero) then
+      iiu5=0
+      nnu5=0
+      nru5=0
+      lpm5=.false.
       l=1
+      call rpopen(mtd)
       if ((mtd.lt.18.or.mtd.gt.21).and.mtd.ne.38) then
          yld=1
          if (mtd.eq.16.or.mtd.eq.30) yld=2
@@ -3957,7 +5395,10 @@ contains
       ! non-fission reactions).  Must precede the reading of File 5. (DLA, IAEA)
       n4e=0
       call mulpart(mtd,nnm,ncm,zcm,acm)
-      if (idame.gt.0.and.ncm.eq.0.and.&
+      ! also for the reactions with neutrons and charged particles
+      ! which the evaluation does not describe: their neutrons are now
+      ! followed with their directions (lk5) (DLA, IAEA, 24 Dec 2026)
+      if (idame.gt.0.and.(ncm.eq.0.or.nnm.ge.1).and.&
         (mtd.lt.18.or.mtd.gt.21).and.mtd.ne.38) call anitab(nin,matd,mtd)
       mfd=5
       call findf(matd,mfd,mtd,nin)
@@ -3970,6 +5411,13 @@ contains
       iz=nint(c(1)/1000)
       z=iz
       za=c(1)
+      ! the residual of the continuum mt91 breaks up (flag LR): damage
+      ! of its fragments (cvdam) (DLA, IAEA, 18 Dec 2026)
+      lbk91=.false.
+      if (idame.gt.0.and.mtd.eq.91) then
+         call brkset(lrbk,mtd,z,awr)
+         lbk91=nbk.gt.0
+      endif
       ! damage treatment: mtt=mtd for reactions with charged particles
       ! (capmul); otherwise the neutron spectrum is used with nun
       ! neutrons (tabdmn/anadmn).  The LANL code treated (n,np), (n,na),
@@ -3980,6 +5428,18 @@ contains
       call mulpart(mtd,nnm,ncm,zcm,acm)
       if (ncm.gt.0) mtt=mtd
       nun=max(1,nnm)
+      ! reactions with neutrons and charged particles not described: the
+      ! kick of the charged particles at every momentum node of the
+      ! neutrons of the file (tabdmn, anadmn, cvdam with lcpk; cpkdam),
+      ! i.e. integrated over the spectrum and the directions of the
+      ! neutrons, with what each neutron energy leaves.  It was capmul
+      ! with one neutron energy (the mean of an evaporation spectrum,
+      ! then the mean of the file): against a Monte Carlo of the emission
+      ! with the neutron spectrum of the file the damage per reaction was
+      ! off by up to 6.6 % (evaporation mean) and 2.6 % (mean of the
+      ! file).  Several neutrons: independent neutrons of the spectrum of
+      ! the file, as for (n,2n).  (DLA, IAEA, 24 Dec 2026)
+      lk5=mtt.gt.0.and.nnm.ge.1.and.nnm.le.16
       lfis=((mtd.ge.18.and.mtd.le.21).or.mtd.eq.38)
       ne=0
       il=1
@@ -4050,6 +5510,8 @@ contains
             !--compute heating and damage contributions
             do while (nne.lt.ne)
                l=iraw
+               if (l+npage+50.gt.ncmax) call error('conbar',&
+                 'insufficient storage for raw endf data.',' ')
                call tab1io(nin,0,0,c(l),nb,nw)
                l=l+nw
                do while (nb.ne.0)
@@ -4062,27 +5524,45 @@ contains
                ehi=c(iraw+1)
                call tabbar(fhi,c(iraw),lf)
                dhi=0
-               if (idame.ne.0) then
-                  if (mtt.gt.0) then
-                     call capmul(ehi,dhi,q,za,awr,mtt)
+               ! the damage of the table does not depend on the grid:
+               ! that of the first pass is used in the second pass of
+               ! the common grid (DLA, IAEA, 23 Dec 2026)
+               lrp5=.false.
+               if (idame.ne.0) call rpget(ehi,dhi,lrp5)
+               if (idame.ne.0.and..not.lrp5) then
+                  if (mtt.gt.0.and..not.lk5) then
+                     ! with the mean neutron energy of the table
+                     ! (DLA, IAEA, 24 Dec 2026)
+                     call capmul(ehi,dhi,q,za,awr,mtt,fhi)
                   else if (lfis) then
                      ! fission: recoil of the fissioning
-                     ! nucleus (mass awr) from one neutron, as tabdam,
+                     ! nucleus (mass awr) from one neutron, as the former tabdam,
                      ! with the integration of tabdmn (normalized,
                      ! interpolation laws of the data) (DLA, IAEA, 5 Oct 2026)
                      call tabdmn(ehi,dhi,z,awr,1,c(iraw))
                   else
                      ! exact recoil of the nun neutrons (DLA, IAEA, Oct 2026)
                      lcvx=nun.le.16
+                     lbkc=lbk91.and.lcvx
+                     if (lk5) call cpkset(mtt,za,awr,q)
+                     lcpk=lk5
                      call tabdmn(ehi,dhi,z,awr,nun,c(iraw))
                      lcvx=.false.
+                     lbkc=.false.
+                     lcpk=.false.
                   endif
+                  call rpput(ehi,dhi)
                endif
                c(lnow+3*(nne-1))=ehi
                c(lnow+3*(nne-1)+1)=fhi
                c(lnow+3*(nne-1)+2)=dhi
+               iraw=l
             enddo
-            il=lnow+3*ne
+            il=iraw
+            ! threshold placeholders above the threshold
+            ! (DLA, IAEA, 21 Dec 2026)
+            if (e0mk.gt.zero.and.nint(c(lnow-1)).ne.1)&
+              call mrk5(ne,c(lnow))
          endif
       enddo
       return
@@ -4101,6 +5581,7 @@ contains
    endif
 
    !--loop over subsections.
+   psum5=0
    do ik=1,nktot
       lnow=loc(ik)
       lf=nint(c(lnow+3))
@@ -4109,6 +5590,7 @@ contains
       ip=2
       ir=1
       call terpa(pe,e,eihi,idisc,c(lnow),ip,ir)
+      psum5=psum5+pe
       if (abs(eihi-enext).lt.small*enext.and.idisc.gt.idis) idis=idisc
       if (eihi.lt.enext*(1-small)) idis=idisc
       if (eihi.lt.enext*(1-small)) enext=eihi
@@ -4125,6 +5607,7 @@ contains
             ne=nint(c(lnow+5))
             nnr=nint(c(lnow+4))
             inn=2
+            intf5=nint(c(lnow+7))
             lnow=lnow+6+2*nnr
             ! the table has ne entries (e,ebar,dame) at
             ! lnow+3*(ie-1); outside its range the first or the last
@@ -4154,12 +5637,70 @@ contains
             else
                f=c(ii+1)
             endif
+            ! unit base between the incident energies of the table
+            ! (the code interpolated the mean energy and the damage of
+            ! the tables lin-lin, as LANL; not from a degenerate
+            ! threshold table, ubdeg) (DLA, IAEA, 19 Dec 2026)
+            lub5=.false.
+            if (iout.eq.0.and.c(ii+3).gt.c(ii).and.e.gt.c(ii).and.&
+              e.lt.c(ii+3)) then
+               jr1=lnow+3*ne
+               do jj=1,(ii-lnow)/3
+                  jr1=jr1+6+2*nint(c(jr1+4))+2*nint(c(jr1+5))
+               enddo
+               jr2=jr1+6+2*nint(c(jr1+4))+2*nint(c(jr1+5))
+               w5=(e-c(ii))/(c(ii+3)-c(ii))
+               if (mod(intf5,10).eq.3.or.mod(intf5,10).eq.5)&
+                 w5=log(e/c(ii))/log(c(ii+3)/c(ii))
+               if (mod(intf5,10).eq.1) w5=0
+               ya0=c(jr1+6+2*nint(c(jr1+4)))
+               ya1=c(jr1+4+2*nint(c(jr1+4))+2*nint(c(jr1+5)))
+               yb0=c(jr2+6+2*nint(c(jr2+4)))
+               yb1=c(jr2+4+2*nint(c(jr2+4))+2*nint(c(jr2+5)))
+               if (ya1.gt.ya0.and.yb1.gt.yb0.and.&
+                 (ya1-ya0).ge.ubdeg*(yb1-yb0)) then
+                  lub5=.true.
+                  yx0=ya0+w5*(yb0-ya0)
+                  yx1=ya1+w5*(yb1-ya1)
+                  f=yx0+(yx1-yx0)*((1-w5)*(c(ii+1)-ya0)/(ya1-ya0)&
+                    +w5*(c(ii+4)-yb0)/(yb1-yb0))
+               endif
+            endif
             ebar=ebar+f*pe
             if (idame.ne.0) then
                if (iout.eq.0) then
                   call terp1(c(ii),c(ii+2),c(ii+3),c(ii+5),e,d,inn)
                else
                   d=c(ii+2)
+               endif
+               ! with the mean neutron energy of the spectrum at e
+               ! (DLA, IAEA, 24 Dec 2026)
+               ! lk5: integrated over the neutrons of the file, as the
+               ! neutron-only reactions (below); where the spectrum is
+               ! not moved by unit base (interval that starts at a
+               ! threshold table, ends of the table) the model with the
+               ! mean energy, scaled to the integrated values of the
+               ! table energies (k5scal) (DLA, IAEA, 24 Dec 2026)
+               if (mtt.gt.0.and.xsnow.gt.zero) then
+                  if (.not.lk5) then
+                     call capmul(e,d,q,za,awr,mtt,f)
+                  else if (.not.lub5) then
+                     call k5scal(e,d,f)
+                  endif
+               endif
+               if ((mtt.eq.0.or.lk5).and.lub5.and.xsnow.gt.zero) then
+                  if (ii.ne.iiu5(ik)) then
+                     iiu5(ik)=ii
+                     nnu5(ik)=0
+                     nru5(ik)=0
+                  endif
+                  nru5(ik)=nru5(ik)+1
+                  if (nnu5(ik).eq.0.and.nru5(ik).gt.ndir5) call ub5nod
+                  if (nnu5(ik).eq.0) then
+                     call ub5ex(e,d)
+                  else
+                     call ub5int(e,d)
+                  endif
                endif
                dame=dame+d*pe
             endif
@@ -4169,10 +5710,25 @@ contains
             call anabar(s,e,c(lnow),t1,t2)
             ebar=ebar+s*pe
             if (idame.ne.0) then
-               if (mtt.gt.0) then
+               if (mtt.gt.0.and.lk5) then
+                  ! integrated over the neutrons of the analytic
+                  ! spectrum, at every energy (DLA, IAEA, 24 Dec 2026)
+                  d=0
+                  if (xsnow.gt.zero) then
+                     lcvx=.true.
+                     call cpkset(mtt,za,awr,q)
+                     lcpk=.true.
+                     call anadmn(e,d,z,awr,nun,c(lnow))
+                     lcvx=.false.
+                     lcpk=.false.
+                  endif
+                  dame=dame+d*pe
+               else if (mtt.gt.0) then
                   ! (the LANL code overwrote dame here: call capdam(e,dame,...))
                   ! (DLA, IAEA)
-                  call capmul(e,d,q,za,awr,mtt)
+                  ! with the mean neutron energy of the analytic
+                  ! spectrum (DLA, IAEA, 24 Dec 2026)
+                  call capmul(e,d,q,za,awr,mtt,s)
                   dame=dame+d*pe
                else
                   if (e.ge.e2(ik)*(1-small)) then
@@ -4186,8 +5742,10 @@ contains
                         if (e2(ik).gt.etp*(1+small)) e2(ik)=etp
                         if (e1(ik).eq.zero) e2(ik)=e
                         lcvx=(.not.lfis).and.nun.le.16
+                        lbkc=lbk91.and.lcvx
                         call anadmn(e2(ik),d2(ik),z,awr,nun,c(lnow))
                         lcvx=.false.
+                        lbkc=.false.
                         if (abs(e2(ik)-etp).lt.small*etp) then
                            idone=1
                         else
@@ -4203,6 +5761,195 @@ contains
          endif
       endif
    enddo
+
+   !--probabilities of the subsections that do not add up to 1 at e
+   !--(ENDF-102 5.1): normalized to their sum, with a message.  The
+   !--code used them as given, as the LANL code (ENDF/B-VIII.1 O-18:
+   !--0.5 with one subsection in every File 5 section, half of the
+   !--mean neutron energy and of the damage) (DLA, IAEA, 25 Dec 2026)
+   if (psum5.gt.zero.and.abs(psum5-1).gt.ptol5) then
+      ebar=ebar/psum5
+      dame=dame/psum5
+      if (.not.lpm5) then
+         write(strng,'(''mf5 mt'',i3,'': probabilities add up to'',&
+           &f8.4,'' at'',1p,e10.3,'' eV'')') mtd,psum5,e
+         call mess('conbar',strng,'normalized to 1')
+         lpm5=.true.
+      endif
+   endif
+   return
+
+   contains
+
+      subroutine k5scal(ex,dx,fx)
+      !----------------------------------------------------------------
+      ! Damage at ex of a reaction with charged particles not described
+      ! where the spectrum is not moved by unit base (entry ii of the
+      ! table, and ii+3 when ex is inside the interval): the model with
+      ! the mean neutron energy fx (capmul) times the ratio of the
+      ! damage integrated over the neutrons to that model at the table
+      ! energies, linear in ex between them.  The value is that of the
+      ! tables at their energies.  (DLA, IAEA, 24 Dec 2026)
+      !----------------------------------------------------------------
+      real(kr)::ex,dx,fx
+      real(kr)::dm,da,db,ra,rb
+      call capmul(ex,dm,q,za,awr,mtt,fx)
+      call capmul(c(ii),da,q,za,awr,mtt,c(ii+1))
+      ra=1
+      if (da.gt.zero) ra=c(ii+2)/da
+      if (iout.eq.0.and.c(ii+3).gt.c(ii)) then
+         call capmul(c(ii+3),db,q,za,awr,mtt,c(ii+4))
+         rb=1
+         if (db.gt.zero) rb=c(ii+5)/db
+         if (da.le.zero) ra=rb
+         ra=ra+(rb-ra)*(ex-c(ii))/(c(ii+3)-c(ii))
+      endif
+      dx=dm*ra
+      return
+      end subroutine k5scal
+
+      subroutine ub5ex(ex,dx)
+      !----------------------------------------------------------------
+      ! Damage at the incident energy ex inside the current table
+      ! interval (entries ii, ii+3; raw tables jr1, jr2): the two
+      ! spectra moved to the unit-base range of ex (ubtab5), tabdmn of
+      ! each, weighted.  (DLA, IAEA, 19 Dec 2026)
+      !----------------------------------------------------------------
+      real(kr)::ex,dx
+      real(kr)::wx,x0,x1,da,db
+      wx=(ex-c(ii))/(c(ii+3)-c(ii))
+      if (mod(intf5,10).eq.3.or.mod(intf5,10).eq.5)&
+        wx=log(ex/c(ii))/log(c(ii+3)/c(ii))
+      if (mod(intf5,10).eq.1) wx=0
+      x0=ya0+wx*(yb0-ya0)
+      x1=ya1+wx*(yb1-ya1)
+      call ubtab5(c(jr1),x0,x1,c5u1)
+      call ubtab5(c(jr2),x0,x1,c5u2)
+      if (lfis) then
+         call tabdmn(ex,da,z,awr,1,c5u1)
+         call tabdmn(ex,db,z,awr,1,c5u2)
+      else
+         lcvx=nun.le.16
+         lbkc=lbk91.and.lcvx
+         if (lk5) call cpkset(mtt,za,awr,q)
+         lcpk=lk5
+         call tabdmn(ex,da,z,awr,nun,c5u1)
+         call tabdmn(ex,db,z,awr,nun,c5u2)
+         lcvx=.false.
+         lbkc=.false.
+         lcpk=.false.
+      endif
+      dx=da+wx*(db-da)
+      return
+      end subroutine ub5ex
+
+      subroutine ub5par(i,ex,dx)
+      !----------------------------------------------------------------
+      ! Parabola through the nodes i, i+1, i+2 of subsection ik at ex.
+      !----------------------------------------------------------------
+      integer::i
+      real(kr)::ex,dx
+      real(kr)::x1,x2,x3
+      x1=enu5(i,ik)
+      x2=enu5(i+1,ik)
+      x3=enu5(i+2,ik)
+      dx=(ex-x2)*(ex-x3)/((x1-x2)*(x1-x3))*dnu5(i,ik)&
+        +(ex-x1)*(ex-x3)/((x2-x1)*(x2-x3))*dnu5(i+1,ik)&
+        +(ex-x1)*(ex-x2)/((x3-x1)*(x3-x2))*dnu5(i+2,ik)
+      return
+      end subroutine ub5par
+
+      subroutine ub5nod
+      !----------------------------------------------------------------
+      ! Nodes of the current table interval of subsection ik (see
+      ! ub6nod of sixbar).  (DLA, IAEA, 19 Dec 2026)
+      !----------------------------------------------------------------
+      integer::i,n2,ipas,nbad,n
+      logical::cv
+      real(kr)::eq1,dq1,eq3,dq3,dp,dfl
+      real(kr)::e2n(nnu5mx),d2n(nnu5mx)
+      logical::o2(nnu5mx)
+      enu5(1,ik)=c(ii)
+      dnu5(1,ik)=c(ii+2)
+      enu5(3,ik)=c(ii+3)
+      dnu5(3,ik)=c(ii+5)
+      enu5(2,ik)=(c(ii)+c(ii+3))/2
+      call ub5ex(enu5(2,ik),dnu5(2,ik))
+      n=3
+      oku5(1,ik)=.false.
+      dfl=flr5*max(abs(c(ii+2)),abs(c(ii+5)),abs(dnu5(2,ik)))
+      do ipas=1,npas5
+         nbad=0
+         do i=1,n-2,2
+            if (.not.oku5(i,ik)) nbad=nbad+1
+         enddo
+         if (nbad.eq.0) exit
+         if (n+2*nbad.gt.nnu5mx) exit
+         n2=0
+         do i=1,n-2,2
+            if (oku5(i,ik)) then
+               e2n(n2+1:n2+2)=enu5(i:i+1,ik)
+               d2n(n2+1:n2+2)=dnu5(i:i+1,ik)
+               o2(n2+1)=.true.
+               n2=n2+2
+            else
+               eq1=(enu5(i,ik)+enu5(i+1,ik))/2
+               call ub5ex(eq1,dq1)
+               call ub5par(i,eq1,dp)
+               cv=abs(dq1-dp).le.tol5*abs(dq1)+dfl
+               eq3=(enu5(i+1,ik)+enu5(i+2,ik))/2
+               call ub5ex(eq3,dq3)
+               call ub5par(i,eq3,dp)
+               cv=cv.and.abs(dq3-dp).le.tol5*abs(dq3)+dfl
+               e2n(n2+1)=enu5(i,ik)
+               d2n(n2+1)=dnu5(i,ik)
+               e2n(n2+2)=eq1
+               d2n(n2+2)=dq1
+               e2n(n2+3)=enu5(i+1,ik)
+               d2n(n2+3)=dnu5(i+1,ik)
+               e2n(n2+4)=eq3
+               d2n(n2+4)=dq3
+               o2(n2+1)=cv
+               o2(n2+3)=cv
+               n2=n2+4
+            endif
+         enddo
+         n2=n2+1
+         e2n(n2)=enu5(n,ik)
+         d2n(n2)=dnu5(n,ik)
+         n=n2
+         enu5(1:n,ik)=e2n(1:n)
+         dnu5(1:n,ik)=d2n(1:n)
+         oku5(1:n,ik)=o2(1:n)
+      enddo
+      nnu5(ik)=n
+      return
+      end subroutine ub5nod
+
+      subroutine ub5int(ex,dx)
+      !----------------------------------------------------------------
+      ! Damage at ex from the nodes of subsection ik: parabola of its
+      ! segment, or the straight line between the two nearest nodes
+      ! where the segment did not converge.  (DLA, IAEA, 19 Dec 2026)
+      !----------------------------------------------------------------
+      real(kr)::ex,dx
+      integer::i,j
+      real(kr)::t
+      i=1
+      do while (i.lt.nnu5(ik)-2.and.ex.gt.enu5(i+2,ik))
+         i=i+2
+      enddo
+      if (oku5(i,ik)) then
+         call ub5par(i,ex,dx)
+      else
+         j=i
+         if (ex.gt.enu5(i+1,ik)) j=i+1
+         t=(ex-enu5(j,ik))/(enu5(j+1,ik)-enu5(j,ik))
+         dx=dnu5(j,ik)+t*(dnu5(j+1,ik)-dnu5(j,ik))
+      endif
+      return
+      end subroutine ub5int
+
    end subroutine conbar
 
    subroutine hgtyld(e,enext,idis,yld,mat,mf,mt,itape,a,na)
@@ -4453,103 +6200,10 @@ contains
 
    end subroutine anabar
 
-   subroutine anadam(e,d,z,awr,a)
-   !-------------------------------------------------------------------
-   ! Compute damage energy for an analytic section of File 5
-   !-------------------------------------------------------------------
-   use endf ! provides terpa
-   ! externals
-   real(kr)::e,d,z,awr,a(*)
-   ! internals
-   integer::nr,np,lf,lnext,ip,ir,idis,i,iq,j,iflag
-   real(kr)::u,awfac,test,theta,enext,ep,er,xlast,ylast,xm,ym,yt
-   integer,parameter::imax=10
-   real(kr)::x(imax),y(imax)
-   integer,parameter::nq=4
-   real(kr),dimension(nq),parameter::qp=(/&
-     -.86114e0_kr,-.33998e0_kr,.33998e0_kr,.86114e0_kr/)
-   real(kr),dimension(nq),parameter::qw=(/&
-     .34785e0_kr,.65215e0_kr,.65215e0_kr,.34785e0_kr/)
-   real(kr),parameter::eps=.05e0_kr
-   real(kr),parameter::delta=1.e-7_kr
-
-   !--retrieve spectrum temperature
-   d=0
-   u=a(1)
-   nr=nint(a(5))
-   np=nint(a(6))
-   lf=nint(a(4))
-   awfac=1/awr
-   if (lf.ne.9) return
-   if (e.le.u) return
-   if ((e-u).lt.delta*e) return
-   test=10
-   if ((e-u).lt.test) return
-   lnext=7+2*nr+2*np
-   ip=2
-   ir=1
-   call terpa(theta,e,enext,idis,a(lnext),ip,ir)
-
-   !--adaptive energy integration
-   !--gauss-legendre angle integration
-   i=4
-   do while (i.gt.1)
-      i=i-1
-      if (i.eq.3) ep=1
-      if (i.eq.2) ep=(e-u)/2
-      if (i.eq.2.and.theta.lt.e-u) ep=theta
-      if (i.eq.1) ep=e-u
-      x(i)=ep
-      y(i)=0
-      do iq=1,nq
-         er=(e-2*sqrt(e*ep)*qp(iq)+ep)*awfac
-         y(i)=y(i)+qw(iq)*df(er,z,awr,z,awr)/2
-      enddo
-      y(i)=y(i)*sed(e,ep,theta,u)
-   enddo
-   i=3
-   j=0
-   xlast=0
-   ylast=0
-   do while (i.gt.1)
-      ! test for convergence
-      iflag=0
-      if (i.gt.1.and.i.lt.imax) then
-         xm=(x(i-1)+x(i))/2
-         ym=(y(i-1)+y(i))/2
-         yt=0
-         do iq=1,nq
-            er=(e-2*sqrt(e*xm)*qp(iq)+xm)*awfac
-            yt=yt+qw(iq)*df(er,z,awr,z,awr)/2
-         enddo
-         yt=yt*sed(e,xm,theta,u)
-         if (abs(yt-ym).gt.eps*yt) iflag=1
-      endif
-      ! fails test.
-      ! add midpoint to stack and continue.
-      if (iflag.eq.1) then
-         i=i+1
-         x(i)=x(i-1)
-         x(i-1)=xm
-         y(i)=y(i-1)
-         y(i-1)=yt
-      ! passes test.
-      ! use top point off the stack.
-      else
-         j=j+1
-         if (j.gt.1) d=d+(x(i)-xlast)*(y(i)+ylast)/2
-         xlast=x(i)
-         ylast=y(i)
-         i=i-1
-      endif
-   enddo
-   return
-   end subroutine anadam
-
    subroutine anadmn(e,d,z,awr,nu,a)
    !-------------------------------------------------------------------
    ! Damage energy for an analytic File 5 section of a reaction that
-   ! emits nu neutrons and no charged particle.  Same as anadam,
+   ! emits nu neutrons and no charged particle.  Same as the former anadam,
    ! with the momenta of the nu neutrons added incoherently, residual
    ! mass ar=awr+1-nu, and the Lindhard constants set for the residual.
    ! the spectrum is integrated with Simpson's rule (nsim
@@ -4772,7 +6426,7 @@ contains
 
    real(kr) function sed(e,ep,theta,u)
    !-------------------------------------------------------------------
-   ! Secondary energy distribution function for anadam.
+   ! Secondary energy distribution function for anadmn.
    ! A Taylor expansion is used for small values to avoid overflow.
    !-------------------------------------------------------------------
    ! externals
@@ -4894,7 +6548,7 @@ contains
    !   lab (LCT=1, LAW=7): er=(e-2*sqrt(e*ep)*mu+ep)/awr
    !   CM  (LCT=2,3):      er=(awr**2*v**2-2*awr*v*u*mu+u**2)/(2*awr),
    !                       v=sqrt(2e)/(awr+1), u=sqrt(2ep)
-   ! 4-point Gauss rule in mu and in each outgoing-energy panel (LEP law
+   ! 8-point Gauss rule in mu and in each outgoing-energy panel (LEP law
    ! for LAW=1, the TAB1 laws for LAW=7, trapezoid in mu for LAW=7),
    ! normalized.  For LAW=7 the recoil is computed at the
    ! tabulated laboratory cosine (no isotropic average).  The other particles of the section (ternary p, t,
@@ -4914,10 +6568,6 @@ contains
    integer,parameter::nbmax=2000000
    integer,parameter::nemax=2000
    real(kr),parameter::zero=0
-   real(kr),dimension(4),parameter::q4x=(/&
-      -.861136312e0_kr,-.339981044e0_kr,.339981044e0_kr,.861136312e0_kr/)
-   real(kr),dimension(4),parameter::q4w=(/&
-      .347854845e0_kr,.652145155e0_kr,.652145155e0_kr,.347854845e0_kr/)
 
    nf6=0
    if (allocated(ef6)) deallocate(ef6)
@@ -4975,12 +6625,12 @@ contains
                   if (x2.le.x1) cycle
                   fa=b(6+ncyc*(j-2)+2)
                   fb=b(6+ncyc*(j-1)+2)
-                  do iq=1,4
-                     y=(x1+x2)/2+(x2-x1)/2*q4x(iq)
+                  do iq=1,ng8
+                     y=(x1+x2)/2+(x2-x1)/2*g8x(iq)
                      fx=fa
                      if (lep.ne.1) fx=fa+(fb-fa)*(y-x1)/(x2-x1)
-                     s0=s0+q4w(iq)*(x2-x1)/2*fx
-                     s1=s1+q4w(iq)*(x2-x1)/2*fx*d1fis(en,y,awr,z,lct)
+                     s0=s0+g8w(iq)*(x2-x1)/2*fx
+                     s1=s1+g8w(iq)*(x2-x1)/2*fx*d1fis(en,y,awr,z,lct)
                   enddo
                enddo
                nf6=nf6+1
@@ -5029,15 +6679,15 @@ contains
                   do jr=nr1,1,-1
                      if (j.le.nint(b(5+2*jr))) lw=nint(b(6+2*jr))
                   enddo
-                  do iq=1,4
-                     y=(x1+x2)/2+(x2-x1)/2*q4x(iq)
+                  do iq=1,ng8
+                     y=(x1+x2)/2+(x2-x1)/2*g8x(iq)
                      call terp1(x1,fa,x2,fb,y,fx,lw)
-                     s0=s0+q4w(iq)*(x2-x1)/2*fx
+                     s0=s0+g8w(iq)*(x2-x1)/2*fx
                      ! recoil at the laboratory cosine amu of
                      ! this table (the isotropic average d1fis was used)
                      ! (DLA, IAEA, Oct 2026)
                      er=(en-2*sqrt(en*max(y,zero))*amu+y)/awr
-                     s1=s1+q4w(iq)*(x2-x1)/2*fx*df(max(er,zero),z,awr,z,awr)
+                     s1=s1+g8w(iq)*(x2-x1)/2*fx*df(max(er,zero),z,awr,z,awr)
                   enddo
                enddo
                if (imu.gt.1) then
@@ -5066,7 +6716,7 @@ contains
    !-------------------------------------------------------------------
    ! Damage of the fissioning nucleus (mass awr, charge z) recoiling
    ! from one neutron of energy ep, isotropic in the frame lct of the
-   ! data (1 laboratory, otherwise centre of mass), 4-point Gauss rule.
+   ! data (1 laboratory, otherwise centre of mass), 8-point Gauss rule.
    ! The Lindhard constants must be set with df(0,z,awr,z,awr).
    ! (DLA, IAEA)
    !-------------------------------------------------------------------
@@ -5074,21 +6724,17 @@ contains
    integer::lct
    integer::iq
    real(kr)::er,v,u
-   real(kr),dimension(4),parameter::q4x=(/&
-      -.861136312e0_kr,-.339981044e0_kr,.339981044e0_kr,.861136312e0_kr/)
-   real(kr),dimension(4),parameter::q4w=(/&
-      .347854845e0_kr,.652145155e0_kr,.652145155e0_kr,.347854845e0_kr/)
    real(kr),parameter::zero=0
    d1fis=0
    v=sqrt(2*e)/(awr+1)
    u=sqrt(2*max(ep,zero))
-   do iq=1,4
+   do iq=1,ng8
       if (lct.eq.1) then
-         er=(e-2*sqrt(e*max(ep,zero))*q4x(iq)+ep)/awr
+         er=(e-2*sqrt(e*max(ep,zero))*g8x(iq)+ep)/awr
       else
-         er=(awr*awr*v*v-2*awr*v*u*q4x(iq)+u*u)/(2*awr)
+         er=(awr*awr*v*v-2*awr*v*u*g8x(iq)+u*u)/(2*awr)
       endif
-      d1fis=d1fis+q4w(iq)*df(max(er,zero),z,awr,z,awr)/2
+      d1fis=d1fis+g8w(iq)*df(max(er,zero),z,awr,z,awr)/2
    enddo
    return
    end function d1fis
@@ -5195,58 +6841,11 @@ contains
    return
    end function fis6dm
 
-   subroutine tabdam(e,d,z,awr,awfac,a)
-   !-------------------------------------------------------------------
-   ! Compute damage energy for a tabulated section of File 5.
-   !-------------------------------------------------------------------
-   ! externals
-   real(kr)::e,d,z,awr,awfac,a(*)
-   ! internals
-   integer::nr,np,ibase,i,iq
-   real(kr)::xh,yh,fl,xl,f,er
-   integer,parameter::nq=4
-   real(kr),dimension(nq),parameter::qp=(/&
-     -.86114e0_kr,-.33998e0_kr,.33998e0_kr,.86114e0_kr/)
-   real(kr),dimension(nq),parameter::qw=(/&
-     .34785e0_kr,.65215e0_kr,.65215e0_kr,.34785e0_kr/)
-   real(kr),parameter::zero=0
-
-   !--initialize
-   if (e.eq.zero) then
-      d=df(e,z,awr,z,awr)
-      return
-   endif
-
-   !--trapazoidal energy integration
-   !--gauss-legendre angle integration
-   d=0
-   nr=nint(a(5))
-   np=nint(a(6))
-   ibase=6+2*nr
-   xh=a(ibase+1)
-   yh=a(ibase+2)
-   fl=0
-   do i=1,np
-      xl=xh
-      xh=a(ibase+2*i-1)
-      yh=a(ibase+2*i)
-      f=0
-      do iq=1,nq
-         er=(e-2*sqrt(e*xh)*qp(iq)+xh)*awfac
-         f=f+qw(iq)*df(er,z,awr,z,awr)/2
-      enddo
-      f=f*yh
-      if (i.gt.1) d=d+(xh-xl)*(f+fl)/2
-      fl=f
-   enddo
-   return
-   end subroutine tabdam
-
    subroutine tabdmn(e,d,z,awr,nu,a)
    !-------------------------------------------------------------------
    ! Damage energy for a tabulated File 5 spectrum of a reaction that
    ! emits nu neutrons and no charged particle ((n,n'), (n,2n), ...).
-   ! Corrections to tabdam:
+   ! Corrections to the former tabdam (removed (DLA, IAEA, 22 Dec 2026)):
    !  - the momenta of the nu neutrons are added incoherently:
    !    er=(e-2*sqrt(e*nu*ep)*mu+nu*ep)/ar, ar=awr+1-nu, whose mean
    !    is the exact isotropic value (e+nu*<ep>)/ar (tabdam used one
@@ -5448,7 +7047,7 @@ contains
    real(kr) function tdfn(e,ep,nu,z,ar,awr)
    !-------------------------------------------------------------------
    ! Damage energy for incident energy e and one point ep of the
-   ! neutron spectrum, averaged over mu with a 4-point Gauss rule,
+   ! neutron spectrum, averaged over mu with an 8-point Gauss rule,
    ! for nu neutrons and residual mass ar (df constants already set).
    ! (DLA, IAEA)
    !-------------------------------------------------------------------
@@ -5458,19 +7057,172 @@ contains
    ! internals
    integer::iq
    real(kr)::er
-   integer,parameter::nq=4
-   real(kr),dimension(nq),parameter::qp=(/&
-     -.86114e0_kr,-.33998e0_kr,.33998e0_kr,.86114e0_kr/)
-   real(kr),dimension(nq),parameter::qw=(/&
-     .34785e0_kr,.65215e0_kr,.65215e0_kr,.34785e0_kr/)
    tdfn=0
-   do iq=1,nq
-      er=(e-2*sqrt(e*nu*ep)*qp(iq)+nu*ep)/ar
+   do iq=1,ng8
+      er=(e-2*sqrt(e*nu*ep)*g8x(iq)+nu*ep)/ar
       if (er.lt.0) er=0
-      tdfn=tdfn+qw(iq)*df(er,z,ar,z,awr)/2
+      tdfn=tdfn+g8w(iq)*df(er,z,ar,z,awr)/2
    enddo
    return
    end function tdfn
+
+   subroutine oprkeep(mtd,idrv)
+   !-------------------------------------------------------------------
+   ! Keep the table of oprtab of this reaction (nrt, ert, rrt, het) for
+   ! the second pass of the common grid (hpas2): it is built on the
+   ! incident energies of the evaluation and does not depend on the
+   ! grid.  Nothing is kept beyond nopmx tables (oprtab is then called
+   ! again in the second pass).
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::mtd,idrv
+   ! internals
+   integer::n
+   real(kr),dimension(:),allocatable::tmp
+
+   if (nopc.ge.nopmx) return
+   n=3*nrt
+   if (.not.allocated(topc)) allocate(topc(60000))
+   if (ntopc+n.gt.size(topc)) then
+      allocate(tmp(2*(ntopc+n)))
+      tmp=0
+      tmp(1:ntopc)=topc(1:ntopc)
+      call move_alloc(tmp,topc)
+   endif
+   nopc=nopc+1
+   mtopc(nopc)=mtd
+   idopc(nopc)=idrv
+   nropc(nopc)=nrt
+   ioopc(nopc)=ntopc
+   if (nrt.gt.0) then
+      topc(ntopc+1:ntopc+nrt)=ert(1:nrt)
+      topc(ntopc+nrt+1:ntopc+2*nrt)=rrt(1:nrt)
+      topc(ntopc+2*nrt+1:ntopc+3*nrt)=het(1:nrt)
+   endif
+   ntopc=ntopc+n
+   return
+   end subroutine oprkeep
+
+   subroutine oprback(mtd,idrv,lfnd)
+   !-------------------------------------------------------------------
+   ! Give back the table of oprtab kept for this reaction (oprkeep);
+   ! lfnd is false when it was not kept.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::mtd,idrv
+   logical::lfnd
+   ! internals
+   integer::i,j
+
+   lfnd=.false.
+   do i=1,nopc
+      if (mtopc(i).eq.mtd.and.idopc(i).eq.idrv) then
+         nrt=nropc(i)
+         j=ioopc(i)
+         if (nrt.gt.0) then
+            ert(1:nrt)=topc(j+1:j+nrt)
+            rrt(1:nrt)=topc(j+nrt+1:j+2*nrt)
+            het(1:nrt)=topc(j+2*nrt+1:j+3*nrt)
+         endif
+         lfnd=.true.
+         return
+      endif
+   enddo
+   return
+   end subroutine oprback
+
+   subroutine rpopen(mtd)
+   !-------------------------------------------------------------------
+   ! Start of the values of a reaction that do not depend on the grid
+   ! (damage of the tables of File 5, conbar): kept in the first pass
+   ! of the common grid (rpput) and given back in the second (rpget),
+   ! in the order they were computed.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::mtd
+   ! internals
+   integer::i
+   real(kr),parameter::zero=0
+
+   krpc=0
+   if (tolgr.le.zero) return
+   if (lpas2) then
+      do i=1,nrpc
+         if (mtrpc(i).eq.mtd) then
+            irpc=i
+            jrpc=0
+            krpc=2
+            return
+         endif
+      enddo
+   else if (nrpc.lt.nrpmx) then
+      nrpc=nrpc+1
+      mtrpc(nrpc)=mtd
+      iorpc(nrpc)=ntrpc
+      nvrpc(nrpc)=0
+      irpc=nrpc
+      krpc=1
+   endif
+   return
+   end subroutine rpopen
+
+   subroutine rpget(x,y,lhave)
+   !-------------------------------------------------------------------
+   ! Second pass: the value y kept for the table of incident energy x.
+   ! lhave is false, and the caller computes it, when nothing was
+   ! kept or the energy is not the one kept in that place.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::x,y
+   logical::lhave
+   ! internals
+   integer::j
+
+   lhave=.false.
+   if (krpc.ne.2) return
+   if (jrpc.ge.nvrpc(irpc)) then
+      krpc=0
+      return
+   endif
+   j=iorpc(irpc)+2*jrpc
+   if (trpc(j+1).ne.x) then
+      krpc=0
+      return
+   endif
+   y=trpc(j+2)
+   jrpc=jrpc+1
+   lhave=.true.
+   return
+   end subroutine rpget
+
+   subroutine rpput(x,y)
+   !-------------------------------------------------------------------
+   ! First pass: keep the value y of the table of incident energy x.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::x,y
+   ! internals
+   real(kr),dimension(:),allocatable::tmp
+
+   if (krpc.ne.1) return
+   if (.not.allocated(trpc)) allocate(trpc(20000))
+   if (ntrpc+2.gt.size(trpc)) then
+      allocate(tmp(2*(ntrpc+2)))
+      tmp=0
+      tmp(1:ntrpc)=trpc(1:ntrpc)
+      call move_alloc(tmp,trpc)
+   endif
+   trpc(ntrpc+1)=x
+   trpc(ntrpc+2)=y
+   ntrpc=ntrpc+2
+   nvrpc(irpc)=nvrpc(irpc)+1
+   return
+   end subroutine rpput
 
    subroutine oprtab(nin,matd,mtd,za,awr,lct,nk,idrv)
    !-------------------------------------------------------------------
@@ -5494,7 +7246,7 @@ contains
    !   <p mu>_cm + m**2 V**2,  V = sqrt(2 e)/(awr+1),
    ! for the frames used by sixbar (centre of mass unless LCT=1, or
    ! LCT=3 for particles heavier than alpha).
-   ! 4-point Gauss rule in each outgoing-energy panel with
+   ! 8-point Gauss rule in each outgoing-energy panel with
    ! the LEP law for the distribution and its angular parameters
    ! (Legendre f1, Kalbach r with a from the systematics with incident
    ! neutron, as in sixbar; tabulated angular distributions LANG=11-15
@@ -5542,7 +7294,7 @@ contains
    real(kr)::ein(npm,nem),pmu(npm,nem),p2(npm,nem)
    real(kr)::en,ep,f,x,s0,s1,sm,mub,aa,vcm,pm,emean,am
    real(kr)::e,p0,y,ssum1,sq,s2,ar,zr,er,er1,a1,z1,d1,dn,zt,dum,hd(6)
-   real(kr)::x1,x2,fa,fb,ga,gb,g,fx
+   real(kr)::x1,x2,fa,fb,ga,gb,g,fx,aga
    ! LAW=6 (phase space) and LAW=7 (laboratory) particles (DLA, IAEA, Oct 2026)
    logical::l6(npm)
    real(kr)::aps6(npm),u,ul,f0,f1,fp,f0l,f1l,fpl
@@ -5667,6 +7419,7 @@ contains
                lnemw=.true.
             endif
             if (i.gt.0.and.law.eq.1.and.nein(max(i,1)).lt.nem) then
+               call mrkenr(ik,b(2))
                en=b(2)
                nd=nint(b(3))
                na=nint(b(4))
@@ -5682,20 +7435,21 @@ contains
                   f=b(6+ncyc*(j-1)+2)
                   s0=s0+f
                   s1=s1+f*ep
-                  sm=sm+gmu(f,angpar(j),ep)*sqrt(2*am*ep)
+                  sm=sm+gmu(f,angpar(j),ep,akg(j))*sqrt(2*am*ep)
                enddo
-               ! continuum panels, 4-point Gauss rule with the LEP law
+               ! continuum panels, 8-point Gauss rule with the LEP law
                do j=nd+2,nep
                   x1=b(6+ncyc*(j-2)+1)
                   x2=b(6+ncyc*(j-1)+1)
                   if (x2.le.x1) cycle
                   fa=b(6+ncyc*(j-2)+2)
                   fb=b(6+ncyc*(j-1)+2)
-                  do iq=1,4
-                     x=(x1+x2)/2+(x2-x1)/2*q4x(iq)
+                  do iq=1,ng8
+                     x=(x1+x2)/2+(x2-x1)/2*g8x(iq)
                      ! distribution and angular parameter interpolated
                      ! separately with the LEP law, as in h6ddx
                      ga=angpar(j-1)
+                     aga=akg(j-1)
                      if (lep.eq.1) then
                         fx=fa
                         g=ga
@@ -5703,11 +7457,12 @@ contains
                         gb=angpar(j)
                         fx=fa+(fb-fa)*(x-x1)/(x2-x1)
                         g=ga+(gb-ga)*(x-x1)/(x2-x1)
+                        if (aga.ge.zero) aga=aga+(akg(j)-aga)*(x-x1)/(x2-x1)
                      endif
-                     g=gmu(fx,g,x)
-                     s0=s0+q4w(iq)*(x2-x1)/2*fx
-                     s1=s1+q4w(iq)*(x2-x1)/2*fx*x
-                     sm=sm+q4w(iq)*(x2-x1)/2*g*sqrt(2*am*x)
+                     g=gmu(fx,g,x,aga)
+                     s0=s0+g8w(iq)*(x2-x1)/2*fx
+                     s1=s1+g8w(iq)*(x2-x1)/2*fx*x
+                     sm=sm+g8w(iq)*(x2-x1)/2*g*sqrt(2*am*x)
                   enddo
                enddo
                if (s0.gt.zero) then
@@ -5771,6 +7526,7 @@ contains
          enddo
          do ie=1,ne
             call tab2io(nin,0,0,b(1),nb,nw)
+            call mrkenr(ik,b(2))
             en=b(2)
             nmu=nint(b(6))
             ! momentum nodes (trapezoidal rule in mu) (DLA, IAEA, Oct 2026)
@@ -5910,6 +7666,10 @@ contains
          nrt=nrt+1
          ert(nrt)=e
          rrt(nrt)=1
+         ! mean recoil energy of all the particles over that of the
+         ! driving particle alone (DLA, IAEA, 18 Dec 2026)
+         het(nrt)=1
+         if (ar.gt.0.5_kr.and.er.gt.zero.and.er1.gt.zero) het(nrt)=er/er1
          if (ar.gt.0.5_kr.and.zr.gt.0.5_kr.and.er.gt.zero.and.er1.gt.zero) then
             dum=df(zero,zr,ar,zt,awr)
             dn=df(er,zr,ar,zt,awr)
@@ -6036,7 +7796,13 @@ contains
             rr=b(lb1+3)
             if (j2.gt.0) rr=(1-tt)*b(lb1+3)+tt*b(lb2+3)
          endif
-         aak=bacha(1,izap,izat,en,xx)
+         ! slope a given in the file (NA=2) (DLA, IAEA, 22 Dec 2026)
+         if (na.ge.2) then
+            aak=b(lb1+4)
+            if (j2.gt.0) aak=(1-tt)*b(lb1+4)+tt*b(lb2+4)
+         else
+            aak=bacha(1,izap,izat,en,xx)
+         endif
          do iqq=1,64
             mu=g64x(iqq)
             if (aak.gt.1.e-6_kr) then
@@ -6327,16 +8093,29 @@ contains
          if (sn.gt.zero) angpar=s1m/sn
       endif
       end function angpar
-      real(kr) function gmu(ff,par,xe)
+      real(kr) function akg(jj)
+      ! Kalbach slope a given in the file at point jj (LANG=2, NA=2,
+      ! ENDF-102 6.2.3.2); -1 when it is computed (DLA, IAEA, 22 Dec 2026)
+      integer::jj
+      akg=-1
+      if (lang.eq.2.and.na.ge.2) akg=b(6+ncyc*(jj-1)+4)
+      end function akg
+
+      real(kr) function gmu(ff,par,xe,ag)
       ! f*<mu> from the distribution value ff and the angular parameter
       ! (DLA, IAEA)
-      real(kr)::ff,par,xe,a,t
+      real(kr)::ff,par,xe,ag,a,t
       gmu=0
       if (na.lt.1) return
       if (lang.eq.1) then
          gmu=par
       else if (lang.eq.2) then
-         a=bacha(1,izap,izat,en,xe)
+         ! slope a given in the file (NA=2) when ag>=0 (DLA, IAEA, 22 Dec 2026)
+         if (ag.ge.0) then
+            a=ag
+         else
+            a=bacha(1,izap,izat,en,xe)
+         endif
          if (a.gt.1.e-6_kr) then
             gmu=ff*par*(1/tanh(a)-1/a)
          else
@@ -6388,12 +8167,16 @@ contains
       endif
       av=pmu(ip,1)
       cv=p2(ip,1)
-      if (nein(ip).le.1.or.ee.le.ein(ip,1)) return
+      ! strict tests: at a repeated incident energy (two tables at the
+      ! same energy, a step) the moments are those of the second table,
+      ! the upper side, as the yields (yint) and sixbar; the first one
+      ! was taken (DLA, IAEA, 24 Dec 2026)
+      if (nein(ip).le.1.or.ee.lt.ein(ip,1)) return
       av=pmu(ip,nein(ip))
       cv=p2(ip,nein(ip))
       if (ee.ge.ein(ip,nein(ip))) return
       do jj=2,nein(ip)
-         if (ee.le.ein(ip,jj)) then
+         if (ee.lt.ein(ip,jj)) then
             lw=lwe(ip,jj-1)
             if ((lw.eq.4.or.lw.eq.5).and.pmu(ip,jj-1)*pmu(ip,jj).le.zero) lw=lw-2
             if (lw.lt.1.or.lw.gt.5) lw=2
@@ -6408,7 +8191,7 @@ contains
       subroutine e7mom(am7,g0,g1,gp)
       ! integrals over e' of one LAW=7 TAB1 f(e') stored in
       ! b: g0=int f, g1=int f e', gp=int f sqrt(2 am7 e'); histogram
-      ! panels exactly, other laws with 4-point Gauss on the linear form
+      ! panels exactly, other laws with 8-point Gauss on the linear form
       ! (DLA, IAEA, Oct 2026)
       real(kr)::am7,g0,g1,gp
       integer::nr7,np7,ib7,jp,ir7,int7,iq7
@@ -6437,17 +8220,44 @@ contains
             g1=g1+ya*(xb*xb-xa*xa)/2
             gp=gp+ya*sqrt(2*am7)*2*(xb**1.5_kr-xa**1.5_kr)/3
          else
-            do iq7=1,4
-               xm=(xa+xb)/2+dx/2*q4x(iq7)
+            do iq7=1,ng8
+               xm=(xa+xb)/2+dx/2*g8x(iq7)
                ym=ya+(yb-ya)*(xm-xa)/dx
-               g0=g0+q4w(iq7)*dx/2*ym
-               g1=g1+q4w(iq7)*dx/2*ym*xm
-               gp=gp+q4w(iq7)*dx/2*ym*sqrt(2*am7*max(xm,zero))
+               g0=g0+g8w(iq7)*dx/2*ym
+               g1=g1+g8w(iq7)*dx/2*ym*xm
+               gp=gp+g8w(iq7)*dx/2*ym*sqrt(2*am7*max(xm,zero))
             enddo
          endif
       enddo
       end subroutine e7mom
    end subroutine oprtab
+
+   real(kr) function oprhef(e)
+   !-------------------------------------------------------------------
+   ! Interpolate the mean-energy factor of oprtab: mean recoil energy
+   ! of the residual after the independent emission of all the
+   ! particles of a File 6 reaction over that of the one-particle
+   ! recoil.  Used for the upper kinematic limit.
+   ! (DLA, IAEA, 18 Dec 2026)
+   !-------------------------------------------------------------------
+   real(kr)::e
+   integer::j
+   oprhef=1
+   if (nrt.le.0) return
+   if (e.le.ert(1)) then
+      oprhef=het(1)
+   else if (e.ge.ert(nrt)) then
+      oprhef=het(nrt)
+   else
+      do j=2,nrt
+         if (e.le.ert(j)) then
+            oprhef=het(j-1)+(het(j)-het(j-1))*(e-ert(j-1))/(ert(j)-ert(j-1))
+            return
+         endif
+      enddo
+   endif
+   return
+   end function oprhef
 
    real(kr) function oprfac(e)
    !-------------------------------------------------------------------
@@ -6506,24 +8316,36 @@ contains
    ! residual r without distribution (yield y_r, Z_r, M_r=AWP):
    !   damage per mt5 event  d5 = sum y_r <df(p**2/2M_r; Z_r, M_r)>
    !   heating per mt5 event h5 = sum y_r <pr**2>/(2 M_r)
-   ! (64-point Gauss rule in p on pd-8sg..pd+8sg).  At the energies
-   ! where the section gives no residual (sum of residual yields below
-   ! 0.01, or no residual subsection), one effective residual with
-   ! yield 1,  Z_eff = Z - sum y_i z_i,  M_eff = awr + 1 - sum y_i awp_i,
-   ! is used, only when the yields are balanced (charge and nucleons
-   ! within 5 % where residuals are given, as in gaspr for the decay
-   ! of the mt5 residuals), it is a nucleus heavier than the light
-   ! particles (nearest Z_eff > 2, A_eff > 4) or one bound light
-   ! particle not given (p, d, t, he3, he4, integer within 0.05;
-   ! 10 Nov 2026c) and no residual yield
-   ! of the section is negative at that energy; otherwise the deficit
-   ! is an
-   ! inconsistency of the light-particle yields (light targets, or
-   ! the first table at the threshold of a high-energy extension,
-   ! e.g. TENDL-2010 Li-6 and Li-7 in FENDL-3.2) and no recoil is
-   ! added (DLA, IAEA, 10 Nov 2026).
+   ! (64-point Gauss rule in p on pd-8sg..pd+8sg).
+   ! Reactions without residual (DLA, IAEA, 18 Dec 2026; one rule, it
+   ! replaces the effective residual with fractional z and a used only
+   ! where the section gave no residual and the yields were balanced
+   ! within 5 %, 10 Nov 2026): at each energy fm = 1 - sum of the
+   ! residual yields is the fraction of the mt5 reactions without
+   ! residual (1 when no residual is given).  Where fm > 0.05 one extra
+   ! residual with yield min(fm, 2 (fm - 0.05)) (gradual entry, 21 Dec
+   ! 2026; it was fm) is added, with the charge and the nucleons
+   ! missing per such reaction (z and a of all products from zap),
+   ! rounded down to integers:
+   !   Z_x = int((Z - sum y z)/fm),  A_x = int((A + 1 - sum y a)/fm),
+   !   M_x = A_x/amassn,  heating y_x <pr**2>/(2 M_x),  damage y_x <df>.
+   ! It is added only when it is a nucleus (Z_x > 2, A_x > 4, A_x not
+   ! above the compound, Z_x/A_x in 0.25-0.67), all light particles
+   ! have moments and no residual yield is negative at that energy,
+   ! and never in a section whose products exceed the charge or the
+   ! nucleons of the compound by more than 0.1 % at any energy (the
+   ! energies of the light-particle distributions and of all yields
+   ! above the threshold, both sides of the discontinuities): the
+   ! yields are then inconsistent (message).  The residuals given are
+   ! used with their yields.  One bound light particle not given
+   ! (p, d, t, he3, he4, integer within 0.05; 10 Nov 2026c) is still
+   ! taken as the residual where the section gives no residual at
+   ! all (sum below 0.01); otherwise the deficit is an inconsistency
+   ! of the light-particle yields (light targets, or the first table
+   ! at the threshold of a high-energy extension, e.g. TENDL-2010 Li-6
+   ! and Li-7 in FENDL-3.2) and no recoil is added.
    ! Moments of the light particles: LAW=1 (all LANG, as in
-   ! oprtab, frame from LCT) and LAW=7 (laboratory; 4-point Gauss rule
+   ! oprtab, frame from LCT) and LAW=7 (laboratory; 8-point Gauss rule
    ! in each E' panel, linear in mu).  The table (e5t,d5t,h5t) is built
    ! on the incident energies of the light particles; n5t=0 when no
    ! correction is needed or possible.  The charge balance
@@ -6536,6 +8358,7 @@ contains
    use endf
    use util   ! provides error,mess
    use mainio ! provides nsyso
+   use physics, only: amassn
    ! externals
    integer::nin,matd,mtd,lct,nk
    real(kr)::za,awr,thr
@@ -6544,29 +8367,31 @@ contains
    ! (preprocessed MT201-207 evaluations; 17 needed in NDLIB), nym 2000
    ! -> 10000 (2620 needed), nem 1000 -> 2000, nrsm 1500 -> 2000
    ! (DLA, IAEA, 4-5 Nov 2026)
-   integer,parameter::npm=50,nem=2000,nym=10000,nrm=20,nrsm=2000
+   ! nem 2000 -> 6000: the moments are also stored at sub-nodes between
+   ! the incident energies of the tables (DLA, IAEA, 23 Dec 2026)
+   integer,parameter::npm=50,nem=6000,nym=10000,nrm=20,nrsm=2000
    integer,parameter::npool=600000,nbmax=400000
-   integer::np,ik,nb,nw,l,law,lang,lep,ne,ie,nd,na,nep,ncyc,i,j,k,iq
+   integer::np,ik,nb,nw,l,law,lang,lep,ne,ie,i,j,k,iq
    integer::izap,izat,nr,ny(npm),nein(npm),nmu,imu,lw,nr2,lfr
    integer::nbt2(nrm),int2(nrm),nry(npm),nby(npm,nrm),iny(npm,nrm)
-   integer::lwe(npm,nem),nres,nres0,nu,iu,ipool,inc,lmu,ir,jr,nrr
+   integer::lwe(npm,nem),nres,nres0,nu,iu,ipool,inc,ir,jr,nrr
    integer::lawr(nrsm),ioff(nrsm),nyr(nrsm),nrrr(nrsm)
    integer::nbr(nrsm,4),inr(nrsm,4)
    real(kr)::zp(npm),ap(npm),yx(npm,nym),yy(npm,nym)
    real(kr)::ein(npm,nem),pmu(npm,nem),p2(npm,nem)
    real(kr)::zr5(nrsm),ar5(nrsm)
-   real(kr)::en,ep,f,x,s0,s1,sm,am,vcm,emean,x1,x2,fa,fb,ga,gb,g,fx
+   real(kr)::en,am,vcm,emean
    real(kr)::e,p0,y,sz,s2,ym,yz,pr2,pd,sg2,dsum,hsum,yres,qz,zt,dev
-   real(kr)::devmax,edev,zeff,aeff,yr,pm,cv,emu,emup,g0,g1,gs
+   real(kr)::devmax,edev,zeff,aeff,yr,pm,cv
    real(kr)::smz,sm2,vc5,dz5,sq2
-   real(kr)::g0p,g1p,gsp,hd(6),ylight,yall
+   real(kr)::hd(6),ylight,yall
    real(kr),allocatable::b(:),pool(:),eu(:),yt(:)
    integer::nadd0,neff
    ! effective residual checks and energy cap (DLA, IAEA, 10 Nov 2026)
-   integer::nlite,nnegy,nunbal
+   integer::nlite,nnegy,npdn
+   real(kr)::szmx,epd1,epd2
    real(kr)::ycheck,qa,devamax,dva
    real(kr),parameter::tolb5=0.05e0_kr
-   logical::lbal5
    ! LAW=0 products as residuals and light-particle deficit
    ! (DLA, IAEA, 10 Nov 2026c)
    logical::light5
@@ -6577,18 +8402,41 @@ contains
    integer::nysum
    real(kr)::ysmin,ysmax
    real(kr)::fz5
+   ! one rule for the reactions without residual: extra residual with
+   ! z and a rounded down, never with excess of charge or nucleons
+   ! (DLA, IAEA, 18 Dec 2026)
+   integer,parameter::ncmax5=50000
+   integer::nap(npm),nar5(nrsm),nc5,ic5,iacmp,nexc5,ninc5
+   real(kr)::fm5,zsn5,asn5,ymn5,yzn,yan,exc5,eexc5,qzn,qan,am5e
+   real(kr)::fp5min,fp5max,yx5
+   real(kr),allocatable::ec5(:)
+   ! energies of the evaluation, without the nodes of the grid
+   ! (DLA, IAEA, 23 Dec 2026)
+   integer::nu0
+   real(kr),allocatable::eu0(:)
+   logical::lexc5,lfull5
+   real(kr),parameter::tolx5=1.e-3_kr
    real(kr),parameter::tolf5=0.05e0_kr
    real(kr),parameter::ymin5=0.01e0_kr
    character(60)::strng,strng2
+   ! grid nodes in the recoil table (DLA, IAEA, 22 Dec 2026)
+   integer,parameter::nmax5=20000
+   integer::ng5,nk5
+   real(kr)::dl5,xl5,e05,elo5
+   ! moments by unit base between the incident energies of the tables,
+   ! at sub-nodes (DLA, IAEA, 23 Dec 2026)
+   integer,parameter::levm5=6
+   real(kr),parameter::tolm5=5.e-4_kr
+   integer::lwlo
+   logical::oklo,okhi,lnemw2
+   real(kr)::elot,ehit,q1lo,qmlo,q1hi,qmhi
+   real(kr),dimension(:),allocatable::tlo,thi,u1,u2
    ! truncation warnings (DLA, IAEA, 5 Nov 2026)
    character(60)::strt
    logical::lnemw
+   real(kr)::eu1,eu2
    real(kr),parameter::zero=0
    real(kr),parameter::tiny=1.e-8_kr
-   real(kr),dimension(4),parameter::q4x=(/&
-      -.861136312e0_kr,-.339981044e0_kr,.339981044e0_kr,.861136312e0_kr/)
-   real(kr),dimension(4),parameter::q4w=(/&
-      .347854845e0_kr,.652145155e0_kr,.652145155e0_kr,.347854845e0_kr/)
 
    n5t=0
    allocate(b(nbmax))
@@ -6596,6 +8444,7 @@ contains
    izat=nint(za)
    zt=int(za/1000)
    lnemw=.false.
+   lnemw2=.false.
    np=0
    nres=0
    nres0=0
@@ -6625,6 +8474,7 @@ contains
          np=np+1
          i=np
          zp(np)=int(izap/1000)
+         nap(np)=mod(izap,1000)
          ap(np)=b(2)
          if (nint(b(6)).gt.nym) then
             write(strt,'(''mt'',i3,'' zap'',i5,'': yield of'',i6,&
@@ -6668,6 +8518,7 @@ contains
             call mess('mt5tab',strng,'unexpected law for a residual')
          endif
          zr5(nres)=int(izap/1000)
+         nar5(nres)=mod(izap,1000)
          ar5(nres)=b(2)
          nyr(nres)=nint(b(6))
          nrrr(nres)=min(nr,4)
@@ -6698,6 +8549,7 @@ contains
             nbt2(j)=nint(b(5+2*j))
             int2(j)=nint(b(6+2*j))
          enddo
+         oklo=.false.
          do ie=1,ne
             l=1
             call listio(nin,0,0,b(l),nb,nw)
@@ -6715,45 +8567,9 @@ contains
             endif
             if (i.gt.0.and.law.eq.1.and.nein(max(i,1)).lt.nem) then
                en=b(2)
-               nd=nint(b(3))
-               na=nint(b(4))
-               nep=nint(b(6))
-               ncyc=na+2
                am=ap(i)
-               s0=0
-               s1=0
-               sm=0
-               do j=1,min(nd,nep)
-                  ep=b(6+ncyc*(j-1)+1)
-                  f=b(6+ncyc*(j-1)+2)
-                  s0=s0+f
-                  s1=s1+f*ep
-                  sm=sm+gmu(f,angpar(j),ep)*sqrt(2*am*ep)
-               enddo
-               do j=nd+2,nep
-                  x1=b(6+ncyc*(j-2)+1)
-                  x2=b(6+ncyc*(j-1)+1)
-                  if (x2.le.x1) cycle
-                  fa=b(6+ncyc*(j-2)+2)
-                  fb=b(6+ncyc*(j-1)+2)
-                  do iq=1,4
-                     x=(x1+x2)/2+(x2-x1)/2*q4x(iq)
-                     ga=angpar(j-1)
-                     if (lep.eq.1) then
-                        fx=fa
-                        g=ga
-                     else
-                        gb=angpar(j)
-                        fx=fa+(fb-fa)*(x-x1)/(x2-x1)
-                        g=ga+(gb-ga)*(x-x1)/(x2-x1)
-                     endif
-                     g=gmu(fx,g,x)
-                     s0=s0+q4w(iq)*(x2-x1)/2*fx
-                     s1=s1+q4w(iq)*(x2-x1)/2*fx*x
-                     sm=sm+q4w(iq)*(x2-x1)/2*g*sqrt(2*am*x)
-                  enddo
-               enddo
-               if (s0.gt.zero) then
+               call mom1(b,en,q1hi,qmhi,okhi)
+               if (okhi) then
                   lw=int2(nr2)
                   do j=nr2,1,-1
                      if (ie+1.le.nbt2(j)) lw=int2(j)
@@ -6763,8 +8579,21 @@ contains
                   ! particles heavier than alpha with LCT=3, else CM
                   lfr=2
                   if (lct.eq.1) lfr=1
-                  call store(i,en,lw,s1/s0,sm/s0,lfr)
+                  ! moments between this table and the one below by
+                  ! unit base, at sub-nodes (DLA, IAEA, 23 Dec 2026)
+                  ehit=en
+                  call keep5(l-1)
+                  if (oklo) then
+                     if (lwlo.ne.1.and.ehit.gt.elot) call ubsub(i,lfr)
+                  endif
+                  call store(i,en,lw,q1hi,qmhi,lfr)
+                  call move_alloc(thi,tlo)
+                  elot=en
+                  q1lo=q1hi
+                  qmlo=qmhi
+                  lwlo=lw
                endif
+               oklo=okhi
             endif
          enddo
       else if (law.eq.6) then
@@ -6782,20 +8611,19 @@ contains
             nbt2(j)=nint(b(5+2*j))
             int2(j)=nint(b(6+2*j))
          enddo
+         oklo=.false.
          do ie=1,ne
-            call tab2io(nin,0,0,b(1),nb,nw)
+            ! the whole table in b, TAB2 and the TAB1 of each cosine
+            ! (each TAB1 was read over the one before), for the unit
+            ! base between tables (DLA, IAEA, 23 Dec 2026)
+            l=1
+            call tab2io(nin,0,0,b(l),nb,nw)
             en=b(2)
             nmu=nint(b(6))
-            lmu=nint(b(8))
-            s0=0
-            s1=0
-            sm=0
-            emup=0
-            g0p=0
-            g1p=0
-            gsp=0
+            l=l+nw
             do imu=1,nmu
-               l=1
+               if (i.eq.0) l=1
+               if (l.gt.nbmax-10000) call error('mt5tab','storage',' ')
                call tab1io(nin,0,0,b(l),nb,nw)
                l=l+nw
                do while (nb.ne.0)
@@ -6803,24 +8631,6 @@ contains
                   call moreio(nin,0,0,b(l),nb,nw)
                   l=l+nw
                enddo
-               if (i.eq.0) cycle
-               emu=b(2)
-               call epint(g0,g1,gs)
-               if (imu.gt.1.and.emu.gt.emup) then
-                  if (lmu.eq.1) then
-                     s0=s0+g0p*(emu-emup)
-                     s1=s1+g1p*(emu-emup)
-                     sm=sm+gsp*(emu*emu-emup*emup)/2
-                  else
-                     s0=s0+(g0p+g0)*(emu-emup)/2
-                     s1=s1+(g1p+g1)*(emu-emup)/2
-                     sm=sm+(emu-emup)*(gsp*(2*emup+emu)+gs*(emup+2*emu))/6
-                  endif
-               endif
-               emup=emu
-               g0p=g0
-               g1p=g1
-               gsp=gs
             enddo
             if (i.gt.0.and.nein(max(i,1)).ge.nem.and..not.lnemw) then
                write(strt,'(''mt'',i3,'': more than'',i6,&
@@ -6828,13 +8638,28 @@ contains
                call mess('mt5tab',strt,'energies above ignored (nem)')
                lnemw=.true.
             endif
-            if (i.gt.0.and.s0.gt.zero.and.nein(max(i,1)).lt.nem) then
-               lw=int2(nr2)
-               do j=nr2,1,-1
-                  if (ie+1.le.nbt2(j)) lw=int2(j)
-               enddo
-               if (lw.gt.20) lw=lw-20
-               call store(i,en,lw,s1/s0,sqrt(2*ap(i))*sm/s0,1)
+            if (i.gt.0.and.nein(max(i,1)).lt.nem) then
+               am=ap(i)
+               call mom7(b,q1hi,qmhi,okhi)
+               if (okhi) then
+                  lw=int2(nr2)
+                  do j=nr2,1,-1
+                     if (ie+1.le.nbt2(j)) lw=int2(j)
+                  enddo
+                  if (lw.gt.20) lw=lw-20
+                  ehit=en
+                  call keep5(l-1)
+                  if (oklo) then
+                     if (lwlo.ne.1.and.ehit.gt.elot) call ubsub(i,1)
+                  endif
+                  call store(i,en,lw,q1hi,qmhi,1)
+                  call move_alloc(thi,tlo)
+                  elot=en
+                  q1lo=q1hi
+                  qmlo=qmhi
+                  lwlo=lw
+               endif
+               oklo=okhi
             endif
          enddo
       else if (law.lt.0) then
@@ -6842,9 +8667,13 @@ contains
       endif
    enddo
 
+   if (lnemw2) then
+      write(strt,'(''mt'',i3,'': more than'',i6,'' energies'')') mtd,nem
+      call mess('mt5tab',strt,'moments lin-lin where sub-nodes are missing (nem)')
+   endif
    ! union of the incident energies of the light particles
    nu=0
-   allocate(eu(npm*nem))
+   allocate(eu(npm*nem+3*npm*nym+20000+ngr))
    do i=1,np
       do k=1,nein(i)
          nu=nu+1
@@ -6852,7 +8681,93 @@ contains
       enddo
    enddo
    call sortu(eu,nu)
-   if (nu.gt.nrmax) nu=nrmax
+   ! the yields have their own energies between those of the
+   ! distributions (the table was lin-lin across them: damage up to
+   ! 9 % off at 174 MeV in Sm-144, yields given at 180 MeV between
+   ! the distributions of 160 and 200 MeV): the energies of the
+   ! yields of the light particles are added, both sides of the
+   ! discontinuities, inside the range of the distributions; they do
+   ! not grow with the number of residuals, whose yields are on the
+   ! same incident grid of the evaluation (DLA, IAEA, 20 Dec 2026)
+   if (nu.gt.1) then
+      eu1=eu(1)
+      eu2=eu(nu)
+      do i=1,np
+         do j=1,ny(i)
+            call addeu(yx(i,j))
+            if (j.gt.1) then
+               if (yx(i,j).le.yx(i,j-1)) then
+                  call addeu(yx(i,j)*(1-1.e-6_kr))
+                  call addeu(yx(i,j)*(1+1.e-6_kr))
+               endif
+            endif
+         enddo
+      enddo
+      call sortu(eu,nu)
+   endif
+   ! every node of the grid of the pendf tape above the mt5 threshold,
+   ! inside the range of the distributions: the recoil is computed at
+   ! the nodes, with the yields of all the products (residuals
+   ! included) evaluated there with their laws; it was interpolated
+   ! lin-lin between the energies of the distributions and of the
+   ! light-particle yields, and depended on how densely the same
+   ! yields were tabulated (FENDL-3.2d O-18: MT444 2.5 %, MT301 0.6 %)
+   ! (DLA, IAEA, 22 Dec 2026)
+   ! the nodes start at the last zero of the light-particle yields
+   ! (below it the table is zero: nothing is emitted; FENDL-3.2d
+   ! Fe-56 gives the MT5 yields from 1e-5 eV, zero up to 6 MeV);
+   ! at most nmax5 nodes: above it, nodes spaced in log e by
+   ! ln(eu2/elo5)/nmax5 (the energies of the distributions and of the
+   ! yields are always in the table), with a message
+   ! the checks of the balance of the section (message, excess of
+   ! charge or nucleons that decides whether a residual may be added)
+   ! are made at the energies of the evaluation: those of the
+   ! distributions and of the yields.  Since the table has a row at
+   ! every node of the grid they were also made at the nodes, and the
+   ! decision for the whole section changed with the grid (FENDL-3.2d
+   ! Fe-57: no residual added when the tape had more nodes).
+   ! (DLA, IAEA, 23 Dec 2026)
+   nu0=nu
+   allocate(eu0(max(nu0,1)))
+   eu0(1:nu0)=eu(1:nu0)
+   if (nu.gt.1.and.ngr.gt.0) then
+      e05=eu2
+      do i=1,np
+         if (nein(i).eq.0) cycle
+         do j=1,ny(i)
+            if (yy(i,j).gt.zero) then
+               e05=min(e05,yx(i,max(j-1,1)))
+               exit
+            endif
+         enddo
+      enddo
+      elo5=max(thr*(1-1.e-9_kr),e05,eu1)
+      ng5=0
+      do j=1,ngr
+         if (egr(j).ge.elo5.and.egr(j).gt.eu1.and.egr(j).lt.eu2)&
+           ng5=ng5+1
+      enddo
+      dl5=0
+      if (ng5.gt.nmax5) dl5=log(eu2/elo5)/nmax5
+      xl5=0
+      nk5=0
+      do j=1,ngr
+         if (egr(j).lt.elo5.or.egr(j).le.eu1.or.egr(j).ge.eu2) cycle
+         if (dl5.gt.zero.and.xl5.gt.zero) then
+            if (log(egr(j)/xl5).lt.dl5) cycle
+         endif
+         xl5=egr(j)
+         nk5=nk5+1
+         call addeu(egr(j))
+      enddo
+      if (dl5.gt.zero) then
+         write(strng,'(''mt5 recoil table:'',i7,'' grid nodes, limit'',&
+           &i6)') ng5,nmax5
+         write(strng2,'(i6,'' nodes used, spaced in log e'')') nk5
+         call mess('mt5tab',strng,strng2)
+      endif
+      call sortu(eu,nu)
+   endif
 
    ! charge balance of all products, at energies above the threshold
    ! where residual yields are given (sum of residual yields >= 0.01)
@@ -6860,8 +8775,8 @@ contains
    devmax=0
    devamax=0
    edev=0
-   do iu=1,nu
-      e=eu(iu)
+   do iu=1,nu0
+      e=eu0(iu)
       if (e.lt.thr) cycle
       qz=0
       qa=0
@@ -6889,11 +8804,6 @@ contains
          if (abs(dva).gt.abs(devamax)) devamax=dva
       endif
    enddo
-   ! the effective residual (deficit of charge and mass) is used only
-   ! when the yields are balanced where residuals are given, the rule
-   ! of gaspr for the decay of the mt5 residuals (tol=0.05)
-   ! (DLA, IAEA, 10 Nov 2026)
-   lbal5=abs(devmax).le.tolb5.and.abs(devamax).le.tolb5
    if (abs(devmax).gt.0.05_kr) then
       write(strng,'(''mt5 charge balance off by'',1p,e10.2,''%'')')&
         100*devmax
@@ -6902,22 +8812,87 @@ contains
       call mess('mt5tab',strng,strng2)
    endif
 
-   ! recoil of the residuals without distribution (LAW=0), or of one
-   ! effective residual at the energies where no residual is given
+   ! excess of charge or nucleons of all products (z and a of zap),
+   ! at the energies of the light-particle distributions and of all
+   ! yields above the threshold, both sides of the discontinuities:
+   ! with an excess above 0.1 % anywhere, no residual is added in this
+   ! section (DLA, IAEA, 18 Dec 2026)
+   iacmp=mod(izat,1000)+1
+   allocate(ec5(ncmax5))
+   lfull5=.false.
+   nc5=0
+   do iu=1,nu0
+      call addg5(eu0(iu))
+   enddo
+   deallocate(eu0)
+   do i=1,np
+      do j=1,ny(i)
+         call addg5(yx(i,j))
+         if (j.gt.1) then
+            if (yx(i,j).le.yx(i,j-1)) call addg5(yx(i,j)*(1-1.e-6_kr))
+         endif
+      enddo
+   enddo
+   do k=1,nres
+      do j=1,nyr(k)
+         call addg5(pool(ioff(k)+2*j-1))
+         if (j.gt.1) then
+            if (pool(ioff(k)+2*j-1).le.pool(ioff(k)+2*j-3))&
+              call addg5(pool(ioff(k)+2*j-1)*(1-1.e-6_kr))
+         endif
+      enddo
+   enddo
+   if (lfull5) call mess('mt5tab','balance grid truncated (ncmax5)',' ')
+   exc5=0
+   eexc5=0
+   do ic5=1,nc5
+      e=ec5(ic5)
+      qzn=0
+      qan=0
+      do i=1,np
+         y=yint(i,e)
+         qzn=qzn+y*zp(i)
+         qan=qan+y*nap(i)
+      enddo
+      do k=1,nres
+         yr=yres5(k,e)
+         qzn=qzn+yr*zr5(k)
+         qan=qan+yr*nar5(k)
+      enddo
+      dev=max((qzn-zt)/zt,(qan-iacmp)/iacmp)
+      if (dev.gt.exc5) then
+         exc5=dev
+         eexc5=e
+      endif
+   enddo
+   lexc5=exc5.gt.tolx5
+   deallocate(ec5)
+
+   ! recoil of the residuals without distribution (LAW=0), and of one
+   ! extra residual for the reactions without residual
    if (np.gt.0.and.inc.ne.0.and.(nres0.gt.0.or.nres.eq.0)) then
       call mess('mt5tab','mt5 light particle without LAW=1 or 7',&
         'no recoil for residuals without distribution')
    else if (np.gt.0) then
       allocate(yt(nu))
+      if (allocated(e5t)) deallocate(e5t,d5t,h5t)
+      allocate(e5t(nu),d5t(nu),h5t(nu))
       nadd0=0
       neff=0
       nlite=0
       nnegy=0
-      nunbal=0
+      npdn=0
+      szmx=0
+      epd1=0
+      epd2=0
       nlit5=0
       nysum=0
       ysmin=1.e30_kr
       ysmax=0
+      nexc5=0
+      ninc5=0
+      fp5min=1.e30_kr
+      fp5max=0
       do iu=1,nu
          e=eu(iu)
          p0=sqrt(2*e)
@@ -6927,8 +8902,12 @@ contains
          yz=0
          smz=0
          sm2=0
+         yzn=0
+         yan=0
          do i=1,np
             y=yint(i,e)
+            yzn=yzn+y*zp(i)
+            yan=yan+y*nap(i)
             if (y.le.zero.or.nein(i).eq.0) cycle
             call mint(i,e,pm,cv)
             sz=sz+y*pm
@@ -6951,10 +8930,18 @@ contains
          hsum=0
          yres=0
          yall=0
+         zsn5=0
+         asn5=0
+         ymn5=0
          do k=1,nres
-            yall=yall+yres5(k,e)
+            yr=yres5(k,e)
+            yall=yall+yr
+            zsn5=zsn5+yr*zr5(k)
+            asn5=asn5+yr*nar5(k)
+            ymn5=min(ymn5,yr)
          enddo
          if (pr2.gt.zero.and.ym.gt.zero.and.e.ge.thr) then
+            ! residuals given without distribution: evaluated yields
             if (yall.ge.ymin5) then
                do k=1,nres
                   if (lawr(k).ne.0) cycle
@@ -6970,47 +8957,92 @@ contains
                   ysmax=max(ysmax,yall)
                   if (abs(yall-1).gt.tolb5) nysum=nysum+1
                endif
-            else
-               zeff=zt-yz
-               aeff=awr+1-ym
-               ! negative residual yield: inconsistent table, no
-               ! effective residual (DLA, IAEA, 10 Nov 2026)
-               ycheck=0
-               do k=1,nres
-                  ycheck=min(ycheck,yres5(k,e))
-               enddo
-               if (.not.lbal5) then
-                  nunbal=nunbal+1
-               else if (ycheck.lt.zero) then
+            endif
+            ! reactions without residual, fm5 per mt5 event (the sum
+            ! of the residual yields is below 1, or no residual is
+            ! given): one extra residual with yield fm5 and the charge
+            ! and nucleons missing per such reaction, rounded down,
+            ! when it is a nucleus (z>2, a>4, a not above the compound,
+            ! z/a in 0.25-0.67); never when the products of the section
+            ! exceed the charge or the nucleons at any energy (lexc5),
+            ! a light particle has no moments or a residual yield is
+            ! negative.  This replaces the rule for the energies
+            ! without residuals (yields balanced within 5 %, mean
+            ! residual with fractional z and a).
+            ! (DLA, IAEA, 18 Dec 2026)
+            ! the extra residual enters gradually above tolf5, with the
+            ! yield min(fm5, 2 (fm5 - tolf5)): the full fm5 from 2 tolf5
+            ! (it entered with fm5 at once: a step of the recoil where
+            ! the sum of the residual yields crosses 1 - tolf5; the
+            ! tolerance stays because some evaluations give products
+            ! after beta decay) (DLA, IAEA, 21 Dec 2026)
+            fm5=1-yall
+            yx5=min(fm5,2*(fm5-tolf5))
+            if (fm5.gt.tolf5) then
+               if (lexc5) then
+                  nexc5=nexc5+1
+               else if (inc.ne.0) then
+                  ninc5=ninc5+1
+               else if (ymn5.lt.zero) then
                   nnegy=nnegy+1
                else
-                  ! the deficit is a residual nucleus (z>2, a>4; a
-                  ! fractional value is a mean residual) or one bound
-                  ! light particle (p, d, t, he3, he4; integer within
-                  ! 0.05) not given in File 6; otherwise (neutron,
-                  ! unbound or fractional light deficit) no recoil
-                  ! (DLA, IAEA, 10 Nov 2026c)
-                  izr5=nint(zeff)
-                  iar5=nint(aeff)
-                  fz5=max(abs(zeff-izr5),abs(aeff-iar5))
-                  if (izr5.gt.2.and.iar5.gt.4) then
-                     if (idame.gt.0) dsum=dnc(aeff,zeff)
-                     hsum=pr2/(2*aeff)
-                     yres=1
+                  zeff=(zt-yzn-zsn5)/fm5
+                  aeff=(iacmp-yan-asn5)/fm5
+                  izr5=int(zeff+tolx5)
+                  iar5=int(aeff+tolx5)
+                  if (izr5.gt.2.and.iar5.gt.4.and.iar5.le.iacmp.and.&
+                    4*izr5.ge.iar5.and.100*izr5.le.67*iar5) then
+                     ! the integers (rounded down) decide whether the
+                     ! extra residual is a nucleus; its recoil energy
+                     ! and its damage are computed with the mean charge
+                     ! and mass themselves (not above the compound
+                     ! nucleus).  With the integers they stepped where
+                     ! the charge or the mass missing per reaction
+                     ! crosses an integer, and a mass of 17.999 was
+                     ! taken as 17 (FENDL-3.2d O-18: heating of the
+                     ! residual +4.9 % at 26 MeV, mt444 -2.6 and -6.5 %
+                     ! at 20.4 and 20.7 MeV).  (DLA, IAEA, 23 Dec 2026)
+                     aeff=min(aeff,real(iacmp,kr))
+                     zeff=min(zeff,zt)
+                     am5e=aeff/amassn
+                     if (idame.gt.0) dsum=dsum+yx5*dnc(am5e,zeff)
+                     hsum=hsum+yx5*pr2/(2*am5e)
+                     yres=yres+yx5
                      neff=neff+1
-                  else if (fz5.le.tolf5.and.((izr5.eq.1.and.iar5.ge.1.and.&
-                    iar5.le.3).or.(izr5.eq.2.and.(iar5.eq.3.or.&
-                    iar5.eq.4)))) then
-                     if (idame.gt.0) dsum=dnc(aeff,zeff)
-                     hsum=pr2/(2*aeff)
-                     yres=1
-                     neff=neff+1
-                     nlit5=nlit5+1
+                     fp5min=min(fp5min,fm5)
+                     fp5max=max(fp5max,fm5)
+                  else if (yall.lt.ymin5) then
+                     ! one bound light particle not given in File 6
+                     ! (p, d, t, he3, he4; integer within 0.05), as
+                     ! before (DLA, IAEA, 10 Nov 2026c)
+                     zeff=zt-yz
+                     aeff=awr+1-ym
+                     izr5=nint(zeff)
+                     iar5=nint(aeff)
+                     fz5=max(abs(zeff-izr5),abs(aeff-iar5))
+                     if (fz5.le.tolf5.and.((izr5.eq.1.and.iar5.ge.1.and.&
+                       iar5.le.3).or.(izr5.eq.2.and.(iar5.eq.3.or.&
+                       iar5.eq.4)))) then
+                        if (idame.gt.0) dsum=dnc(aeff,zeff)
+                        hsum=pr2/(2*aeff)
+                        yres=1
+                        neff=neff+1
+                        nlit5=nlit5+1
+                     else
+                        if (zeff.gt.zero.or.aeff.gt.zero) nlite=nlite+1
+                     endif
                   else
-                     if (zeff.gt.zero.or.aeff.gt.zero) nlite=nlite+1
+                     nlite=nlite+1
                   endif
                endif
             endif
+         endif
+         ! negative drift where a recoil is added (DLA, IAEA, 18 Dec 2026)
+         if (pd.lt.zero.and.(dsum.gt.zero.or.hsum.gt.zero)) then
+            npdn=npdn+1
+            if (npdn.eq.1) epd1=e
+            epd2=e
+            if (sz.gt.szmx*p0) szmx=sz/p0
          endif
          n5t=n5t+1
          e5t(n5t)=e
@@ -7018,11 +9050,28 @@ contains
          h5t(n5t)=hsum
          yt(n5t)=yres
       enddo
-      if (nunbal.gt.0) then
-         write(strng,'(''mt5 yields not balanced: no residual at'',&
-           &i5,'' en.'')') nunbal
-         write(strng2,'(''charge'',f7.1,''%, nucleons'',f7.1,&
-           &''%: no effective residual'')') 100*devmax,100*devamax
+      if (nexc5.gt.0) then
+         write(strng,'(''mt5 products exceed charge or nucleons by'',&
+           &f8.2,''%'')') 100*exc5
+         write(strng2,'(''at e='',1p,e10.3,'' ev: no residual added at'',&
+           &i5,'' en.'')') eexc5,nexc5
+         call mess('mt5tab',strng,strng2)
+      endif
+      if (ninc5.gt.0) then
+         write(strng,'(''mt5 reactions without residual at'',i5,&
+           &'' energies'')') ninc5
+         call mess('mt5tab',strng,&
+           'light particle without moments: no residual added')
+      endif
+      if (npdn.gt.0) then
+         ! the light particles carry more forward momentum than the
+         ! neutron brings: the file does not conserve momentum there;
+         ! the recoil is computed with the drift as it results
+         ! (DLA, IAEA, 18 Dec 2026)
+         write(strng,'(''mt5 light particles carry up to'',f6.2,&
+           &'' x the neutron'')') szmx
+         write(strng2,'(''momentum forward at'',i4,'' energies,'',&
+           &1p,e9.2,''-'',e9.2,'' eV'')') npdn,epd1,epd2
          call mess('mt5tab',strng,strng2)
       endif
       if (nnegy.gt.0) then
@@ -7060,18 +9109,25 @@ contains
               'recoil from momentum balance')
          endif
          if (neff.gt.0) then
-            write(strng,'(''mt5 gives no residual nuclei at'',i5,&
+            write(strng,'(''mt5 reactions without residual at'',i5,&
               &'' energies'')') neff
-            call mess('mt5tab',strng,&
-              'effective residual from charge/mass balance')
+            write(strng2,'(''extra residual (z,a rounded down), yield'',&
+              &f6.3,'' -'',f6.3)') fp5min,fp5max
+            if (fp5min.gt.fp5max) write(strng2,'(''extra residual: '',&
+              &''light particle not given'')')
+            call mess('mt5tab',strng,strng2)
          endif
          if (iprint.eq.1) then
             write(nsyso,'(/&
               &'' mt5: recoil of residuals without distribution''/&
               &''           e       yield     <er>(ev)   damage(ev)'')')
             do iu=1,n5t
-               if (yt(iu).gt.zero) write(nsyso,'(1x,1p,4e12.4)')&
-                 e5t(iu),yt(iu),h5t(iu)/yt(iu),d5t(iu)
+               if (yt(iu).gt.zero) then
+                  write(nsyso,'(1x,1p,4e12.4)')&
+                    e5t(iu),yt(iu),h5t(iu)/yt(iu),d5t(iu)
+               else
+                  write(nsyso,'(1x,1p,4e12.4)') e5t(iu),zero,zero,zero
+               endif
             enddo
          endif
       endif
@@ -7086,6 +9142,16 @@ contains
    return
 
    contains
+
+      subroutine addeu(x)
+      ! energy of a yield added to the grid of the table, inside the
+      ! range of the distributions (DLA, IAEA, 20 Dec 2026)
+      real(kr)::x
+      if (x.le.eu1.or.x.ge.eu2) return
+      if (nu.ge.size(eu)) return
+      nu=nu+1
+      eu(nu)=x
+      end subroutine addeu
 
       subroutine store(ip,ee,lww,em,pmm,lf)
       ! moments of particle ip at incident energy ee, transformed to
@@ -7105,82 +9171,310 @@ contains
       endif
       end subroutine store
 
-      subroutine epint(h0,h1,hs)
-      ! integrals of f, E' f and sqrt(E') f over a TAB1 f(E') in b
-      ! (4-point Gauss rule per panel, interpolation laws of the
+      subroutine keep5(n)
+      ! copy of the table in b (n words) as the upper table thi
+      ! (DLA, IAEA, 23 Dec 2026)
+      integer::n
+      if (allocated(thi)) then
+         if (size(thi).lt.n) deallocate(thi)
+      endif
+      if (.not.allocated(thi)) allocate(thi(n))
+      thi(1:n)=b(1:n)
+      end subroutine keep5
+
+      subroutine labm(ip,ee,em,pmm,lf,pl,cl)
+      ! laboratory moments <p mu> (pl) and <p**2> (cl) of particle ip at
+      ! ee from the mean energy em and <p mu> pmm in the frame of the
+      ! data, as store (DLA, IAEA, 23 Dec 2026)
+      integer::ip,lf
+      real(kr)::ee,em,pmm,pl,cl,v
+      pl=pmm
+      cl=2*ap(ip)*em
+      if (lf.eq.2) then
+         v=sqrt(2*ee)/(awr+1)
+         cl=cl+2*ap(ip)*v*pmm+ap(ip)*ap(ip)*v*v
+         pl=pmm+ap(ip)*v
+      endif
+      end subroutine labm
+
+      subroutine ubsub(ip,lf)
+      ! Moments of particle ip between the incident energies of the
+      ! tables tlo (elot) and thi (ehit).  The two tables are brought
+      ! to the energy by unit base (ubtab6, ubtab7: the rule of
+      ! sixbar, degenerate threshold table included; Kalbach slope at
+      ! the incident energy) and their moments are stored at
+      ! sub-nodes: each interval is halved until the straight line
+      ! between its ends gives the laboratory moments at the midpoint
+      ! within tolm5 (at most levm5 levels).  The laboratory moments
+      ! of the tables were interpolated lin-lin between the table
+      ! energies (Rh-103: 1.7 % of the recoil per reaction at 124 MeV,
+      ! tables at 120 and 140 MeV).  (DLA, IAEA, 23 Dec 2026)
+      integer::ip,lf
+      real(kr)::pa,ca,pb,cb
+      call labm(ip,elot,q1lo,qmlo,lf,pa,ca)
+      call labm(ip,ehit,q1hi,qmhi,lf,pb,cb)
+      lwe(ip,nein(ip))=2
+      call ubbis(ip,lf,elot,pa,ca,ehit,pb,cb,1)
+      end subroutine ubsub
+
+      recursive subroutine ubbis(ip,lf,ea,pa,ca,eb,pb,cb,lev)
+      ! midpoint of (ea,eb) and, where the line is not enough, its two
+      ! halves; the sub-nodes are stored in increasing energy
+      ! (DLA, IAEA, 23 Dec 2026)
+      integer::ip,lf,lev
+      real(kr)::ea,pa,ca,eb,pb,cb
+      real(kr)::ex,q1,qm,px,cx
+      logical::ok,cv
+      ex=(ea+eb)/2
+      call ubmom(ex,q1,qm,ok)
+      if (.not.ok) return
+      call labm(ip,ex,q1,qm,lf,px,cx)
+      cv=abs(cx-(ca+cb)/2).le.tolm5*cx.and.&
+        abs(px-(pa+pb)/2).le.tolm5*max(abs(px),0.01e0_kr*sqrt(cx))
+      if (.not.cv.and.lev.lt.levm5)&
+        call ubbis(ip,lf,ea,pa,ca,ex,px,cx,lev+1)
+      if (nein(ip).lt.nem-1) then
+         call store(ip,ex,2,q1,qm,lf)
+      else
+         lnemw2=.true.
+      endif
+      if (.not.cv.and.lev.lt.levm5)&
+        call ubbis(ip,lf,ex,px,cx,eb,pb,cb,lev+1)
+      end subroutine ubbis
+
+      subroutine ubmom(ex,q1,qm,ok)
+      ! mean energy q1 and <p mu> qm (frame of the data) at the
+      ! incident energy ex between the tables tlo and thi: mixture of
+      ! the two tables brought to ex (DLA, IAEA, 23 Dec 2026)
+      real(kr)::ex,q1,qm
+      logical::ok
+      integer::kx
+      real(kr)::wx,q1b,qmb
+      logical::okb
+      wx=(ex-elot)/(ehit-elot)
+      ! laws 3 and 5 (13, 15, 23, 25): logarithmic in the incident energy
+      if ((mod(lwlo,10).eq.3.or.mod(lwlo,10).eq.5).and.elot.gt.zero)&
+        wx=log(ex/elot)/log(ehit/elot)
+      okb=.true.
+      if (law.eq.7) then
+         call ubtab7(tlo,thi,wx,lwlo,u1,u2,kx)
+         call mom7(u1,q1,qm,ok)
+         if (kx.eq.2) call mom7(u2,q1b,qmb,okb)
+      else
+         call ubtab6(tlo,thi,wx,lwlo,lang,u1,u2,kx)
+         call mom1(u1,ex,q1,qm,ok)
+         if (kx.eq.2) call mom1(u2,ex,q1b,qmb,okb)
+      endif
+      ok=ok.and.okb
+      if (ok.and.kx.eq.2) then
+         q1=q1+wx*(q1b-q1)
+         qm=qm+wx*(qmb-qm)
+      endif
+      end subroutine ubmom
+
+      subroutine mom1(t,ee,q1,qm,ok)
+      ! mean energy q1 and <p mu> qm, in the frame of the data, of the
+      ! LAW=1 table t (LIST record) of the particle of mass am; ee is
+      ! the incident energy for the Kalbach slope.  Discrete lines and
+      ! 8-point Gauss rule in each E' panel with the LEP law (the
+      ! integration that was done in line, now also for the tables
+      ! brought to an energy between two table energies)
+      ! (DLA, IAEA, 23 Dec 2026)
+      real(kr)::t(*),ee,q1,qm
+      logical::ok
+      integer::ndt,nat,npt,nct,jj,iqq
+      real(kr)::t0,t1,tm,epx,ff,xa,xb,fa1,fb1,xx,gaa,gbb,agg,gg
+      ndt=nint(t(3))
+      nat=nint(t(4))
+      npt=nint(t(6))
+      nct=nat+2
+      t0=0
+      t1=0
+      tm=0
+      do jj=1,min(ndt,npt)
+         epx=t(6+nct*(jj-1)+1)
+         ff=t(6+nct*(jj-1)+2)
+         t0=t0+ff
+         t1=t1+ff*epx
+         tm=tm+gmu(ff,angpar(t,jj,nat,nct),epx,akg(t,jj,nat,nct),ee,nat)&
+           *sqrt(2*am*epx)
+      enddo
+      do jj=ndt+2,npt
+         xa=t(6+nct*(jj-2)+1)
+         xb=t(6+nct*(jj-1)+1)
+         if (xb.le.xa) cycle
+         fa1=t(6+nct*(jj-2)+2)
+         fb1=t(6+nct*(jj-1)+2)
+         gaa=angpar(t,jj-1,nat,nct)
+         gbb=gaa
+         if (lep.ne.1) gbb=angpar(t,jj,nat,nct)
+         do iqq=1,ng8
+            xx=(xa+xb)/2+(xb-xa)/2*g8x(iqq)
+            agg=akg(t,jj-1,nat,nct)
+            if (lep.eq.1) then
+               ff=fa1
+               gg=gaa
+            else
+               ff=fa1+(fb1-fa1)*(xx-xa)/(xb-xa)
+               gg=gaa+(gbb-gaa)*(xx-xa)/(xb-xa)
+               if (agg.ge.zero) agg=agg+(akg(t,jj,nat,nct)-agg)*(xx-xa)/(xb-xa)
+            endif
+            gg=gmu(ff,gg,xx,agg,ee,nat)
+            t0=t0+g8w(iqq)*(xb-xa)/2*ff
+            t1=t1+g8w(iqq)*(xb-xa)/2*ff*xx
+            tm=tm+g8w(iqq)*(xb-xa)/2*gg*sqrt(2*am*xx)
+         enddo
+      enddo
+      ok=t0.gt.zero
+      q1=0
+      qm=0
+      if (ok) then
+         q1=t1/t0
+         qm=tm/t0
+      endif
+      end subroutine mom1
+
+      subroutine mom7(t,q1,qm,ok)
+      ! mean energy q1 and <p mu> qm (laboratory) of the LAW=7 table t
+      ! (TAB2 and the TAB1 of each cosine) of the particle of mass am:
+      ! the integration that was done in line (DLA, IAEA, 23 Dec 2026)
+      real(kr)::t(*),q1,qm
+      logical::ok
+      integer::nmt,lmt,lt,im
+      real(kr)::t0,t1,tm,emu,emup,g0,g1,gs,g0p,g1p,gsp
+      nmt=nint(t(6))
+      lmt=nint(t(8))
+      lt=7+2*nint(t(5))
+      t0=0
+      t1=0
+      tm=0
+      emup=0
+      g0p=0
+      g1p=0
+      gsp=0
+      do im=1,nmt
+         emu=t(lt+1)
+         call epint(t(lt),g0,g1,gs)
+         if (im.gt.1.and.emu.gt.emup) then
+            if (lmt.eq.1) then
+               t0=t0+g0p*(emu-emup)
+               t1=t1+g1p*(emu-emup)
+               tm=tm+gsp*(emu*emu-emup*emup)/2
+            else
+               t0=t0+(g0p+g0)*(emu-emup)/2
+               t1=t1+(g1p+g1)*(emu-emup)/2
+               tm=tm+(emu-emup)*(gsp*(2*emup+emu)+gs*(emup+2*emu))/6
+            endif
+         endif
+         emup=emu
+         g0p=g0
+         g1p=g1
+         gsp=gs
+         lt=lt+6+2*nint(t(lt+4))+2*nint(t(lt+5))
+      enddo
+      ok=t0.gt.zero
+      q1=0
+      qm=0
+      if (ok) then
+         q1=t1/t0
+         qm=sqrt(2*am)*tm/t0
+      endif
+      end subroutine mom7
+
+      subroutine epint(tb,h0,h1,hs)
+      ! integrals of f, E' f and sqrt(E') f over a TAB1 f(E') in tb
+      ! (8-point Gauss rule per panel, interpolation laws of the
       ! record; log laws approximated by linear interpolation) (DLA, IAEA)
-      real(kr)::h0,h1,hs,xa,xb,ya,yb,xx,ff
-      integer::nrx,npx,jj,kr2,lwx
+      real(kr)::tb(*),h0,h1,hs,xa,xb,ya,yb,xx,ff
+      integer::nrx,npx,jj,kr2,lwx,iqq
       h0=0
       h1=0
       hs=0
-      nrx=nint(b(5))
-      npx=nint(b(6))
+      nrx=nint(tb(5))
+      npx=nint(tb(6))
       do jj=2,npx
-         xa=b(6+2*nrx+2*jj-3)
-         ya=b(6+2*nrx+2*jj-2)
-         xb=b(6+2*nrx+2*jj-1)
-         yb=b(6+2*nrx+2*jj)
+         xa=tb(6+2*nrx+2*jj-3)
+         ya=tb(6+2*nrx+2*jj-2)
+         xb=tb(6+2*nrx+2*jj-1)
+         yb=tb(6+2*nrx+2*jj)
          if (xb.le.xa) cycle
          lwx=2
          do kr2=nrx,1,-1
-            if (jj.le.nint(b(5+2*kr2))) lwx=nint(b(6+2*kr2))
+            if (jj.le.nint(tb(5+2*kr2))) lwx=nint(tb(6+2*kr2))
          enddo
-         do iq=1,4
-            xx=(xa+xb)/2+(xb-xa)/2*q4x(iq)
+         do iqq=1,ng8
+            xx=(xa+xb)/2+(xb-xa)/2*g8x(iqq)
             if (lwx.eq.1) then
                ff=ya
             else
                ff=ya+(yb-ya)*(xx-xa)/(xb-xa)
             endif
-            h0=h0+q4w(iq)*(xb-xa)/2*ff
-            h1=h1+q4w(iq)*(xb-xa)/2*ff*xx
-            hs=hs+q4w(iq)*(xb-xa)/2*ff*sqrt(xx)
+            h0=h0+g8w(iqq)*(xb-xa)/2*ff
+            h1=h1+g8w(iqq)*(xb-xa)/2*ff*xx
+            hs=hs+g8w(iqq)*(xb-xa)/2*ff*sqrt(xx)
          enddo
       enddo
       end subroutine epint
 
-      real(kr) function angpar(jj)
-      ! angular parameter of point jj (as in oprtab)
-      integer::jj,ia,lt,nmp,lb
-      real(kr)::u1,u2,v1,v2,sn,s1m
-      lb=6+ncyc*(jj-1)
+      real(kr) function angpar(t,jj,nat,nct)
+      ! angular parameter of point jj of the table t (as in oprtab)
+      real(kr)::t(*)
+      integer::jj,nat,nct,ia,lt,nmp,lb
+      real(kr)::u1a,u2a,v1,v2,sn,s1m
+      lb=6+nct*(jj-1)
       angpar=0
-      if (na.lt.1) return
+      if (nat.lt.1) return
       if (lang.eq.1.or.lang.eq.2) then
-         angpar=b(lb+3)
+         angpar=t(lb+3)
       else if (lang.ge.11.and.lang.le.15) then
          lt=lang-10
-         nmp=na/2
+         nmp=nat/2
          sn=0
          s1m=0
          do ia=1,nmp-1
-            u1=b(lb+2+2*ia-1)
-            v1=b(lb+2+2*ia)
-            u2=b(lb+2+2*ia+1)
-            v2=b(lb+2+2*ia+2)
-            if (u2.le.u1) cycle
+            u1a=t(lb+2+2*ia-1)
+            v1=t(lb+2+2*ia)
+            u2a=t(lb+2+2*ia+1)
+            v2=t(lb+2+2*ia+2)
+            if (u2a.le.u1a) cycle
             if (lt.eq.1) then
-               sn=sn+v1*(u2-u1)
-               s1m=s1m+v1*(u2*u2-u1*u1)/2
+               sn=sn+v1*(u2a-u1a)
+               s1m=s1m+v1*(u2a*u2a-u1a*u1a)/2
             else
-               sn=sn+(v1+v2)*(u2-u1)/2
-               s1m=s1m+(u2-u1)*(v1*(2*u1+u2)+v2*(u1+2*u2))/6
+               sn=sn+(v1+v2)*(u2a-u1a)/2
+               s1m=s1m+(u2a-u1a)*(v1*(2*u1a+u2a)+v2*(u1a+2*u2a))/6
             endif
          enddo
          if (sn.gt.zero) angpar=s1m/sn
       endif
       end function angpar
 
-      real(kr) function gmu(ff,par,xe)
-      ! f*<mu> from the distribution value ff and the angular parameter
-      real(kr)::ff,par,xe,a,t
+      real(kr) function akg(t,jj,nat,nct)
+      ! Kalbach slope a given in the file at point jj of the table t
+      ! (LANG=2, NA=2, ENDF-102 6.2.3.2); -1 when it is computed
+      ! (DLA, IAEA, 22 Dec 2026)
+      real(kr)::t(*)
+      integer::jj,nat,nct
+      akg=-1
+      if (lang.eq.2.and.nat.ge.2) akg=t(6+nct*(jj-1)+4)
+      end function akg
+
+      real(kr) function gmu(ff,par,xe,ag,ee,nat)
+      ! f*<mu> from the distribution value ff and the angular parameter;
+      ! ee is the incident energy for the Kalbach slope
+      real(kr)::ff,par,xe,ag,ee,a,tt
+      integer::nat
       gmu=0
-      if (na.lt.1) return
+      if (nat.lt.1) return
       if (lang.eq.1) then
          gmu=par
       else if (lang.eq.2) then
-         a=bacha(1,izap,izat,en,xe)
+         ! slope a given in the file (NA=2) when ag>=0 (DLA, IAEA, 22 Dec 2026)
+         if (ag.ge.0) then
+            a=ag
+         else
+            a=bacha(1,izap,izat,ee,xe)
+         endif
          if (a.gt.1.e-6_kr) then
             gmu=ff*par*(1/tanh(a)-1/a)
          else
@@ -7189,10 +9483,10 @@ contains
       else if (lang.ge.11.and.lang.le.15) then
          gmu=ff*par
       endif
-      t=0
-      if (ff.gt.zero) t=gmu/ff
-      if (t.gt.1) gmu=ff
-      if (t.lt.-1) gmu=-ff
+      tt=0
+      if (ff.gt.zero) tt=gmu/ff
+      if (tt.gt.1) gmu=ff
+      if (tt.lt.-1) gmu=-ff
       end function gmu
 
       real(kr) function yint(ip,ee)
@@ -7221,6 +9515,35 @@ contains
          endif
       enddo
       end function yint
+
+      subroutine addg5(x)
+      ! add x to the sorted grid ec5 (above the threshold, no
+      ! duplicates) (DLA, IAEA, 18 Dec 2026)
+      real(kr)::x
+      integer::lo,hi,mid,jj
+      if (x.lt.thr) return
+      lo=1
+      hi=nc5
+      do while (lo.le.hi)
+         mid=(lo+hi)/2
+         if (abs(ec5(mid)-x).le.1.e-9_kr*x) return
+         if (ec5(mid).lt.x) then
+            lo=mid+1
+         else
+            hi=mid-1
+         endif
+      enddo
+      if (nc5.ge.ncmax5) then
+         lfull5=.true.
+         return
+      endif
+      do jj=nc5,lo,-1
+         ec5(jj+1)=ec5(jj)
+      enddo
+      ec5(lo)=x
+      nc5=nc5+1
+      return
+      end subroutine addg5
 
       real(kr) function yres5(kr5,ee)
       ! yield of residual kr5 (laws of the record) (DLA, IAEA)
@@ -7255,12 +9578,18 @@ contains
       real(kr)::ee,av,cv2
       av=pmu(ip,1)
       cv2=p2(ip,1)
-      if (nein(ip).le.1.or.ee.le.ein(ip,1)) return
+      ! strict tests: at a repeated incident energy (two tables at the
+      ! same energy, a step) the moments are those of the second table,
+      ! the upper side, as the yields (yint, yres5) and sixbar; the
+      ! first one was taken: Au-197 at 30 MeV, the placeholder table
+      ! with the yields of the real one, mt301 +14 % and mt444 +89 % at
+      ! that node (DLA, IAEA, 24 Dec 2026)
+      if (nein(ip).le.1.or.ee.lt.ein(ip,1)) return
       av=pmu(ip,nein(ip))
       cv2=p2(ip,nein(ip))
       if (ee.ge.ein(ip,nein(ip))) return
       do jj=2,nein(ip)
-         if (ee.le.ein(ip,jj)) then
+         if (ee.lt.ein(ip,jj)) then
             lww=lwe(ip,jj-1)
             if ((lww.eq.4.or.lww.eq.5).and.pmu(ip,jj-1)*pmu(ip,jj).le.zero)&
               lww=lww-2
@@ -7279,7 +9608,7 @@ contains
       real(kr) function dnc(am5,zr)
       ! mean damage energy of a residual (mass am5, charge zr) with the
       ! displaced gaussian momentum distribution (pd, sg2, pr2) (DLA, IAEA)
-      real(kr)::am5,zr,s,plo,phi,pp,w,ff,sn,dum
+      real(kr)::am5,zr,s,plo,phi,pp,w,ff,sn,dum,pa
       real(kr),parameter::rtp=2.506628274631e0_kr
       dnc=0
       dum=df(zero,zr,am5,zt,awr)
@@ -7288,16 +9617,21 @@ contains
          return
       endif
       s=sqrt(sg2)
-      plo=pd-8*s
+      ! the distribution of |p| depends on |pd|: a negative drift
+      ! (the light particles carry more forward momentum than the
+      ! neutron brings) was taken as a maxwellian on 0..pd+8s, which
+      ! lost the drift and cut the tail (DLA, IAEA, 18 Dec 2026)
+      pa=abs(pd)
+      plo=pa-8*s
       if (plo.lt.zero) plo=0
-      phi=pd+8*s
+      phi=pa+8*s
       sn=0
       do iq=1,64
          pp=(plo+phi)/2+(phi-plo)/2*g64x(iq)
          w=g64w(iq)*(phi-plo)/2
-         if (pd.gt.tiny*s) then
-            ff=pp/(pd*s*rtp)*(exp(-(pp-pd)**2/(2*sg2))&
-              -exp(-(pp+pd)**2/(2*sg2)))
+         if (pa.gt.tiny*s) then
+            ff=pp/(pa*s*rtp)*(exp(-(pp-pa)**2/(2*sg2))&
+              -exp(-(pp+pa)**2/(2*sg2)))
          else
             ff=2*pp*pp/(s**3*rtp)*exp(-pp*pp/(2*sg2))
          endif
@@ -7366,7 +9700,7 @@ contains
 
    real(kr) function t5int(e,t)
    real(kr)::e,t(*)
-   integer::j
+   integer::j,jlo,jhi
    t5int=0
    if (n5t.le.0) return
    ! relative tolerance at the ends of the table (the pendf
@@ -7386,14 +9720,1776 @@ contains
       t5int=t(1)
       return
    endif
-   do j=2,n5t
+   ! binary search (the table has every node of the grid above the
+   ! mt5 threshold: the linear search was quadratic) (DLA, IAEA,
+   ! 22 Dec 2026)
+   jlo=1
+   jhi=n5t
+   do while (jhi-jlo.gt.1)
+      j=(jlo+jhi)/2
       if (e.le.e5t(j)) then
-         t5int=t(j-1)+(t(j)-t(j-1))*(e-e5t(j-1))/(e5t(j)-e5t(j-1))
-         return
+         jhi=j
+      else
+         jlo=j
       endif
    enddo
+   t5int=t(jlo)+(t(jhi)-t(jlo))*(e-e5t(jlo))/(e5t(jhi)-e5t(jlo))
    return
    end function t5int
+
+   subroutine addgr(e)
+   !-------------------------------------------------------------------
+   ! Store a node of the grid of the pendf tape (energy as nheat uses
+   ! it, 9 digits) for the recoil table of mt5tab.
+   ! (DLA, IAEA, 22 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides sigfig
+   ! externals
+   real(kr)::e
+   ! internals
+   real(kr),dimension(:),allocatable::tmp
+
+   if (.not.allocated(egr)) allocate(egr(100000))
+   if (ngr.ge.size(egr)) then
+      allocate(tmp(2*size(egr)))
+      tmp(1:ngr)=egr(1:ngr)
+      call move_alloc(tmp,egr)
+   endif
+   ngr=ngr+1
+   egr(ngr)=sigfig(e,9,0)
+   return
+   end subroutine addgr
+
+   subroutine qacc(nn,c,sig)
+   !-------------------------------------------------------------------
+   ! Model between computed nodes (tolgr>0).  Called at every node nn
+   ! of a pass of nheat or gheat over the grid (one reaction, one
+   ! product of File 6, one photon subsection) with the record c after
+   ! the pass, the record before it in cbq, the contributions to the
+   ! test quantities in dtq and the cross section sig of the pass at
+   ! the node (0: nothing added).  The contribution per barn of the
+   ! pass to every column, g, and the cross section are linear between
+   ! two computed nodes; their product leaves the straight line by
+   ! -(sig2-sig1)(g2-g1) t (1-t): the factor is summed in qmod (and
+   ! qtq) for the interval that ends at nn.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nn
+   real(kr)::c(*),sig
+   ! internals
+   integer::k
+   real(kr)::g(ncrec),gt(ntq),ds
+   real(kr),parameter::zero=0
+
+   if (.not.lqm) return
+   if (nn.eq.1) spq=0
+   if (sig.gt.zero) then
+      do k=2,nqc
+         g(k)=(c(k)-cbq(k))/sig
+      enddo
+      do k=1,ntq
+         gt(k)=dtq(k)/sig
+         tqv(k,nn)=tqv(k,nn)+dtq(k)
+      enddo
+      if (spq.gt.zero.and.npq.eq.nn-1) then
+         ds=sig-spq
+         do k=2,nqc
+            qmod(k,nn)=qmod(k,nn)+ds*(g(k)-gpq(k))
+         enddo
+         do k=1,ntq
+            qtq(k,nn)=qtq(k,nn)+ds*(gt(k)-gpt(k))
+         enddo
+      endif
+      gpq(2:nqc)=g(2:nqc)
+      gpt=gt
+      spq=sig
+      npq=nn
+   else
+      spq=0
+   endif
+   dtq=0
+   return
+   end subroutine qacc
+
+   subroutine tqacc(mtd,icon,irec,izap,yld,ebar,y,h)
+   !-------------------------------------------------------------------
+   ! Contribution of a reaction at a node to the test quantities of
+   ! the selection of nodes (dtq): production of photons and of p, d,
+   ! t, he3, alpha and energy carried by these.  File 6 (icon<0): yield
+   ! times cross section and mean energy of the product.  Reactions
+   ! without File 6 that emit one of them (mt103-107, their levels,
+   ! mt28, 32, 33, 34, 22): the cross section and, as energy, that of
+   ! the particle for the levels (disbar) and the local heating of
+   ! the reaction (particle and recoil) for the others.  They are
+   ! only used to place nodes.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::mtd,icon,irec,izap
+   real(kr)::yld,ebar,y,h
+   ! internals
+   integer::j
+   real(kr),parameter::zero=0
+
+   if (.not.lqm) return
+   if ((mtd.ge.18.and.mtd.le.21).or.mtd.eq.38) return
+   j=0
+   if (icon.lt.0) then
+      if (irec.gt.0) return
+      if (yld.le.zero) return
+      if (izap.eq.0) then
+         dtq(1)=dtq(1)+yld*y
+         return
+      endif
+      if (izap.eq.1001) j=1
+      if (izap.eq.1002) j=2
+      if (izap.eq.1003) j=3
+      if (izap.eq.2003) j=4
+      if (izap.eq.2004) j=5
+      if (j.eq.0) return
+      dtq(1+j)=dtq(1+j)+yld*y
+      ! energy of the particle as acer forms it: mean energy lin-lin
+      ! between the incident energies of the tables (DLA, IAEA, 23 Dec 2026)
+      if (ebl6.ge.zero) then
+         dtq(6+j)=dtq(6+j)+ebl6*yld*y
+      else if (ebar.gt.zero) then
+         dtq(6+j)=dtq(6+j)+ebar*yld*y
+      endif
+   else
+      if (mtd.eq.103.or.(mtd.ge.600.and.mtd.le.649).or.mtd.eq.28) j=1
+      if (mtd.eq.104.or.(mtd.ge.650.and.mtd.le.699).or.mtd.eq.32) j=2
+      if (mtd.eq.105.or.(mtd.ge.700.and.mtd.le.749).or.mtd.eq.33) j=3
+      if (mtd.eq.106.or.(mtd.ge.750.and.mtd.le.799).or.mtd.eq.34) j=4
+      if (mtd.eq.107.or.(mtd.ge.800.and.mtd.le.849).or.mtd.eq.22) j=5
+      if (j.eq.0) return
+      dtq(1+j)=dtq(1+j)+y
+      if (icon.eq.1.and.mtd.ge.600.and.mtd.le.849) then
+         ! level: mean energy of the particle from the angular
+         ! distribution of the file (ecpl of disbar), as acer takes it
+         dtq(6+j)=dtq(6+j)+ecpl*y
+      else
+         dtq(6+j)=dtq(6+j)+h
+      endif
+   endif
+   return
+   end subroutine tqacc
+
+   subroutine hpas2(iold,inew,nscr,nend4,nend6,local)
+   !-------------------------------------------------------------------
+   ! Second pass of the common grid (tolgr>0).  The nodes of the model
+   ! added by hsel (kgr=3) carry the value of the model in every column
+   ! of their records, so the sections written there, the partials
+   ! requested by the user included, were not a calculation.  Here
+   ! heatr computes at these nodes: nheat and gheat run once more on a
+   ! grid made of the nodes of the model (and the last node of the
+   ! grid, which closes it), and the computed records replace those of
+   ! the model.  Every value written by hout is then a
+   ! calculation (with the kkerma rules applied node by node, as
+   ! always); the model only places the nodes.  The listing of the
+   ! second pass (messages and tables that the first pass has printed)
+   ! goes to a scratch unit; an error still reaches the listing and the
+   ! terminal (nsysr, nsyer of mainio).  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use mainio ! provides nsyso,nsyse,nsysr,nsyer
+   use util   ! provides openz,closz,repoz,loada,finda,timer,error
+   use endf   ! provides endf routines and variables
+   ! externals
+   integer::iold,inew,nscr,nend4,nend6,local
+   ! internals
+   integer::npkk,n,m,nm,nef,it,io2,in2,nlis,nb,nw,isave,ngrs
+   logical::lqs
+   real(kr)::time1,time2,dmx,edmx,d
+   real(kr)::c(ncrec),c2(ncrec)
+   real(kr),dimension(:),allocatable::buf,buf2,bufn,scr,egs
+   real(kr),parameter::zero=0
+   real(kr),parameter::small=1.e-8_kr
+
+   nm=0
+   do n=1,ne
+      if (kgr(n).eq.3) nm=nm+1
+   enddo
+   if (nm.eq.0) return
+   call timer(time1)
+   npkk=npk
+   if (kchk.eq.1) npkk=3*npk-2+ngk
+   npkk=npkk+nk9+na9+nb9
+   if (mgam.gt.0) npkk=npkk+3
+   if (mgam.eq.0.and.i6.gt.0) npkk=npkk+1
+   allocate(buf(nbuf))
+   allocate(buf2(nbuf))
+   allocate(bufn(nbuf))
+   allocate(scr(npage+50))
+
+   !--records of the nodes of the model, zeroed, on their own units;
+   !--these nodes are the grid of mt5tab for this pass
+   io2=18
+   in2=19
+   call openz(-io2,1)
+   call openz(-in2,1)
+   ngrs=ngr
+   allocate(egs(max(ngrs,1)))
+   if (ngrs.gt.0) egs(1:ngrs)=egr(1:ngrs)
+   ngr=0
+   m=0
+   do n=1,ne
+      if (kgr(n).ne.3) cycle
+      m=m+1
+      c(1:npkk)=0
+      c(1)=egt(n)
+      call addgr(egt(n))
+      call loada(m,c,npkk,io2,buf2,nbuf)
+   enddo
+   ! the last node of the grid closes the grid of this pass: nheat and
+   ! gheat read every section and every table of the evaluation to
+   ! its end, as in the first pass (its record is not used)
+   c(1:npkk)=0
+   c(1)=egt(ne)
+   call addgr(egt(ne))
+   call loada(-(nm+1),c,npkk,io2,buf2,nbuf)
+
+   !--nheat and gheat on this grid, their listing to a scratch unit
+   nef=ne
+   ne=nm+1
+   lqs=lqm
+   lqm=.false.
+   lpas2=.true.
+   nlis=16
+   call openz(nlis,1)
+   nsysr=nsyso
+   nsyer=nsyse
+   nsyso=nlis
+   nsyse=nlis
+   ! the tapes as hinit leaves them for the first pass: the pendf
+   ! tape after mt1, the endf tape and its scratch copies rewound
+   ! (gheat looks for the first photon section from the position of
+   ! nscr)
+   call findf(matd,3,1,nin)
+   call contio(nin,0,0,scr,nb,nw)
+   call tosend(nin,0,0,scr)
+   call repoz(nendf)
+   call repoz(nend4)
+   call repoz(nend6)
+   call repoz(nscr)
+   call nheat(io2,in2,nscr,nend4,nend6,local)
+   if (mgam.gt.0.and.mgam.ne.10.and.local.eq.0) then
+      call repoz(nscr)
+      call gheat(io2,in2,nscr)
+   endif
+   nsyso=nsysr
+   nsyse=nsyer
+   nsysr=0
+   nsyer=0
+   call closz(nlis)
+   ne=nef
+   lqm=lqs
+   lpas2=.false.
+   ngr=ngrs
+   if (ngrs.gt.0) egr(1:ngrs)=egs(1:ngrs)
+
+   !--the computed records replace those of the model
+   dmx=0
+   edmx=0
+   m=0
+   do n=1,ne
+      call finda(n,c,npkk,iold,buf,nbuf)
+      if (kgr(n).eq.3) then
+         m=m+1
+         call finda(m,c2,npkk,io2,buf2,nbuf)
+         if (abs(c2(1)-c(1)).gt.small*c(1)) call error('hpas2',&
+           'nodes of the second pass out of step',' ')
+         if (c2(2).ne.zero) then
+            d=abs(c(2)/c2(2)-1)
+            if (d.gt.dmx) then
+               dmx=d
+               edmx=c(1)
+            endif
+         endif
+         c(2:npkk)=c2(2:npkk)
+      endif
+      it=n
+      if (n.eq.ne) it=-it
+      call loada(it,c,npkk,inew,bufn,nbuf)
+   enddo
+   isave=iold
+   iold=inew
+   inew=isave
+   call closz(-io2)
+   call closz(-in2)
+   call timer(time2)
+   write(nsyso,'(/&
+     &'' common grid, second pass: nodes of the model computed '',i8/&
+     &''   largest change of the mt301 balance  '',1p,e10.2,&
+     &'' at '',e12.5,'' ev''/&
+     &''   time of the second pass ............ '',0p,f9.1,''s'')')&
+     nm,dmx,edmx,time2-time1
+   deallocate(buf,buf2,bufn,scr,egs)
+   return
+   end subroutine hpas2
+
+   subroutine hfin(c,npkk,t,f)
+   !-------------------------------------------------------------------
+   ! Values tested in the selection of nodes for the record c and the
+   ! test quantities t of a node: f(1) mt301, f(2) mt443 and f(3) mt444
+   ! (zero if not requested) as hout will write them (kkerma rules),
+   ! f(4:3+ntq) the test quantities.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::npkk
+   real(kr)::c(*),t(ntq),f(3+ntq)
+   ! internals
+   integer::i,i443,i444
+   real(kr)::cc(ncrec)
+
+   cc(1:npkk)=c(1:npkk)
+   i443=0
+   i444=0
+   do i=3,npk
+      if (mtp(i).eq.443) i443=i
+      if (mtp(i).eq.444) i444=i
+   enddo
+   if (kkerma.ge.2) call kcons2(cc)
+   if (kkerma.eq.3) call kcons3(cc,1)
+   f(1)=cc(2)
+   if (kkerma.eq.1.and.i443.gt.0) f(1)=cc(i443)
+   f(2)=0
+   f(3)=0
+   if (i443.gt.0) f(2)=cc(i443)
+   if (i444.gt.0) f(3)=cc(i444)
+   f(4:3+ntq)=t(1:ntq)
+   return
+   end subroutine hfin
+
+   subroutine hsel(iold,inew)
+   !-------------------------------------------------------------------
+   ! Selection of the nodes of the common grid (tolgr>0), after nheat
+   ! and gheat and before hout.  The records hold the nodes of the
+   ! pendf tape and the candidates (hcand), all computed.  The nodes of
+   ! the tape are kept.  Tested: mt301, mt443 and mt444 as hout writes
+   ! them, the photon production and the production and energy of p,
+   ! d, t, he3 and alpha; mt301 and the particle energies also as acer
+   ! stores them (per collision: the value over the total cross
+   ! section is interpolated and multiplied by the total).  The
+   ! tolerance is relative to the value, with a floor of 1e-6 of the
+   ! largest value of the quantity (mt301: also a tenth of mt443,
+   ! where the balance crosses zero).
+   !  1. Between two nodes of the tape the candidates are thinned: from
+   !     a kept node the farthest candidate is taken for which the
+   !     straight line reproduces, within the tolerance, every node
+   !     skipped and the value of the model (qacc) in the middle of
+   !     every interval between computed nodes.
+   !  2. Between two adjacent computed nodes that are kept (the narrow
+   !     intervals of the tape, where there are no candidates) the
+   !     model is the reference: the interval is halved, with a node
+   !     that carries the value of the model, while the middle is off.
+   ! The two sides of a step (interval below wstep) are not touched.
+   ! The records of the new grid replace the old ones; egt, kgr and ne
+   ! are updated (kgr=3: node of the model).  (DLA, IAEA, 23 Dec 2026)
+   ! The records of the nodes of the model are then replaced by a
+   ! calculation of heatr at those nodes (hpas2).
+   ! Parabola of three nodes: the model takes the contribution per barn
+   ! of a pass as linear between computed nodes; just above the onset
+   ! of a particle its energy per reaction (yield x mean energy) is
+   ! not, and its heating per collision was off by 1-2 tolerances with
+   ! every candidate kept (FENDL-3.2d C-12 tritons +1.1 % at 22.1 MeV).
+   ! Where three consecutive computed nodes lie between two nodes of
+   ! the tape or energies of the evaluation (the middle one is a point
+   ! of the subdivision, kgr=1) the second divided differences of the
+   ! columns and of the test quantities give the curvature; it is taken
+   ! at the middle of each interval (between the two stencils, or
+   ! extrapolated in the first and last interval of the segment: exact
+   ! for a cubic, cross section x yield x mean energy) and replaces the
+   ! one of the model in the reference and in the nodes that carry it.
+   ! If the parabola leaves the range of the two ends of the interval
+   ! the model is kept.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util ! provides loada,finda,sigfig
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::iold,inew
+   ! internals
+   integer::npkk,nf,n,j,k,ia,jb,m,n0,n1,nnew,nmod,nck,ncnd,nb,nw,idis
+   integer::isave,ntop,id,nm,nmx
+   integer,parameter::dmax=8
+   integer,parameter::nsmax=64
+   real(kr)::e,enext,s,t0,t1,tm,em,e0,e1,de,s0,s1,sm
+   real(kr)::f0(3+ntq),f1(3+ntq),f2(3+ntq),c(ncrec),tt(ntq)
+   real(kr)::stk(2,nsmax),tmod(2**dmax)
+   integer::dstk(nsmax)
+   logical::ok
+   real(kr)::flr(3+ntq)
+   logical::lact(3+ntq)
+   real(kr),dimension(:,:),allocatable::r,f,fm,rnew
+   real(kr),dimension(:),allocatable::st,buf,scr,eo,rm
+   integer,dimension(:),allocatable::ko
+   logical,dimension(:),allocatable::keep,lmid
+   ! parabola of three nodes (DLA, IAEA, 23 Dec 2026)
+   integer::i1,i2,npar,nrej
+   real(kr)::xa,xb,xc,xm,wq,h2,d
+   real(kr),dimension(:,:),allocatable::dsr,dst,kpr,kpt
+   real(kr),dimension(:),allocatable::xcs
+   logical,dimension(:),allocatable::lst,lpar
+   real(kr),parameter::zero=0
+   real(kr),parameter::half=0.5e0_kr
+   real(kr),parameter::eps=3.e-9_kr
+   real(kr),parameter::e9lo=0.1e0_kr
+   real(kr),parameter::e9hi=9.99e6_kr
+
+   nf=3+ntq
+   npkk=npk
+   if (kchk.eq.1) npkk=3*npk-2+ngk
+   npkk=npkk+nk9+na9+nb9
+   if (mgam.gt.0) npkk=npkk+3
+   if (mgam.eq.0.and.i6.gt.0) npkk=npkk+1
+
+   !--records and total cross section at the nodes
+   allocate(r(npkk,ne))
+   allocate(f(nf,ne))
+   allocate(fm(nf,ne))
+   allocate(st(ne))
+   allocate(keep(ne))
+   allocate(lmid(ne))
+   allocate(buf(nbuf))
+   allocate(scr(npage+50))
+   do n=1,ne
+      call finda(n,c,npkk,iold,buf,nbuf)
+      r(1:npkk,n)=c(1:npkk)
+   enddo
+   call findf(matd,3,1,nin)
+   call contio(nin,0,0,scr,nb,nw)
+   e=0
+   call gety1(e,enext,idis,s,nin,scr)
+   do n=1,ne
+      e=r(1,n)
+      call gety1(e,enext,idis,s,nin,scr)
+      st(n)=s
+   enddo
+
+   !--values tested at the nodes and, from the model, in the middle
+   !--of the intervals
+   do n=1,ne
+      call hfin(r(1,n),npkk,tqv(1,n),f(1,n))
+   enddo
+   do j=1,nf
+      flr(j)=0
+      do n=1,ne
+         if (abs(f(j,n)).gt.flr(j)) flr(j)=abs(f(j,n))
+      enddo
+      lact(j)=flr(j).gt.zero
+      flr(j)=1.e-6_kr*flr(j)
+   enddo
+
+   !--parabola of three nodes: second divided differences at the
+   !--points of the subdivision (their two neighbours are in the same
+   !--interval between nodes of the tape or energies of the evaluation)
+   allocate(lst(ne))
+   allocate(lpar(ne))
+   allocate(xcs(ne))
+   allocate(dsr(npkk,ne))
+   allocate(dst(ntq,ne))
+   allocate(kpr(npkk,ne))
+   allocate(kpt(ntq,ne))
+   lst=.false.
+   lpar=.false.
+   do n=2,ne-1
+      if (kgr(n).ne.1) cycle
+      xa=r(1,n-1)
+      xb=r(1,n)
+      xc=r(1,n+1)
+      if (xb.le.xa*(1+wstep).or.xc.le.xb*(1+wstep)) cycle
+      lst(n)=.true.
+      xcs(n)=(xa+xb+xc)/3
+      do k=2,npkk
+         dsr(k,n)=((r(k,n+1)-r(k,n))/(xc-xb)&
+           -(r(k,n)-r(k,n-1))/(xb-xa))/(xc-xa)
+      enddo
+      do k=1,ntq
+         dst(k,n)=((tqv(k,n+1)-tqv(k,n))/(xc-xb)&
+           -(tqv(k,n)-tqv(k,n-1))/(xb-xa))/(xc-xa)
+      enddo
+   enddo
+   !--curvature at the middle of every interval with a stencil
+   npar=0
+   nrej=0
+   do n=1,ne-1
+      if (r(1,n+1).le.r(1,n)*(1+wstep)) cycle
+      i1=0
+      i2=0
+      if (lst(n).and.lst(n+1)) then
+         i1=n
+         i2=n+1
+      else if (lst(n+1)) then
+         i1=n+1
+         if (n+2.le.ne) then
+            if (lst(n+2)) i2=n+2
+         endif
+      else if (lst(n)) then
+         i1=n
+         if (n.ge.2) then
+            if (lst(n-1)) i2=n-1
+         endif
+      endif
+      if (i1.eq.0) cycle
+      xm=(r(1,n)+r(1,n+1))/2
+      wq=0
+      if (i2.ne.0) wq=(xm-xcs(i1))/(xcs(i2)-xcs(i1))
+      h2=(r(1,n+1)-r(1,n))**2
+      c(1)=xm
+      do k=2,npkk
+         d=dsr(k,i1)
+         if (i2.ne.0) d=d+wq*(dsr(k,i2)-dsr(k,i1))
+         kpr(k,n)=d*h2
+         c(k)=(r(k,n)+r(k,n+1))/2-kpr(k,n)/4
+      enddo
+      do k=1,ntq
+         d=dst(k,i1)
+         if (i2.ne.0) d=d+wq*(dst(k,i2)-dst(k,i1))
+         kpt(k,n)=d*h2
+         tt(k)=(tqv(k,n)+tqv(k,n+1))/2-kpt(k,n)/4
+      enddo
+      ! the parabola must stay in the range of the two ends
+      call hfin(c,npkk,tt,f2)
+      ok=.true.
+      do j=1,nf
+         if (.not.lact(j)) cycle
+         s=(f(j,n)+f(j,n+1))/2
+         if (abs(f2(j)-s).gt.abs(f(j,n+1)-f(j,n))/2&
+           +tolgr*max(abs(s),flr(j))) ok=.false.
+      enddo
+      if (ok) then
+         lpar(n)=.true.
+         npar=npar+1
+      else
+         nrej=nrej+1
+      endif
+   enddo
+
+   lmid=.false.
+   do n=1,ne-1
+      if (r(1,n+1).gt.r(1,n)*(1+wstep)) then
+         lmid(n)=.true.
+         call hmodel(n,half,c,tt)
+         call hfin(c,npkk,tt,fm(1,n))
+      endif
+   enddo
+
+   !--1. candidates between two nodes of the tape
+   keep=.false.
+   ncnd=0
+   n0=1
+   keep(1)=.true.
+   do while (n0.lt.ne)
+      n1=n0+1
+      do while (kgr(n1).ne.0.and.kgr(n1).ne.4)
+         n1=n1+1
+      enddo
+      keep(n1)=.true.
+      ncnd=ncnd+n1-n0-1
+      ia=n0
+      do while (ia.lt.n1-1)
+         jb=ia+1
+         do j=ia+2,n1
+            ok=.true.
+            de=r(1,j)-r(1,ia)
+            do m=ia+1,j-1
+               s=(r(1,m)-r(1,ia))/de
+               if (.not.oktol(f(1,ia),st(ia),f(1,j),st(j),f(1,m),st(m),&
+                 s)) then
+                  ok=.false.
+                  exit
+               endif
+            enddo
+            if (ok) then
+               do m=ia,j-1
+                  if (.not.lmid(m)) cycle
+                  s=((r(1,m)+r(1,m+1))/2-r(1,ia))/de
+                  if (.not.oktol(f(1,ia),st(ia),f(1,j),st(j),fm(1,m),&
+                    (st(m)+st(m+1))/2,s)) then
+                     ok=.false.
+                     exit
+                  endif
+               enddo
+            endif
+            if (.not.ok) exit
+            jb=j
+         enddo
+         keep(jb)=.true.
+         ia=jb
+      enddo
+      n0=n1
+   enddo
+   nck=0
+   do n=1,ne
+      if (keep(n).and.kgr(n).ne.0) nck=nck+1
+   enddo
+
+   !--2. nodes of the model between adjacent computed nodes; the new
+   !--records are written as they are found
+   nmx=ne+ne/2+1000
+   allocate(eo(nmx))
+   allocate(ko(nmx))
+   allocate(rm(npkk))
+   nnew=0
+   nmod=0
+   do n=1,ne
+      if (.not.keep(n)) cycle
+      call addrec(r(1,n),kgr(n))
+      if (n.eq.ne) exit
+      if (.not.keep(n+1).or..not.lmid(n)) cycle
+      ! halving of the interval (n,n+1) while its middle is off
+      e0=r(1,n)
+      e1=r(1,n+1)
+      nm=0
+      ntop=1
+      stk(1,1)=0
+      stk(2,1)=1
+      dstk(1)=0
+      do while (ntop.gt.0)
+         t0=stk(1,ntop)
+         t1=stk(2,ntop)
+         id=dstk(ntop)
+         ntop=ntop-1
+         em=e0+(t0+t1)/2*(e1-e0)
+         if (em.gt.e9lo.and.em.lt.e9hi) then
+            em=sigfig(em,9,0)
+         else
+            em=sigfig(em,7,0)
+         endif
+         tm=(em-e0)/(e1-e0)
+         if (tm.le.t0+eps.or.tm.ge.t1-eps) cycle
+         if (em.le.(e0+t0*(e1-e0))*(1+eps)) cycle
+         if (em.ge.(e0+t1*(e1-e0))*(1-eps)) cycle
+         call hmodel(n,t0,c,tt)
+         call hfin(c,npkk,tt,f0)
+         call hmodel(n,t1,c,tt)
+         call hfin(c,npkk,tt,f1)
+         call hmodel(n,tm,c,tt)
+         call hfin(c,npkk,tt,f2)
+         s0=st(n)+t0*(st(n+1)-st(n))
+         s1=st(n)+t1*(st(n+1)-st(n))
+         sm=st(n)+tm*(st(n+1)-st(n))
+         if (oktol(f0,s0,f1,s1,f2,sm,(tm-t0)/(t1-t0))) cycle
+         nm=nm+1
+         tmod(nm)=tm
+         if (id.lt.dmax-1.and.ntop+2.le.nsmax.and.nm.lt.2**dmax-1) then
+            ntop=ntop+1
+            stk(1,ntop)=t0
+            stk(2,ntop)=tm
+            dstk(ntop)=id+1
+            ntop=ntop+1
+            stk(1,ntop)=tm
+            stk(2,ntop)=t1
+            dstk(ntop)=id+1
+         endif
+      enddo
+      ! in increasing order
+      do j=2,nm
+         tm=tmod(j)
+         k=j-1
+         do while (k.ge.1)
+            if (tmod(k).le.tm) exit
+            tmod(k+1)=tmod(k)
+            k=k-1
+         enddo
+         tmod(k+1)=tm
+      enddo
+      do j=1,nm
+         call hmodel(n,tmod(j),c,tt)
+         rm(1:npkk)=c(1:npkk)
+         em=e0+tmod(j)*(e1-e0)
+         if (em.gt.e9lo.and.em.lt.e9hi) then
+            rm(1)=sigfig(em,9,0)
+         else
+            rm(1)=sigfig(em,7,0)
+         endif
+         call addrec(rm,3)
+         nmod=nmod+1
+      enddo
+   enddo
+
+   !--the new grid replaces the old one
+   call wrrec
+   write(nsyso,'(/&
+     &'' common grid: nodes computed .......... '',i10/&
+     &''   candidates ......................... '',i10/&
+     &''   candidates kept .................... '',i10/&
+     &''   nodes of the model added ........... '',i10/&
+     &''   nodes of the new grid .............. '',i10/&
+     &''   intervals with a parabola .......... '',i10/&
+     &''   parabola out of range, model kept .. '',i10)')&
+     ne,ncnd,nck,nmod,nnew,npar,nrej
+   deallocate(egt)
+   deallocate(kgr)
+   allocate(egt(nnew))
+   allocate(kgr(nnew))
+   egt(1:nnew)=eo(1:nnew)
+   kgr(1:nnew)=ko(1:nnew)
+   ngt=nnew
+   ne=nnew
+   isave=iold
+   iold=inew
+   inew=isave
+   deallocate(r,f,fm,st,keep,lmid,buf,scr,eo,ko,rm)
+   deallocate(lst,lpar,xcs,dsr,dst,kpr,kpt)
+   if (allocated(rnew)) deallocate(rnew)
+   return
+
+   contains
+
+      subroutine hmodel(n,t,c,tt)
+      ! record and test quantities of the model at the fraction t of
+      ! the interval between the computed nodes n and n+1
+      integer::n,k
+      real(kr)::t,c(*),tt(ntq),w
+      w=t*(1-t)
+      do k=1,npkk
+         c(k)=r(k,n)+t*(r(k,n+1)-r(k,n))
+      enddo
+      ! parabola of three nodes where there is one (DLA, IAEA, 23 Dec 2026)
+      if (lpar(n)) then
+         do k=2,npkk
+            c(k)=c(k)-kpr(k,n)*w
+         enddo
+         do k=1,ntq
+            tt(k)=tqv(k,n)+t*(tqv(k,n+1)-tqv(k,n))-kpt(k,n)*w
+         enddo
+         return
+      endif
+      do k=2,nqc
+         c(k)=c(k)-qmod(k,n+1)*w
+      enddo
+      do k=1,ntq
+         tt(k)=tqv(k,n)+t*(tqv(k,n+1)-tqv(k,n))-qtq(k,n+1)*w
+      enddo
+      end subroutine hmodel
+
+      logical function oktol(fa,sa,fb,sb,ft,stt,s)
+      ! the straight line between the nodes a and b gives, at the
+      ! fraction s, the values ft of the test point within the tolerance
+      real(kr)::fa(nf),sa,fb(nf),sb,ft(nf),stt,s,al,v
+      integer::j
+      oktol=.false.
+      do j=1,nf
+         if (.not.lact(j)) cycle
+         al=tolgr*max(abs(ft(j)),flr(j))
+         if (j.eq.1.and.lact(2)) al=max(al,tolgr*abs(ft(2))/10)
+         v=fa(j)+(fb(j)-fa(j))*s
+         if (abs(v-ft(j)).gt.al) return
+         if ((j.eq.1.or.j.ge.10).and.sa.gt.zero.and.sb.gt.zero) then
+            v=(fa(j)/sa+(fb(j)/sb-fa(j)/sa)*s)*stt
+            if (abs(v-ft(j)).gt.al) return
+         endif
+      enddo
+      oktol=.true.
+      end function oktol
+
+      subroutine addrec(c,kk)
+      ! next record of the new grid
+      real(kr)::c(*)
+      integer::kk
+      real(kr),dimension(:,:),allocatable::tmp
+      real(kr),dimension(:),allocatable::te
+      integer,dimension(:),allocatable::tk
+      if (.not.allocated(rnew)) allocate(rnew(npkk,nmx))
+      if (nnew.ge.nmx) then
+         nmx=2*nmx
+         allocate(tmp(npkk,nmx))
+         tmp(:,1:nnew)=rnew(:,1:nnew)
+         call move_alloc(tmp,rnew)
+         allocate(te(nmx))
+         te(1:nnew)=eo(1:nnew)
+         call move_alloc(te,eo)
+         allocate(tk(nmx))
+         tk(1:nnew)=ko(1:nnew)
+         call move_alloc(tk,ko)
+      endif
+      nnew=nnew+1
+      rnew(1:npkk,nnew)=c(1:npkk)
+      eo(nnew)=c(1)
+      ko(nnew)=kk
+      end subroutine addrec
+
+      subroutine wrrec
+      ! write the records of the new grid
+      integer::n,it
+      do n=1,nnew
+         it=n
+         if (n.eq.nnew) it=-it
+         call loada(it,rnew(1,n),npkk,inew,buf,nbuf)
+      enddo
+      end subroutine wrrec
+
+   end subroutine hsel
+
+   subroutine lod3(nt,mt,a3,found)
+   !-------------------------------------------------------------------
+   ! Load the TAB1 record of the section mt of File 3 of the tape nt
+   ! (the evaluation) in a3, for terpa.  found is false if the section
+   ! is not there.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nt,mt
+   real(kr),dimension(:),allocatable::a3
+   logical::found
+   ! internals
+   integer::nb,nw,l,nwd
+   real(kr),dimension(:),allocatable::tmp
+
+   found=.false.
+   if (allocated(a3)) deallocate(a3)
+   allocate(tmp(npage+50))
+   call findf(matd,3,0,nt)
+   do
+      call contio(nt,0,0,tmp,nb,nw)
+      if (math.ne.matd.or.mfh.ne.3) exit
+      if (mth.gt.mt) exit
+      if (mth.eq.mt) then
+         call tab1io(nt,0,0,tmp,nb,nw)
+         nwd=6+2*n1h+2*n2h
+         allocate(a3(nwd+npage+50))
+         a3(1:nw)=tmp(1:nw)
+         l=1
+         do while (nb.ne.0)
+            l=l+nw
+            call moreio(nt,0,0,a3(l),nb,nw)
+         enddo
+         found=.true.
+         exit
+      endif
+      call tosend(nt,0,0,tmp)
+   enddo
+   deallocate(tmp)
+   return
+   end subroutine lod3
+
+   subroutine yzfix(a,a3,ylim,nfix,ymax)
+   !-------------------------------------------------------------------
+   ! Yield table a (TAB1) of a product of File 6 and cross section a3
+   ! (TAB1) of its reaction: a yield above ylim at an energy where the
+   ! cross section is zero is replaced by the yield of the nearest
+   ! energy of the table where the cross section is not zero.  nfix
+   ! yields were replaced; ymax keeps the largest one.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides terpa
+   ! externals
+   real(kr)::a(*),a3(*),ylim,ymax
+   integer::nfix
+   ! internals
+   integer::nr,np,ib,i,j,jb,ip,ir,idis
+   real(kr)::e,x,enx,db
+   real(kr),dimension(:),allocatable::s
+   logical,dimension(:),allocatable::bad
+   logical::any
+   real(kr),parameter::zero=0
+
+   nfix=0
+   nr=nint(a(5))
+   np=nint(a(6))
+   ib=6+2*nr
+   any=.false.
+   do i=1,np
+      if (a(ib+2*i).gt.ylim) any=.true.
+   enddo
+   if (.not.any) return
+   allocate(s(np))
+   allocate(bad(np))
+   do i=1,np
+      e=a(ib+2*i-1)
+      ip=2
+      ir=1
+      call terpa(x,e,enx,idis,a3,ip,ir)
+      s(i)=x
+      bad(i)=a(ib+2*i).gt.ylim.and.x.eq.zero
+   enddo
+   do i=1,np
+      if (.not.bad(i)) cycle
+      e=a(ib+2*i-1)
+      jb=0
+      db=0
+      do j=1,np
+         if (bad(j).or.s(j).le.zero) cycle
+         if (jb.eq.0.or.abs(a(ib+2*j-1)-e).lt.db) then
+            jb=j
+            db=abs(a(ib+2*j-1)-e)
+         endif
+      enddo
+      if (jb.gt.0) then
+         if (a(ib+2*i).gt.ymax) ymax=a(ib+2*i)
+         a(ib+2*i)=a(ib+2*jb)
+         nfix=nfix+1
+      endif
+   enddo
+   deallocate(s)
+   deallocate(bad)
+   return
+   end subroutine yzfix
+
+   subroutine addgt(e)
+   !-------------------------------------------------------------------
+   ! Store a node of the grid of the pendf tape as hinit reads it.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::e
+   ! internals
+   real(kr),dimension(:),allocatable::tmp
+
+   if (.not.allocated(egt)) allocate(egt(100000))
+   if (ngt.ge.size(egt)) then
+      allocate(tmp(2*size(egt)))
+      tmp(1:ngt)=egt(1:ngt)
+      call move_alloc(tmp,egt)
+   endif
+   ngt=ngt+1
+   egt(ngt)=e
+   return
+   end subroutine addgt
+
+   subroutine addce(e,mt)
+   !-------------------------------------------------------------------
+   ! Store an incident energy of a table of the evaluation as a
+   ! candidate node: inside the grid of the tape and above the
+   ! threshold of the reaction.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides sigfig
+   ! externals
+   real(kr)::e
+   integer::mt
+   ! internals
+   real(kr),dimension(:),allocatable::tmp
+   real(kr),parameter::eps=2.e-9_kr
+
+   real(kr)::x
+   real(kr),parameter::e9lo=0.1e0_kr
+   real(kr),parameter::e9hi=9.99e6_kr
+
+   ! as the tape can hold it: nine digits between 0.1 eV and 10 MeV,
+   ! seven outside
+   if (e.gt.e9lo.and.e.lt.e9hi) then
+      x=sigfig(e,9,0)
+   else
+      x=sigfig(e,7,0)
+   endif
+   if (x.le.elgr*(1+eps)) return
+   if (x.ge.ehgr*(1-eps)) return
+   if (mt.ge.1.and.mt.le.999) then
+      if (x.le.thgr(mt)) return
+   endif
+   if (.not.allocated(ecn)) allocate(ecn(100000))
+   if (ngc.ge.size(ecn)) then
+      allocate(tmp(2*size(ecn)))
+      tmp(1:ngc)=ecn(1:ngc)
+      call move_alloc(tmp,ecn)
+   endif
+   ngc=ngc+1
+   ecn(ngc)=x
+   return
+   end subroutine addce
+
+   real(kr) function eshade(e)
+   !-------------------------------------------------------------------
+   ! Energy just below e as the tape can hold it: nine digits between
+   ! 0.1 eV and 10 MeV, seven outside.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides sigfig
+   ! externals
+   real(kr)::e
+   ! internals
+   real(kr),parameter::e9lo=0.1e0_kr
+   real(kr),parameter::e9hi=9.99e6_kr
+
+   if (e.gt.e9lo.and.e.lt.e9hi) then
+      eshade=sigfig(e,9,-1)
+   else
+      eshade=sigfig(e,7,-1)
+   endif
+   return
+   end function eshade
+
+   real(kr) function eshadu(e)
+   !-------------------------------------------------------------------
+   ! Energy just above e as the tape can hold it (see eshade).
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides sigfig
+   ! externals
+   real(kr)::e
+   ! internals
+   real(kr),parameter::e9lo=0.1e0_kr
+   real(kr),parameter::e9hi=9.99e6_kr
+
+   if (e.gt.e9lo.and.e.lt.e9hi) then
+      eshadu=sigfig(e,9,1)
+   else
+      eshadu=sigfig(e,7,1)
+   endif
+   return
+   end function eshadu
+
+   logical function lowsid(e)
+   !-------------------------------------------------------------------
+   ! True when e is a node of the pendf tape and the lower side of a
+   ! step that the evaluation gives with two energies a few units of
+   ! the last digit apart instead of a repeated energy: the tape has a
+   ! node within wstep above e and none within wstep below.  (With a
+   ! repeated energy reconr leaves the lower side just below it and
+   ! the upper side at it: false.)  (DLA, IAEA, 24 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::e
+   ! internals
+   integer::lo,hi,mid,n
+   real(kr),parameter::eps=2.e-9_kr
+
+   lowsid=.false.
+   if (ntp.lt.2) return
+   if (e.lt.etp(1)*(1-eps).or.e.gt.etp(ntp)*(1+eps)) return
+   ! last node not above e
+   lo=1
+   hi=ntp
+   do while (hi-lo.gt.1)
+      mid=(lo+hi)/2
+      if (etp(mid).le.e*(1+eps)) then
+         lo=mid
+      else
+         hi=mid
+      endif
+   enddo
+   n=lo
+   if (etp(hi).le.e*(1+eps)) n=hi
+   if (abs(etp(n)-e).gt.eps*e) return
+   if (n.ge.ntp) return
+   if (etp(n+1).gt.etp(n)*(1+wstep)) return
+   if (n.gt.1) then
+      if (etp(n-1).ge.etp(n)*(1-wstep)) return
+   endif
+   lowsid=.true.
+   return
+   end function lowsid
+
+   subroutine adddk(e)
+   !-------------------------------------------------------------------
+   ! Store an energy on one side of a discontinuity of a table of the
+   ! evaluation, as the tape can hold it: the selection of the nodes
+   ! (hsel) never removes it.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides sigfig
+   ! externals
+   real(kr)::e
+   ! internals
+   real(kr),dimension(:),allocatable::tmp
+   real(kr),parameter::e9lo=0.1e0_kr
+   real(kr),parameter::e9hi=9.99e6_kr
+
+   if (.not.allocated(edk)) allocate(edk(2000))
+   if (ndk.ge.size(edk)) then
+      allocate(tmp(2*size(edk)))
+      tmp(1:ndk)=edk(1:ndk)
+      call move_alloc(tmp,edk)
+   endif
+   ndk=ndk+1
+   if (e.gt.e9lo.and.e.lt.e9hi) then
+      edk(ndk)=sigfig(e,9,0)
+   else
+      edk(ndk)=sigfig(e,7,0)
+   endif
+   return
+   end subroutine adddk
+
+   subroutine hsortr(x,n)
+   !-------------------------------------------------------------------
+   ! Sort x(1:n) in increasing order (heapsort).
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::n
+   real(kr)::x(*)
+   ! internals
+   integer::i,j,l,ir
+   real(kr)::t
+
+   if (n.lt.2) return
+   l=n/2+1
+   ir=n
+   do
+      if (l.gt.1) then
+         l=l-1
+         t=x(l)
+      else
+         t=x(ir)
+         x(ir)=x(1)
+         ir=ir-1
+         if (ir.eq.1) then
+            x(1)=t
+            return
+         endif
+      endif
+      i=l
+      j=l+l
+      do while (j.le.ir)
+         if (j.lt.ir) then
+            if (x(j).lt.x(j+1)) j=j+1
+         endif
+         if (t.lt.x(j)) then
+            x(i)=x(j)
+            i=j
+            j=j+j
+         else
+            j=ir+1
+         endif
+      enddo
+      x(i)=t
+   enddo
+   end subroutine hsortr
+
+   subroutine hcand(ntape)
+   !-------------------------------------------------------------------
+   ! Candidate nodes of the common grid (tolgr>0).  To the nodes of
+   ! the pendf tape (egt) are added
+   !   - the incident energies of the tables of the evaluation that
+   !     are not nodes of the tape: nubar (File 1), angular
+   !     distributions (File 4), spectra (Files 5, 15), yields and
+   !     distributions (File 6), photon multiplicities and production
+   !     cross sections (Files 12, 13); both sides of a repeated
+   !     energy (hstru),
+   !   - the points that divide every interval wider than stgr in
+   !     equal ratios not above stgr (7 digits).
+   ! On return egt(1:ngt) is the merged grid and kgr(i) = 0 for a node
+   ! of the tape, 1 for a point of the subdivision, 2 for an energy of
+   ! the evaluation.  heatr computes at all of them.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util ! provides sigfig
+   ! externals
+   integer::ntape
+   ! internals
+   integer::i,j,n,k,nm,ns,ne2,nt
+   real(kr)::a,b,x
+   integer::nd,nin
+   real(kr),dimension(:),allocatable::em
+   integer,dimension(:),allocatable::km
+   real(kr),parameter::eps=2.e-9_kr
+   real(kr),parameter::e7=1.e-7_kr
+   real(kr),parameter::small=1.e-9_kr
+   real(kr),parameter::zero=0
+
+   nt=ngt
+   elgr=egt(1)
+   ehgr=egt(ngt)
+   ngc=0
+   ndk=0
+   call hstru(ntape)
+   ! damage: the elastic recoil reaches the displacement energy at
+   ! e = ed (a+1)**2 / (4 a) (onset of the elastic damage) and the
+   ! kick of the neutron in capture at e = ed (a+1) (a step of the
+   ! capture damage when the photon kicks are added to it)
+   if (break.gt.zero) then
+      x=break*(awr+1)**2/(4*awr)
+      call addce(x,0)
+      ! only the two sides of the step: a node at the step itself is
+      ! decided by round-off (the kick e/(a+1) against the
+      ! displacement energy) and a calculation on the written tape
+      ! could take the other side (FENDL-3.2d Hf-176, Hf-177: mt444
+      ! 3.3 and 13.9 % at that node) (DLA, IAEA, 25 Dec 2026)
+      x=break*(awr+1)
+      call addce(eshade(x),0)
+      call addce(eshadu(x),0)
+   endif
+   if (ngc.gt.1) call hsortr(ecn,ngc)
+
+   !--merge the energies of the evaluation with the nodes of the tape
+   allocate(em(ngt+ngc))
+   allocate(km(ngt+ngc))
+   nm=0
+   j=1
+   ne2=0
+   nin=0
+   do i=1,ngt
+      do while (j.le.ngc)
+         if (ecn(j).ge.egt(i)*(1-eps)) exit
+         x=ecn(j)
+         j=j+1
+         ! no candidate inside an interval of the tape narrower than
+         ! wstep: the two nodes of the tape are already the two sides
+         ! of a step, and a node between them would get the half-way
+         ! cross sections (C-12: tape 19 999 980 and 20 000 000 eV,
+         ! candidate 19 999 990 eV, mt301 30-40 % below its two
+         ! neighbours; Si-28) or would only repeat a side (histogram
+         ! steps of File 12) (DLA, IAEA, 24 Dec 2026)
+         if (i.gt.1) then
+            if (egt(i).le.egt(i-1)*(1+wstep)) then
+               nin=nin+1
+               cycle
+            endif
+         endif
+         if (nm.gt.0) then
+            if (x.le.em(nm)*(1+eps)) cycle
+         endif
+         nm=nm+1
+         em(nm)=x
+         km(nm)=2
+         ne2=ne2+1
+      enddo
+      do while (j.le.ngc)
+         if (ecn(j).gt.egt(i)*(1+eps)) exit
+         j=j+1
+      enddo
+      nm=nm+1
+      em(nm)=egt(i)
+      km(nm)=0
+   enddo
+
+   !--divide the wide intervals
+   ns=0
+   do i=1,nm-1
+      a=em(i)
+      b=em(i+1)
+      if (a.gt.zero.and.b.gt.a*stgr)&
+        ns=ns+ceiling(log(b/a)/log(stgr)-small)-1
+   enddo
+   deallocate(egt)
+   allocate(egt(nm+ns+10))
+   allocate(kgr(nm+ns+10))
+   k=0
+   ns=0
+   do i=1,nm
+      k=k+1
+      egt(k)=em(i)
+      kgr(k)=km(i)
+      if (i.lt.nm) then
+         a=em(i)
+         b=em(i+1)
+         if (a.gt.zero.and.b.gt.a*stgr) then
+            n=ceiling(log(b/a)/log(stgr)-small)
+            do j=1,n-1
+               x=sigfig(a*(b/a)**(real(j,kr)/n),7,0)
+               if (x.gt.egt(k)*(1+e7).and.x.lt.b*(1-e7)) then
+                  k=k+1
+                  egt(k)=x
+                  kgr(k)=1
+                  ns=ns+1
+               endif
+            enddo
+         endif
+      endif
+   enddo
+   ngt=k
+   deallocate(em)
+   deallocate(km)
+   ! the two sides of the discontinuities of the tables: always kept
+   nd=0
+   if (ndk.gt.1) call hsortr(edk,ndk)
+   j=1
+   do i=1,ngt
+      if (kgr(i).eq.0) cycle
+      do while (j.le.ndk)
+         if (edk(j).ge.egt(i)*(1-eps)) exit
+         j=j+1
+      enddo
+      if (j.gt.ndk) exit
+      if (edk(j).le.egt(i)*(1+eps)) then
+         kgr(i)=4
+         nd=nd+1
+      endif
+   enddo
+   write(nsyso,'(/&
+     &'' common grid: nodes of the tape ....... '',i10/&
+     &''   energies of the evaluation added ... '',i10/&
+     &''   (sides of discontinuities, kept) ... '',i10/&
+     &''   points of the subdivision added .... '',i10)') nt,ne2,nd,ns
+   if (nin.gt.0) write(nsyso,'(&
+     &''   (inside a step of the tape, left out) '',i9)') nin
+   return
+   end subroutine hcand
+
+   subroutine tab1x(ntape,a,mt,lx,c2,l1,l2,n2)
+   !-------------------------------------------------------------------
+   ! Read a tab1 record of the evaluation.  With lx its abscissas are
+   ! incident energies: candidate nodes (both sides of a repeated
+   ! one).  c2, l1, l2 and n2 of the record are returned.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides tab1io,moreio
+   ! externals
+   integer::ntape,mt,l1,l2,n2
+   logical::lx
+   real(kr)::a(*),c2
+   ! internals
+   integer::nb,nw,l,i,nr,ip,j,law
+   integer::nbt(20),inl(20)
+   real(kr)::x,xl,yl
+   logical::first
+
+   call tab1io(ntape,0,0,a,nb,nw)
+   c2=a(2)
+   l1=nint(a(3))
+   l2=nint(a(4))
+   nr=nint(a(5))
+   n2=nint(a(6))
+   l=6+2*nr
+   first=.true.
+   xl=0
+   yl=0
+   ip=0
+   nbt=0
+   inl=2
+   do j=1,min(nr,20)
+      nbt(j)=nint(a(5+2*j))
+      inl(j)=nint(a(6+2*j))
+   enddo
+   do
+      if (lx) then
+         do i=l+1,nw-1,2
+            x=a(i)
+            ip=ip+1
+            if (.not.first) then
+               ! law of the interval that ends at this point
+               law=2
+               do j=1,min(nr,20)
+                  if (nbt(j).ge.ip) then
+                     law=inl(j)
+                     exit
+                  endif
+               enddo
+               if (x.eq.xl) then
+                  call addce(eshade(x),mt)
+                  call adddk(eshade(x))
+                  call adddk(x)
+               else if (law.eq.1.and.a(i+1).ne.yl) then
+                  ! histogram: the value steps at this energy
+                  call addce(eshade(x),mt)
+                  call adddk(eshade(x))
+                  call adddk(x)
+               endif
+            else if (a(i+1).ne.0) then
+               ! the table starts with a value different from zero
+               call addce(eshade(x),mt)
+               call adddk(eshade(x))
+               call adddk(x)
+            endif
+            call addce(x,mt)
+            xl=x
+            yl=a(i+1)
+            first=.false.
+         enddo
+      endif
+      if (nb.eq.0) then
+         ! the table ends with a value different from zero
+         if (lx.and..not.first) then
+            if (yl.ne.0) then
+               call addce(eshadu(xl),mt)
+               call adddk(xl)
+               call adddk(eshadu(xl))
+            endif
+         endif
+         exit
+      endif
+      call moreio(ntape,0,0,a,nb,nw)
+      l=0
+   enddo
+   return
+   end subroutine tab1x
+
+   subroutine listx(ntape,a,c2,l1,l2,n2)
+   !-------------------------------------------------------------------
+   ! Read a list record of the evaluation; c2, l1, l2 and n2 of the
+   ! record are returned.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides listio,moreio
+   ! externals
+   integer::ntape,l1,l2,n2
+   real(kr)::a(*),c2
+   ! internals
+   integer::nb,nw
+
+   call listio(ntape,0,0,a,nb,nw)
+   c2=a(2)
+   l1=nint(a(3))
+   l2=nint(a(4))
+   n2=nint(a(6))
+   do while (nb.ne.0)
+      call moreio(ntape,0,0,a,nb,nw)
+   enddo
+   return
+   end subroutine listx
+
+   subroutine hstru(ntape)
+   !-------------------------------------------------------------------
+   ! Incident energies of the tables of the evaluation (tape ntape),
+   ! stored with addce:
+   !   File 1  mt452, 455, 456 tabulated nubar
+   !   File 4  energies of the Legendre sets and of the tables
+   !   File 5  probabilities, energies of the spectra or of the
+   !           parameters of the laws
+   !   File 6  yields, energies of the distributions (laws 1, 2, 5, 7)
+   !   File 12 multiplicities, File 13 photon production cross sections
+   !   File 15 probabilities, energies of the spectra
+   ! and the thresholds of the reactions from File 3 (thgr).  A
+   ! repeated energy (a step, or the switch of representation of File
+   ! 4) gives a node on each side.  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides endf routines and variables
+   use util ! provides repoz,error
+   ! externals
+   integer::ntape
+   ! internals
+   integer::nb,nw,mf,mt,lvt,ltt,lnu,ldg,nk,ik,ne,ie,lf,law,lo
+   integer::l1,l2,n2,nmu,imu,ipart
+   real(kr)::c2,e,el,qi
+   real(kr),dimension(:),allocatable::a
+   integer,parameter::nwa=200000
+   real(kr),parameter::zero=0
+   real(kr),parameter::small=1.e-9_kr
+
+   allocate(a(nwa))
+   thgr=0
+   call repoz(ntape)
+   call findf(matd,1,451,ntape)
+   do
+      call contio(ntape,0,0,a,nb,nw)
+      if (math.ne.matd) exit
+      if (mfh.eq.0) cycle
+      mf=mfh
+      mt=mth
+      if (mf.eq.1.and.(mt.eq.452.or.mt.eq.455.or.mt.eq.456)) then
+         ldg=l1h
+         lnu=l2h
+         if (mt.eq.455) then
+            if (ldg.eq.0) then
+               call listx(ntape,a,c2,l1,l2,n2)
+            else
+               call tab2io(ntape,0,0,a,nb,nw)
+               ne=nint(a(6))
+               do ie=1,ne
+                  call listx(ntape,a,c2,l1,l2,n2)
+                  call addce(c2,0)
+               enddo
+            endif
+         endif
+         if (lnu.eq.2) call tab1x(ntape,a,0,.true.,c2,l1,l2,n2)
+      else if (mf.eq.3) then
+         call tab1io(ntape,0,0,a,nb,nw)
+         qi=a(2)
+         if (mt.ge.1.and.mt.le.999.and.qi.lt.zero)&
+           thgr(mt)=-qi*(awr+1)/awr*(1-small)
+      else if (mf.eq.4) then
+         lvt=l1h
+         ltt=l2h
+         if (lvt.eq.1) then
+            call listx(ntape,a,c2,l1,l2,n2)
+         else
+            call contio(ntape,0,0,a,nb,nw)
+         endif
+         el=-1
+         do ipart=1,2
+            if (ipart.eq.1.and.ltt.ne.1.and.ltt.ne.3) cycle
+            if (ipart.eq.2.and.ltt.ne.2.and.ltt.ne.3) cycle
+            call tab2io(ntape,0,0,a,nb,nw)
+            ne=nint(a(6))
+            do ie=1,ne
+               if (ipart.eq.1) then
+                  call listx(ntape,a,e,l1,l2,n2)
+               else
+                  call tab1x(ntape,a,mt,.false.,e,l1,l2,n2)
+               endif
+               if (e.eq.el) call addce(eshade(e),mt)
+               call addce(e,mt)
+               el=e
+            enddo
+         enddo
+      else if (mf.eq.5.or.mf.eq.15) then
+         nk=n1h
+         do ik=1,nk
+            call tab1x(ntape,a,mt,.true.,c2,l1,lf,n2)
+            if (lf.eq.1) then
+               call tab2io(ntape,0,0,a,nb,nw)
+               ne=nint(a(6))
+               el=-1
+               do ie=1,ne
+                  call tab1x(ntape,a,mt,.false.,e,l1,l2,n2)
+                  if (e.eq.el) call addce(eshade(e),mt)
+                  call addce(e,mt)
+                  el=e
+               enddo
+            else if (lf.eq.5) then
+               call tab1x(ntape,a,mt,.true.,c2,l1,l2,n2)
+               call tab1x(ntape,a,mt,.false.,c2,l1,l2,n2)
+            else if (lf.eq.7.or.lf.eq.9.or.lf.eq.12) then
+               call tab1x(ntape,a,mt,.true.,c2,l1,l2,n2)
+            else if (lf.eq.11) then
+               call tab1x(ntape,a,mt,.true.,c2,l1,l2,n2)
+               call tab1x(ntape,a,mt,.true.,c2,l1,l2,n2)
+            else
+               call error('hstru','unknown law of File 5 or 15',' ')
+            endif
+         enddo
+      else if (mf.eq.6) then
+         nk=n1h
+         do ik=1,nk
+            call tab1x(ntape,a,mt,.true.,c2,l1,law,n2)
+            if (law.eq.1.or.law.eq.2.or.law.eq.5) then
+               call tab2io(ntape,0,0,a,nb,nw)
+               ne=nint(a(6))
+               el=-1
+               do ie=1,ne
+                  call listx(ntape,a,e,l1,l2,n2)
+                  if (e.eq.el) call addce(eshade(e),mt)
+                  call addce(e,mt)
+                  el=e
+               enddo
+            else if (law.eq.6) then
+               call contio(ntape,0,0,a,nb,nw)
+            else if (law.eq.7) then
+               call tab2io(ntape,0,0,a,nb,nw)
+               ne=nint(a(6))
+               el=-1
+               do ie=1,ne
+                  call tab2io(ntape,0,0,a,nb,nw)
+                  e=a(2)
+                  nmu=nint(a(6))
+                  if (e.eq.el) call addce(eshade(e),mt)
+                  call addce(e,mt)
+                  el=e
+                  do imu=1,nmu
+                     call tab1x(ntape,a,mt,.false.,c2,l1,l2,n2)
+                  enddo
+               enddo
+            endif
+         enddo
+      else if (mf.eq.12.or.mf.eq.13) then
+         lo=l1h
+         nk=n1h
+         if (mf.eq.13.or.lo.eq.1) then
+            if (nk.gt.1) call tab1x(ntape,a,mt,.true.,c2,l1,l2,n2)
+            do ik=1,nk
+               call tab1x(ntape,a,mt,.true.,c2,l1,l2,n2)
+            enddo
+         endif
+      endif
+      call tosend(ntape,0,0,a)
+   enddo
+   deallocate(a)
+   return
+   end subroutine hstru
+
+   subroutine hgrid(nsg,nou,itemp)
+   !-------------------------------------------------------------------
+   ! Copy the material written by hout on the scratch tape nsg to the
+   ! output tape with all its MF3 sections on the common grid: the
+   ! nodes that heatr added to the grid of the input tape (kgr>0) are
+   ! added to every section inside its range, with the lin-lin value
+   ! (the function is the same); the sections written by heatr have
+   ! them already.  The thermal sections (mt221-250) and the sections
+   ! that are not lin-lin are copied as they are.  The dictionary of
+   ! File 1 is corrected.  (DLA, IAEA, 23 Dec 2026)
+   ! The same for the sections of Files 10 and 13, which reconr writes
+   ! on its union grid too (one table per final state in File 10; the
+   ! total photon production in File 13): every table gets the nodes
+   ! added inside its range.  (DLA, IAEA, 23 Dec 2026)
+   ! The same for File 23, the fourth file that reconr writes on its
+   ! union grid (one table per section, as File 3).  (DLA, IAEA,
+   ! 25 Dec 2026)
+   ! Gas production sections (mt203-207) found on the tape are from a
+   ! gaspr run before heatr: at the nodes added they get the lin-lin
+   ! value, not the gas production; a message asks for gaspr after
+   ! heatr.  (DLA, IAEA, 25 Dec 2026)
+   !-------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use util ! provides repoz,error,mess
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nsg,nou,itemp
+   ! internals
+   integer::ngasf
+   integer::nb,nw,i,j,na,n3,npo,ncs,mt,nx,inow,nwd,idict,ia,mfi,mti
+   integer::ng,npa,ntb,k,nc1,mfs,n1013
+   integer,parameter::n3max=1200
+   integer::mt3(n3max),nc3(n3max),mf3s(n3max)
+   real(kr),dimension(:),allocatable::a,ea
+   integer,parameter::nwa=1000000
+
+   !--nodes added to the grid of the tape
+   allocate(ea(ngt+1))
+   na=0
+   do i=1,ngt
+      if (kgr(i).gt.0) then
+         na=na+1
+         ea(na)=egt(i)
+      endif
+   enddo
+   allocate(a(nwa))
+
+   !--first pass: size of the sections of Files 3, 10 and 13
+   call repoz(nsg)
+   n3=0
+   npa=0
+   n1013=0
+   ngasf=0
+   do
+      call contio(nsg,0,0,a,nb,nw)
+      if (math.le.0) exit
+      if (mfh.eq.0) cycle
+      if (mfh.eq.3.or.mfh.eq.23) then
+         mfs=mfh
+         mt=mth
+         ng=na
+         if (mfs.eq.3) then
+            if (mt.ge.221.and.mt.le.250) ng=0
+            if (mt.ge.203.and.mt.le.207) ngasf=ngasf+1
+            ! (an internal partial is not written by this run: a
+            ! section of the input tape with its number goes on the
+            ! common grid as the others; DLA, IAEA, 25 Dec 2026)
+            do i=2,npk
+               if (mtp(i).eq.mt.and..not.lhidp(mt)) ng=0
+            enddo
+         endif
+         call regr3(nsg,0,1,ea,ng,npo,ncs)
+         n3=n3+1
+         if (n3.gt.n3max) call error('hgrid',&
+           'too many sections in Files 3 and 23',' ')
+         mt3(n3)=mt
+         nc3(n3)=ncs
+         mf3s(n3)=mfs
+         if (mfs.eq.3.and.mt.eq.1) npa=npo
+      else if (mfh.eq.10.or.mfh.eq.13) then
+         ! tables of the section: ns final states (File 10); the
+         ! total and, if there are several, the nk photons (File 13)
+         mfs=mfh
+         mt=mth
+         ntb=n1h
+         if (mfs.eq.13.and.ntb.gt.1) ntb=ntb+1
+         ncs=1
+         do k=1,ntb
+            call regr3(nsg,0,-1,ea,na,npo,nc1)
+            ncs=ncs+nc1-1
+         enddo
+         call tosend(nsg,0,0,a)
+         n3=n3+1
+         if (n3.gt.n3max) call error('hgrid',&
+           'too many sections in Files 3, 10 and 13',' ')
+         mt3(n3)=mt
+         nc3(n3)=ncs
+         mf3s(n3)=mfs
+         n1013=n1013+1
+      else
+         call tosend(nsg,0,0,a)
+      endif
+   enddo
+
+   ! gas sections of a gaspr run before heatr (DLA, IAEA, 25 Dec 2026)
+   if (ngasf.gt.0.and.na.gt.0.and.itemp.eq.1) call mess('heatr',&
+     'mt203-207 on the input tape: lin-lin at the nodes added',&
+     'run gaspr after heatr to compute them on the common grid')
+
+   !--second pass: dictionary
+   call repoz(nsg)
+   call contio(nsg,0,0,a,nb,nw)
+   nx=n2h
+   inow=7
+   if (iverf.ge.5) then
+      call contio(nsg,0,0,a(inow),nb,nw)
+      inow=inow+6
+      if (iverf.eq.6) then
+         call contio(nsg,0,0,a(inow),nb,nw)
+         inow=inow+6
+      endif
+   endif
+   call hdatio(nsg,0,0,a(inow),nb,nw)
+   nwd=nint(a(inow+4))
+   if (iverf.ge.5) nx=nint(a(inow+5))
+   inow=inow+nw
+   do while (nb.ne.0)
+      if (inow+npage+50.gt.nwa) call error('hgrid',&
+        'storage exceeded',' ')
+      call moreio(nsg,0,0,a(inow),nb,nw)
+      inow=inow+nw
+   enddo
+   idict=inow
+   if (idict+6*nx+50.gt.nwa) call error('hgrid',&
+     'storage exceeded',' ')
+   nw=nx
+   call dictio(nsg,0,0,a(idict),nb,nw)
+   do i=1,nx
+      ia=idict+6*(i-1)
+      mfi=nint(a(ia+2))
+      mti=nint(a(ia+3))
+      if (mfi.eq.3.or.mfi.eq.10.or.mfi.eq.13.or.mfi.eq.23) then
+         do j=1,n3
+            if (mf3s(j).eq.mfi.and.mt3(j).eq.mti) a(ia+4)=nc3(j)
+         enddo
+      endif
+   enddo
+   mfh=1
+   mth=451
+   inow=1
+   call contio(0,nou,0,a(inow),nb,nw)
+   inow=inow+6
+   if (iverf.eq.6) then
+      call contio(0,nou,0,a(inow),nb,nw)
+      inow=inow+6
+   endif
+   if (iverf.gt.4) then
+      call contio(0,nou,0,a(inow),nb,nw)
+      inow=inow+6
+   endif
+   nw=6+nwd
+   call hdatio(0,nou,0,a(inow),nb,nw)
+   inow=inow+nw
+   do while (nb.ne.0)
+      call moreio(0,nou,0,a(inow),nb,nw)
+      inow=inow+nw
+   enddo
+   nw=nx
+   call dictio(0,nou,0,a(idict),nb,nw)
+   call tofend(nsg,nou,0,a)
+
+   !--second pass: the rest of the material
+   do
+      call contio(nsg,0,0,a,nb,nw)
+      if (math.le.0) then
+         call amend(nou,0)
+         exit
+      endif
+      if (mfh.eq.0) then
+         call afend(nou,0)
+         cycle
+      endif
+      call contio(0,nou,0,a,nb,nw)
+      if (mfh.eq.3.or.mfh.eq.23) then
+         mt=mth
+         ng=na
+         if (mfh.eq.3) then
+            if (mt.ge.221.and.mt.le.250) ng=0
+            ! (an internal partial is not written by this run: a
+            ! section of the input tape with its number goes on the
+            ! common grid as the others; DLA, IAEA, 25 Dec 2026)
+            do i=2,npk
+               if (mtp(i).eq.mt.and..not.lhidp(mt)) ng=0
+            enddo
+         endif
+         call regr3(nsg,nou,1,ea,ng,npo,ncs)
+      else if (mfh.eq.10.or.mfh.eq.13) then
+         mfs=mfh
+         ntb=n1h
+         if (mfs.eq.13.and.ntb.gt.1) ntb=ntb+1
+         do k=1,ntb
+            call regr3(nsg,nou,-1,ea,na,npo,nc1)
+         enddo
+         call tosend(nsg,nou,0,a)
+      else
+         call tosend(nsg,nou,0,a)
+      endif
+   enddo
+   write(nsyso,'(/&
+     &'' common grid: nodes added to the tape . '',i10/&
+     &''   points of the total cross section .. '',i10/&
+     &''   sections of files 10 and 13 ........ '',i10)') na,npa,n1013
+   deallocate(a)
+   deallocate(ea)
+   return
+   end subroutine hgrid
 
    subroutine fnadd(z,t,w)
    !-------------------------------------------------------------------
@@ -7494,17 +11590,21 @@ contains
    return
    end subroutine cvcmp
 
-   subroutine cvemit(bw,bz,bz2,bt2,ws,m,cz,ct,cw)
+   subroutine cvemit(bw,bz,bz2,bt2,ws,m,cz,ct,cw,be,ce)
    !-------------------------------------------------------------------
    ! Nodes of the bins of cvcmp and cvdam: for each bin
    ! with weight W>0, <pz>-sigma and <pz>+sigma with W/2 each (one
    ! node with W if sigma=0) and pt=sqrt(<pt**2>); weights divided by
    ! the total ws.
    ! (DLA, IAEA, Oct 2026)
+   ! be, ce (optional): weighted sum of the energy of the neutrons in
+   ! every bin; its mean is given to the nodes of the bin
+   ! (DLA, IAEA, 24 Dec 2026)
    !-------------------------------------------------------------------
    ! externals
    integer::m
    real(kr)::bw(*),bz(*),bz2(*),bt2(*),ws,cz(*),ct(*),cw(*)
+   real(kr),optional::be(*),ce(*)
    ! internals
    integer::k
    real(kr)::av,sg,tt
@@ -7520,19 +11620,143 @@ contains
          cz(m)=av-sg
          ct(m)=tt
          cw(m)=bw(k)/(2*ws)
+         if (present(be)) ce(m)=be(k)/bw(k)
          m=m+1
          cz(m)=av+sg
          ct(m)=tt
          cw(m)=bw(k)/(2*ws)
+         if (present(be)) ce(m)=be(k)/bw(k)
       else
          m=m+1
          cz(m)=av
          ct(m)=tt
          cw(m)=bw(k)/ws
+         if (present(be)) ce(m)=be(k)/bw(k)
       endif
    enddo
    return
    end subroutine cvemit
+
+   subroutine cpksum(n,sz,st,sw,se,m,cz,ct,cw,p0,ar,d,erm)
+   !-------------------------------------------------------------------
+   ! Last momentum of cvdam for the neutrons of a reaction that also
+   ! emits charged particles which the evaluation does not describe
+   ! (lcpk).  The n nodes of the neutrons already added (sz, st, sw;
+   ! se: their energy) and the m nodes of the last neutron (cz, ct,
+   ! cw) are added with relative azimuth at the cvnphi midpoints and
+   ! collected in bins of pz, pt and energy of the neutrons (cvnb x
+   ! cvnb x cvne).  Every bin gives two nodes, pz = <pz> -+ sigma with
+   ! pt = sqrt(<pt**2>) and its mean energy, at which the damage after
+   ! the charged particles is evaluated (cpkdam): emitter of mass ar
+   ! with er = |p0 z - sum p|**2/(2 ar) and the energy left
+   ! p0**2/2 + q - energy of the neutrons - er.  The energy left
+   ! decides what the charged particles take and is not fixed by the
+   ! momentum of the sum: with the mean energy of bins of momentum
+   ! alone the damage of Li-6 and Li-7 (n,2na), (n,3na) was 0.7 to
+   ! 1.7 % above a Monte Carlo of the same emission.
+   ! (DLA, IAEA, 24 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::n,m
+   real(kr)::sz(*),st(*),sw(*),se(*),cz(*),ct(*),cw(*),p0,ar,d,erm
+   ! internals
+   integer,parameter::nb3=cvnb*cvnb*cvne
+   integer::i,j,l,iz,it,ie,kb
+   real(kr)::bw(nb3),bz(nb3),bz2(nb3),bt2(nb3),be(nb3),cs(cvnphi)
+   real(kr)::zmin,zmax,tmax,emin,emax,dz,dt,de,x,y,a,b,ww,ej,ws
+   real(kr)::av,sg,tt,em,er,eb,w2
+   real(kr),parameter::zero=0
+   real(kr),parameter::pi=3.14159265358979323846e0_kr
+   d=0
+   erm=0
+   if (n.le.0.or.m.le.0.or.ar.le.zero) return
+   do l=1,cvnphi
+      cs(l)=cos((l-0.5e0_kr)*pi/cvnphi)
+   enddo
+   zmin=sz(1)
+   zmax=sz(1)
+   tmax=st(1)
+   emin=se(1)
+   emax=se(1)
+   do i=2,n
+      zmin=min(zmin,sz(i))
+      zmax=max(zmax,sz(i))
+      tmax=max(tmax,st(i))
+      emin=min(emin,se(i))
+      emax=max(emax,se(i))
+   enddo
+   a=cz(1)
+   b=cz(1)
+   y=ct(1)
+   x=(cz(1)**2+ct(1)**2)/2
+   ej=x
+   do j=2,m
+      a=min(a,cz(j))
+      b=max(b,cz(j))
+      y=max(y,ct(j))
+      x=min(x,(cz(j)**2+ct(j)**2)/2)
+      ej=max(ej,(cz(j)**2+ct(j)**2)/2)
+   enddo
+   zmin=zmin+a
+   zmax=zmax+b
+   tmax=tmax+y
+   emin=emin+x
+   emax=emax+ej
+   dz=zmax-zmin
+   dt=tmax
+   de=emax-emin
+   bw=0
+   bz=0
+   bz2=0
+   bt2=0
+   be=0
+   do i=1,n
+      do j=1,m
+         ww=sw(i)*cw(j)/cvnphi
+         x=sz(i)+cz(j)
+         ej=se(i)+(cz(j)**2+ct(j)**2)/2
+         iz=1
+         if (dz.gt.zero) iz=min(int(max(x-zmin,zero)/dz*cvnb),cvnb-1)+1
+         ie=1
+         if (de.gt.zero) ie=min(int(max(ej-emin,zero)/de*cvne),cvne-1)+1
+         a=st(i)**2+ct(j)**2
+         b=2*st(i)*ct(j)
+         do l=1,cvnphi
+            y=sqrt(max(a+b*cs(l),zero))
+            it=1
+            if (dt.gt.zero) it=min(int(y/dt*cvnb),cvnb-1)+1
+            kb=(((iz-1)*cvnb+it-1)*cvne)+ie
+            bw(kb)=bw(kb)+ww
+            bz(kb)=bz(kb)+ww*x
+            bz2(kb)=bz2(kb)+ww*x*x
+            bt2(kb)=bt2(kb)+ww*y*y
+            be(kb)=be(kb)+ww*ej
+         enddo
+      enddo
+   enddo
+   ws=0
+   do kb=1,nb3
+      ws=ws+bw(kb)
+   enddo
+   if (ws.le.zero) return
+   do kb=1,nb3
+      if (bw(kb).le.zero) cycle
+      av=bz(kb)/bw(kb)
+      sg=sqrt(max(bz2(kb)/bw(kb)-av*av,zero))
+      tt=max(bt2(kb)/bw(kb),zero)
+      em=be(kb)/bw(kb)
+      w2=bw(kb)/(2*ws)
+      do l=1,2
+         x=p0-av-sg
+         if (l.eq.2) x=p0-av+sg
+         er=(x*x+tt)/(2*ar)
+         eb=p0*p0/2+qcpk-em-er
+         d=d+w2*cpkdam(er,eb)
+         erm=erm+w2*er
+      enddo
+   enddo
+   return
+   end subroutine cpksum
 
    subroutine cvdam(nset,ns,io,cz,ct,cw,p0,zr,ar,zl,al,d,erm)
    !-------------------------------------------------------------------
@@ -7555,6 +11779,15 @@ contains
    ! momentum is integrated directly.  nset=1 gives the exact
    ! one-particle value of the nodes.
    ! (DLA, IAEA, Oct 2026)
+   ! lcpk (the particles are the neutrons of a reaction that also
+   ! emits charged particles which the evaluation does not describe;
+   ! zr, ar: the nucleus left by the neutrons): at every node the
+   ! damage after the emission of the charged particles, cpkdam(er,u),
+   ! u = p0**2/2 + q - energy of the neutrons - er.  For several
+   ! neutrons the momentum of their sum does not fix their energy: the
+   ! compressed sums carry the mean energy of their bins and the last
+   ! momentum is added in bins of momentum and energy (cpksum).
+   ! (DLA, IAEA, 24 Dec 2026)
    !-------------------------------------------------------------------
    ! externals
    integer::nset,ns(*),io(*)
@@ -7563,7 +11796,9 @@ contains
    integer::i,j,l,k,n,m,iz,it,kb
    real(kr)::sz(cvmx),st(cvmx),sw(cvmx),cs(cvnphi)
    real(kr)::bw(cvnb*cvnb),bz(cvnb*cvnb),bz2(cvnb*cvnb),bt2(cvnb*cvnb)
-   real(kr)::zmin,zmax,tmax,dz,dt,x,y,a,b,ww,er,dum,ws
+   real(kr)::zmin,zmax,tmax,dz,dt,x,y,a,b,ww,er,dum,ws,eb
+   integer::kend
+   real(kr)::se(cvmx),be(cvnb*cvnb),ej
    real(kr),parameter::zero=0
    real(kr),parameter::pi=3.14159265358979323846e0_kr
    d=0
@@ -7573,7 +11808,20 @@ contains
    if (nset.eq.1) then
       do i=io(1)+1,io(1)+ns(1)
          er=((p0-cz(i))**2+ct(i)**2)/(2*ar)
-         d=d+cw(i)*df(er,zr,ar,zl,al)
+         ! continuum mt91 whose residual breaks up (flag LR): the
+         ! fragments share e+qm-ep-er, ep energy of the neutron of
+         ! the node (DLA, IAEA, 18 Dec 2026)
+         if (lbkc) then
+            eb=p0*p0/2+qmbk-(cz(i)**2+ct(i)**2)/2-er
+            d=d+cw(i)*brkdam(er,eb,zl,al)
+         else if (lcpk) then
+            ! charged particles emitted after the neutron of the node
+            ! (DLA, IAEA, 24 Dec 2026)
+            eb=p0*p0/2+qcpk-(cz(i)**2+ct(i)**2)/2-er
+            d=d+cw(i)*cpkdam(er,eb)
+         else
+            d=d+cw(i)*df(er,zr,ar,zl,al)
+         endif
          erm=erm+cw(i)*er
       enddo
       return
@@ -7586,8 +11834,12 @@ contains
       sz(i)=cz(io(1)+i)
       st(i)=ct(io(1)+i)
       sw(i)=cw(io(1)+i)
+      se(i)=(sz(i)**2+st(i)**2)/2
    enddo
-   do k=2,nset-1
+   ! lcpk: the sums carry the energy of their neutrons (DLA, IAEA, 24 Dec 2026)
+   kend=nset-1
+   ej=0
+   do k=2,kend
       zmin=sz(1)
       zmax=sz(1)
       tmax=st(1)
@@ -7613,8 +11865,10 @@ contains
       bz=0
       bz2=0
       bt2=0
+      be=0
       do i=1,n
          do j=io(k)+1,io(k)+ns(k)
+            if (lcpk) ej=se(i)+(cz(j)**2+ct(j)**2)/2
             ww=sw(i)*cw(j)/cvnphi
             x=sz(i)+cz(j)
             iz=1
@@ -7630,6 +11884,7 @@ contains
                bz(kb)=bz(kb)+ww*x
                bz2(kb)=bz2(kb)+ww*x*x
                bt2(kb)=bt2(kb)+ww*y*y
+               if (lcpk) be(kb)=be(kb)+ww*ej
             enddo
          enddo
       enddo
@@ -7638,9 +11893,21 @@ contains
          ws=ws+bw(kb)
       enddo
       if (ws.le.zero) return
-      call cvemit(bw,bz,bz2,bt2,ws,m,sz,st,sw)
+      if (lcpk) then
+         call cvemit(bw,bz,bz2,bt2,ws,m,sz,st,sw,be,se)
+      else
+         call cvemit(bw,bz,bz2,bt2,ws,m,sz,st,sw)
+      endif
       n=m
    enddo
+   ! charged particles emitted after the neutrons: last momentum in
+   ! bins of momentum and energy (DLA, IAEA, 24 Dec 2026)
+   if (lcpk) then
+      k=nset
+      call cpksum(n,sz,st,sw,se,ns(k),cz(io(k)+1),ct(io(k)+1),&
+        cw(io(k)+1),p0,ar,d,erm)
+      return
+   endif
    k=nset
    do i=1,n
       do j=io(k)+1,io(k)+ns(k)
@@ -8181,6 +12448,223 @@ contains
       end function pzk
    end function anipz
 
+   subroutine ubtab6(a,b,w,intf,lang,u1,u2,k)
+   !-------------------------------------------------------------------
+   ! File 6 LAW=1: bring the tables a (lower incident energy) and b
+   ! (upper) to an incident energy between them, weight w of b.
+   ! Unit base in E' for every law but 1 (2-5 as 22-25; 11-15 too:
+   ! corresponding points do not keep the normalization of the
+   ! tables): the continuum points of each table are moved to the
+   ! interpolated range [E'min, E'max] and their values divided by
+   ! the scale; k=2, the caller weights the two results with 1-w and
+   ! w.  Law 1: the lower table, k=1.  The discrete lines are not
+   ! moved.  Where the lower table is a degenerate threshold table
+   ! (range below ubdeg times the range of the upper one) the two
+   ! tables are returned as they are, k=2.  (DLA, IAEA, 19 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::intf,lang,k
+   real(kr)::a(*),b(*),w
+   real(kr),dimension(:),allocatable::u1,u2
+   integer::nwa,nwb,nda,ndb,npa,npb,nca,ncb,i,j,ia,ib,m
+   real(kr)::a0,a1,b0,b1,x0,x1,sc
+   real(kr),parameter::zero=0
+   nwa=6+nint(a(5))
+   nwb=6+nint(b(5))
+   m=max(nwa,nwb)
+   if (allocated(u1)) then
+      if (size(u1).lt.m) deallocate(u1)
+   endif
+   if (.not.allocated(u1)) allocate(u1(m))
+   if (allocated(u2)) then
+      if (size(u2).lt.m) deallocate(u2)
+   endif
+   if (.not.allocated(u2)) allocate(u2(m))
+   u1(1:nwa)=a(1:nwa)
+   u2(1:nwb)=b(1:nwb)
+   k=2
+   nda=nint(a(3))
+   ndb=nint(b(3))
+   npa=nint(a(6))
+   npb=nint(b(6))
+   if (npa.le.0.or.npb.le.0) return
+   nca=nint(a(5))/npa
+   ncb=nint(b(5))/npb
+   if (intf.eq.1) then
+      k=1
+      return
+   endif
+   if (npa-nda.ge.2.and.npb-ndb.ge.2) then
+      if (a(7+nca*(npa-1))-a(7+nca*nda).lt.ubdeg*&
+        (b(7+ncb*(npb-1))-b(7+ncb*ndb))) return
+   endif
+   if (npa-nda.lt.2.or.npb-ndb.lt.2) return
+   ia=7+nca*nda
+   ib=7+ncb*ndb
+   a0=a(ia)
+   a1=a(7+nca*(npa-1))
+   b0=b(ib)
+   b1=b(7+ncb*(npb-1))
+   if (a1.le.a0.or.b1.le.b0) return
+   if ((a1-a0).lt.ubdeg*(b1-b0)) return
+   x0=a0+w*(b0-a0)
+   x1=a1+w*(b1-a1)
+   if (x1.le.x0) return
+   sc=(x1-x0)/(a1-a0)
+   do i=nda+1,npa
+      j=7+nca*(i-1)
+      u1(j)=x0+(a(j)-a0)*sc
+      u1(j+1)=a(j+1)/sc
+      if (lang.eq.1) u1(j+2:j+nca-1)=a(j+2:j+nca-1)/sc
+   enddo
+   sc=(x1-x0)/(b1-b0)
+   do i=ndb+1,npb
+      j=7+ncb*(i-1)
+      u2(j)=x0+(b(j)-b0)*sc
+      u2(j+1)=b(j+1)/sc
+      if (lang.eq.1) u2(j+2:j+ncb-1)=b(j+2:j+ncb-1)/sc
+   enddo
+   return
+   end subroutine ubtab6
+
+   integer function nw7tab(a)
+   !-------------------------------------------------------------------
+   ! Number of words of a File 6 LAW=7 table (TAB2 and its TAB1s).
+   ! (DLA, IAEA, 19 Dec 2026)
+   !-------------------------------------------------------------------
+   real(kr)::a(*)
+   integer::l,imu
+   l=7+2*nint(a(5))
+   do imu=1,nint(a(6))
+      l=l+6+2*nint(a(l+4))+2*nint(a(l+5))
+   enddo
+   nw7tab=l-1
+   return
+   end function nw7tab
+
+   subroutine ubtab7(a,b,w,intf,u1,u2,k)
+   !-------------------------------------------------------------------
+   ! File 6 LAW=7: bring the tables a (lower incident energy) and b
+   ! (upper) to an incident energy between them, weight w of b, as
+   ! ubtab6 does for LAW=1.  Unit base in E' with the range of the
+   ! whole table, [smallest first E', largest last E'] of its
+   ! cosines: all the cosine tables of a table are moved with the
+   ! same scale; k=2 (laws 11-15 too).  Law 1: the lower table, k=1.
+   ! Degenerate threshold table: the two tables as they are, k=2.
+   ! (DLA, IAEA, 19 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::intf,k
+   real(kr)::a(*),b(*),w
+   real(kr),dimension(:),allocatable::u1,u2
+   integer::nwa,nwb,m,l,imu,nr,np,i,ib
+   real(kr)::a0,a1,b0,b1,x0,x1,sc
+   nwa=nw7tab(a)
+   nwb=nw7tab(b)
+   m=max(nwa,nwb)
+   if (allocated(u1)) then
+      if (size(u1).lt.m) deallocate(u1)
+   endif
+   if (.not.allocated(u1)) allocate(u1(m))
+   if (allocated(u2)) then
+      if (size(u2).lt.m) deallocate(u2)
+   endif
+   if (.not.allocated(u2)) allocate(u2(m))
+   u1(1:nwa)=a(1:nwa)
+   u2(1:nwb)=b(1:nwb)
+   k=2
+   if (intf.eq.1) then
+      k=1
+      return
+   endif
+   !--range of each table, and same structure?
+   a0=huge(a0)
+   a1=-huge(a1)
+   l=7+2*nint(a(5))
+   do imu=1,nint(a(6))
+      nr=nint(a(l+4))
+      np=nint(a(l+5))
+      ib=l+5+2*nr
+      if (np.gt.0) then
+         a0=min(a0,a(ib+1))
+         a1=max(a1,a(ib+2*np-1))
+      endif
+      l=l+6+2*nr+2*np
+   enddo
+   b0=huge(b0)
+   b1=-huge(b1)
+   l=7+2*nint(b(5))
+   do imu=1,nint(b(6))
+      nr=nint(b(l+4))
+      np=nint(b(l+5))
+      ib=l+5+2*nr
+      if (np.gt.0) then
+         b0=min(b0,b(ib+1))
+         b1=max(b1,b(ib+2*np-1))
+      endif
+      l=l+6+2*nr+2*np
+   enddo
+   if (a1.gt.a0.and.b1.gt.b0.and.(a1-a0).lt.ubdeg*(b1-b0)) return
+   if (a1.le.a0.or.b1.le.b0) return
+   if ((a1-a0).lt.ubdeg*(b1-b0)) return
+   x0=a0+w*(b0-a0)
+   x1=a1+w*(b1-a1)
+   if (x1.le.x0) return
+   sc=(x1-x0)/(a1-a0)
+   l=7+2*nint(a(5))
+   do imu=1,nint(a(6))
+      nr=nint(a(l+4))
+      np=nint(a(l+5))
+      ib=l+5+2*nr
+      do i=1,np
+         u1(ib+2*i-1)=x0+(a(ib+2*i-1)-a0)*sc
+         u1(ib+2*i)=a(ib+2*i)/sc
+      enddo
+      l=l+6+2*nr+2*np
+   enddo
+   sc=(x1-x0)/(b1-b0)
+   l=7+2*nint(b(5))
+   do imu=1,nint(b(6))
+      nr=nint(b(l+4))
+      np=nint(b(l+5))
+      ib=l+5+2*nr
+      do i=1,np
+         u2(ib+2*i-1)=x0+(b(ib+2*i-1)-b0)*sc
+         u2(ib+2*i)=b(ib+2*i)/sc
+      enddo
+      l=l+6+2*nr+2*np
+   enddo
+   return
+   end subroutine ubtab7
+
+   subroutine ubtab5(a,x0,x1,u)
+   !-------------------------------------------------------------------
+   ! File 5 tabulated spectrum a (TAB1 record) moved to the range
+   ! [x0,x1] of E' (unit base); result u.  (DLA, IAEA, 19 Dec 2026)
+   !-------------------------------------------------------------------
+   real(kr)::a(*),x0,x1
+   real(kr),dimension(:),allocatable::u
+   integer::nr,np,ib,i,m
+   real(kr)::a0,a1,sc
+   nr=nint(a(5))
+   np=nint(a(6))
+   ib=6+2*nr
+   m=ib+2*np
+   if (allocated(u)) then
+      if (size(u).lt.m) deallocate(u)
+   endif
+   if (.not.allocated(u)) allocate(u(m))
+   u(1:m)=a(1:m)
+   if (np.lt.2) return
+   a0=a(ib+1)
+   a1=a(ib+2*np-1)
+   if (a1.le.a0.or.x1.le.x0) return
+   sc=(x1-x0)/(a1-a0)
+   do i=1,np
+      u(ib+2*i-1)=x0+(a(ib+2*i-1)-a0)*sc
+      u(ib+2*i)=a(ib+2*i)/sc
+   enddo
+   return
+   end subroutine ubtab5
+
    subroutine sixbar(e,ebar,yld,dame,nin,c,ncmax,nscr,b,nbmax,&
      n2,j6,irec,jrec,iflag)
    !-------------------------------------------------------------------
@@ -8203,6 +12687,22 @@ contains
    real(kr)::disc102,zp,zt,ap,at,ztt,pe,eihi,f,d,s,enext
    real(kr)::elo,ehi,flo,fhi,dlo,dhi
    real(kr)::yph,en102
+   ! two-body reactions (law 2) at every incident energy
+   ! (DLA, IAEA, 18 Dec 2026)
+   integer::nw6
+   real(kr)::w6,s2,d2
+   real(kr),dimension(:),allocatable,save::c6lo
+   real(kr),dimension(:),allocatable,save::c6u1,c6u2
+   integer,save::int6f
+   ! nodes of the current table interval (DLA, IAEA, 19 Dec 2026)
+   integer,parameter::nnu6mx=129
+   integer,parameter::ndir6=2
+   integer,parameter::npas6=6
+   real(kr),parameter::tol6=5.e-4_kr
+   real(kr),parameter::flr6=1.e-6_kr
+   integer,save::nnu6=0,nru6=0
+   logical,save::oku6(nnu6mx)
+   real(kr),save::enu6(nnu6mx),snu6(nnu6mx),dnu6(nnu6mx)
    character(60)::strng
    real(kr),parameter::small=1.e-10_kr
    real(kr),parameter::emax=1.e10_kr
@@ -8214,6 +12714,19 @@ contains
    ! remain unread (energy grid of the pendf tape ends below the last
    ! incident energy of the subsection) (DLA, IAEA, 6 Oct 2026)
    logical,save::done6=.true.
+   ! flo, dlo and fhi, dhi computed (DLA, IAEA, 23 Dec 2026)
+   logical,save::llv6=.true.,lhv6=.true.
+   ! tables that do not cover the range of the reaction: yield used
+   ! outside its table (lyx6), first table compressed to the threshold
+   ! below it (lsx6, from esx6; cfx6 the first table, cex6 its copy
+   ! with zero secondary energies) (DLA, IAEA, 23 Dec 2026)
+   logical,save::lyx6=.false.,lys6=.false.,lsx6=.false.
+   logical,save::lms6(3)=.false.
+   integer::ly1,lyn,nwx,lx,imx,nrx,npx,ncx,ix
+   real(kr),save::esx6=0
+   real(kr),dimension(:),allocatable,save::cex6,cfx6
+   real(kr),parameter::scx6=1.e-9_kr
+   real(kr),parameter::tlx6=1.e-5_kr
 
    !--initialize for this subsection when e=0.
    if (e.gt.zero) go to 300
@@ -8281,6 +12794,18 @@ contains
    zap=c1h
    awp=c2h
    law=l2h
+   ! a product of an exclusive reaction (not mt5, not fission) exists
+   ! over the whole range of the reaction (DLA, IAEA, 23 Dec 2026)
+   lyx6=mth.ne.5.and.mth.ne.38.and.(mth.lt.18.or.mth.gt.21)
+   lys6=.false.
+   lsx6=.false.
+   lms6=.false.
+   if (lyx6.and.irec.eq.0) then
+      ly1=7+2*nint(c(5))
+      lyn=ly1+2*nint(c(6))-2
+      if (e0mk.gt.zero.and.c(ly1+1).ne.zero.and.&
+        c(ly1).gt.e0mk*(1+tlx6).and.c(lyn).ge.c(ly1)) lys6=.true.
+   endif
 
    !--error for awp=0. for non photons
    if (zap.ne.0.and.awp.eq.0) then
@@ -8338,6 +12863,21 @@ contains
        zp=zt
    endif
    dame=df(e,zp,ap,zt,at)
+   ! two-body recoil (given with law 4 or generated) of a reaction
+   ! whose residual breaks up (flag LR of File 3), e.g. the Be-8 of
+   ! B-10(n,t0), LR=29 or 22: damage of the fragments (getsix), as
+   ! disbar does for the levels of File 4; they share QM-QI.  The
+   ! code took the damage of the unbroken residual (same in the LANL
+   ! code).  The mean recoil energy (heating) is not changed.
+   ! (DLA, IAEA, 19 Dec 2026)
+   lbk6=.false.
+   if (idame.gt.0.and.irec.gt.0.and.mth.ne.102.and.&
+     (law.eq.2.or.law.eq.3)) then
+      call brkset(lrbk,mth,zp,ap)
+      lbk6=nbk.gt.0
+      ebk6=qmbk-qibk
+      if (ebk6.lt.zero) ebk6=0
+   endif
    if (disc102.gt.zero) go to 295
    if (law.ne.3.and.law.ne.6) then
       call tab2io(nin,0,0,c(l),nb,nw)
@@ -8346,11 +12886,14 @@ contains
       ne=n2h
       nnt=l+6
       intl=nint(c(nnt+1))
+      int6f=intl
       intl=2
       l=l+nw
    endif
    nne=0
    iraw=l
+   jmk6=j6
+   if (irec.gt.0) jmk6=irec
    if (law.eq.3) go to 230
    if (law.eq.6) go to 240
    if (law.eq.7) go to 250
@@ -8363,6 +12906,7 @@ contains
       l=l+nw
    enddo
    nne=nne+1
+   call mrkenr(jmk6,c(iraw+1))
    elo=c(iraw+1)
    ehi=0
    dhi=0
@@ -8400,6 +12944,7 @@ contains
       enddo
    enddo
    nne=nne+1
+   call mrkenr(jmk6,c(iraw+1))
    elo=c(iraw+1)
    ehi=0
    dhi=0
@@ -8408,12 +12953,61 @@ contains
    !--compute low values of ebar and dame
   290 continue
    done6=(nne.ge.ne)
+   ! the yield table starts above the threshold and so does the first
+   ! spectrum table (laws 1 and 7, no discrete lines): keep it and a
+   ! copy with zero secondary energies, the threshold table that the
+   ! evaluation does not give (DLA, IAEA, 23 Dec 2026)
+   if (lys6.and.irec.eq.0.and.mth.ne.102.and.(law.eq.1.or.law.eq.7)) then
+      if (elo.gt.e0mk*(1+tlx6)) then
+         if (law.eq.1) then
+            nwx=6+nint(c(iraw+4))
+         else
+            nwx=nw7tab(c(iraw))
+         endif
+         if (allocated(cex6)) deallocate(cex6)
+         if (allocated(cfx6)) deallocate(cfx6)
+         allocate(cex6(nwx))
+         allocate(cfx6(nwx))
+         cfx6(1:nwx)=c(iraw:iraw+nwx-1)
+         cex6(1:nwx)=c(iraw:iraw+nwx-1)
+         lsx6=.true.
+         if (law.eq.1) then
+            npx=nint(cex6(6))
+            if (nint(cex6(3)).gt.0.or.npx.lt.2) then
+               lsx6=.false.
+            else
+               ncx=nint(cex6(5))/npx
+               do ix=1,npx
+                  lx=7+ncx*(ix-1)
+                  cex6(lx)=cex6(lx)*scx6
+                  cex6(lx+1)=cex6(lx+1)/scx6
+                  if (lang.eq.1.and.ncx.gt.2)&
+                    cex6(lx+2:lx+ncx-1)=cex6(lx+2:lx+ncx-1)/scx6
+               enddo
+            endif
+         else
+            lx=7+2*nint(cex6(5))
+            do imx=1,nint(cex6(6))
+               nrx=nint(cex6(lx+4))
+               npx=nint(cex6(lx+5))
+               do ix=1,npx
+                  cex6(lx+6+2*nrx+2*(ix-1))=cex6(lx+6+2*nrx+2*(ix-1))*scx6
+                  cex6(lx+7+2*nrx+2*(ix-1))=cex6(lx+7+2*nrx+2*(ix-1))/scx6
+               enddo
+               lx=lx+6+2*nrx+2*npx
+            enddo
+         endif
+         esx6=e0mk
+      endif
+   endif
    if (mth.ne.102.or.irec.eq.0) then
       call getsix(elo,flo,dlo,c(iraw),law,lang,lep,irec)
    else
       ztt=int(zat/1000)
-      call tabsq6(flo,dlo,c(iraw),law,ztt,awrt,elo,c(1))
+      call tabsq6(flo,dlo,c(iraw),law,lep,ztt,awrt,elo,c(1))
    endif
+   llv6=.true.
+   lhv6=.true.
    ! subsection with only one incident energy (NE=1); the
    ! LANL code read the next record as a second table.  The single
    ! table is used at all incident energies. (DLA, IAEA, Oct 2026)
@@ -8453,6 +13047,27 @@ contains
    ip=2
    ir=1
    call terpa(pe,e,eihi,idisc,c(1),ip,ir)
+   ! yield table that starts above or ends below the energy, with a
+   ! yield different from zero there: that yield is used (the code
+   ! took zero, as the LANL code; e.g. the alphas of FENDL-3.2d Be-9
+   ! mt16, table from 2.01 MeV, threshold 1.7488 MeV)
+   ! (DLA, IAEA, 23 Dec 2026)
+   if (lyx6.and.irec.eq.0.and.xsnow.gt.zero) then
+      ly1=7+2*nint(c(5))
+      lyn=ly1+2*nint(c(6))-2
+      ! only tables with increasing energies
+      if (c(lyn).lt.c(ly1)) then
+         continue
+      else if (e.lt.c(ly1)*(1-tlx6).and.c(ly1+1).ne.zero) then
+         pe=c(ly1+1)
+         if (.not.lms6(1)) call yxmes(1,c(ly1),lys6)
+         lms6(1)=.true.
+      else if (e.gt.c(lyn)*(1+tlx6).and.c(lyn+1).ne.zero) then
+         pe=c(lyn+1)
+         if (.not.lms6(2)) call yxmes(2,c(lyn),.false.)
+         lms6(2)=.true.
+      endif
+   endif
 
    !--recoil treatment
    if (irec.gt.0) pe=1
@@ -8469,11 +13084,24 @@ contains
    elo=ehi
    flo=fhi
    dlo=dhi
+   llv6=lhv6
 
    !--read in new data for high energy
    !--laws 1, 2, and 5.
   310 continue
+   nnu6=0
+   nru6=0
    if (law.eq.1.or.law.eq.2.or.law.eq.5) then
+      ! law 2: keep the angular table that becomes the lower one
+      ! (DLA, IAEA, 18 Dec 2026)
+      if (law.eq.2.or.law.eq.1) then
+         nw6=6+nint(c(iraw+4))
+         if (allocated(c6lo)) then
+            if (size(c6lo).lt.nw6) deallocate(c6lo)
+         endif
+         if (.not.allocated(c6lo)) allocate(c6lo(nw6))
+         c6lo(1:nw6)=c(iraw:iraw+nw6-1)
+      endif
       l=iraw
       call listio(nin,0,0,c(l),nb,nw)
       l=l+nw
@@ -8482,6 +13110,7 @@ contains
          l=l+nw
       enddo
       nne=nne+1
+      call mrkenr(jmk6,c(iraw+1))
       ehi=c(iraw+1)
 
    !--law 6.
@@ -8491,6 +13120,14 @@ contains
 
    !--law 7.
    else if (law.eq.7) then
+      if (nne.ge.1) then
+         nw6=nw7tab(c(iraw))
+         if (allocated(c6lo)) then
+            if (size(c6lo).lt.nw6) deallocate(c6lo)
+         endif
+         if (.not.allocated(c6lo)) allocate(c6lo(nw6))
+         c6lo(1:nw6)=c(iraw:iraw+nw6-1)
+      endif
       l=iraw
       call tab2io(nin,0,0,c(l),nb,nw)
       nmu=n2h
@@ -8503,17 +13140,29 @@ contains
             l=l+nw
          enddo
       enddo
+      call mrkenr(jmk6,c(iraw+1))
       ehi=c(iraw+1)
       nne=nne+1
    endif
    done6=(nne.ge.ne)
 
    !--compute high values of ebar and dame
+   ! laws 1, 2 and 7: when an energy of the grid falls in an interval
+   ! next to this table (label 420); the table is in c(iraw) and then
+   ! in c6lo.  With a grid of few nodes (second pass of the common
+   ! grid) every table below the node was evaluated for nothing.
+   ! (DLA, IAEA, 23 Dec 2026)
    if (mth.ne.102.or.irec.eq.0) then
-      call getsix(ehi,fhi,dhi,c(iraw),law,lang,lep,irec)
+      if (law.eq.1.or.law.eq.2.or.law.eq.7) then
+         lhv6=.false.
+      else
+         call getsix(ehi,fhi,dhi,c(iraw),law,lang,lep,irec)
+         lhv6=.true.
+      endif
    else
       ztt=int(zat/1000)
-      call tabsq6(fhi,dhi,c(iraw),law,ztt,awrt,ehi,c(1))
+      call tabsq6(fhi,dhi,c(iraw),law,lep,ztt,awrt,ehi,c(1))
+      lhv6=.true.
    endif
    go to 305
 
@@ -8530,6 +13179,16 @@ contains
    !--yes. interpolate for results
   420 continue
    if (nne.eq.1.and.ne.gt.1) go to 450
+   ! values of the two tables of the interval, if not yet computed
+   ! (DLA, IAEA, 23 Dec 2026)
+   if (.not.lhv6) then
+      call getsix(ehi,fhi,dhi,c(iraw),law,lang,lep,irec)
+      lhv6=.true.
+   endif
+   if (.not.llv6) then
+      call getsix(elo,flo,dlo,c6lo,law,lang,lep,irec)
+      llv6=.true.
+   endif
    ! below the first incident energy of the subsection the
    ! values of the first table are used (the LANL code extrapolated
    ! linearly, with possible negative values) (DLA, IAEA, Oct 2026)
@@ -8537,19 +13196,68 @@ contains
       s=flo
    else
       call terp1(elo,flo,ehi,fhi,e,s,intl)
-   endif
-   ebar=s
-   yld=pe
-   if ((mth.ge.18.and.mth.le.21).or.mth.eq.38) then
-      matd=math
-      mf1=1
-      mt1=452
-      call hgtyld(e,enext,idis,yld,matd,mf1,mt1,nscr,b,nbmax)
+      ebl6=s
    endif
    if (e.lt.elo) then
       d=dlo
    else
       call terp1(elo,dlo,ehi,dhi,e,d,intl)
+   endif
+   ! below the first table of a product whose tables start above the
+   ! threshold: the first table and its copy at the threshold, as in
+   ! the interval above a threshold placeholder (DLA, IAEA, 23 Dec 2026)
+   if (lsx6.and.e.lt.elo.and.nne.le.2) call yx6ex(e,s,d)
+   ! two-body reactions (law 2): the mean energy and the damage
+   ! are computed at every incident energy with the kinematics of
+   ! that energy; the angular distribution is the lin-lin
+   ! interpolation of the tables below and above, so the two results
+   ! are weighted.  The code interpolated lin-lin the mean energy and
+   ! the damage computed at the table energies: too low between them
+   ! (damage of tables with few energies), and zero in the first
+   ! interval where the first table energy is rounded below the
+   ! threshold.  Not for the capture recoil (tabsq6 above).
+   ! (DLA, IAEA, 18 Dec 2026)
+   if (law.eq.2.and.awp.gt.zero.and.&
+     .not.(mth.eq.102.and.irec.gt.0)) then
+      if (ne.eq.1) then
+         call getsix(e,s,d,c(iraw),law,lang,lep,irec)
+      else if (allocated(c6lo)) then
+         call getsix(e,s,d,c6lo,law,lang,lep,irec)
+         if (e.gt.elo.and.ehi.gt.elo) then
+            call getsix(e,s2,d2,c(iraw),law,lang,lep,irec)
+            w6=(e-elo)/(ehi-elo)
+            if (w6.gt.1) w6=1
+            s=s+w6*(s2-s)
+            d=d+w6*(d2-d)
+         endif
+      endif
+   endif
+   ! laws 1 and 7: unit base between the incident energies of the
+   ! table, at nodes of each table interval (the code interpolated
+   ! the mean energy and the damage of the tables lin-lin, as LANL)
+   ! (DLA, IAEA, 19 Dec 2026)
+   if ((law.eq.1.or.law.eq.7).and.ne.gt.1.and.allocated(c6lo).and.&
+     .not.(mth.eq.102.and.irec.gt.0).and.nne.gt.1) then
+      if (e.gt.elo.and.ehi.gt.elo.and.e.lt.ehi.and.xsnow.gt.zero) then
+         nru6=nru6+1
+         if (nnu6.eq.0.and.nru6.gt.ndir6) call ub6nod
+         if (nnu6.eq.0) then
+            call ub6ex(e,s,d)
+         else
+            call ub6int(e,s,d)
+         endif
+      endif
+   endif
+   ebar=s
+   yld=pe
+   ! yield of the product (yld is nu-bar for fission)
+   ! (DLA, IAEA, 17 Dec 2026)
+   yp6=pe
+   if ((mth.ge.18.and.mth.le.21).or.mth.eq.38) then
+      matd=math
+      mf1=1
+      mt1=452
+      call hgtyld(e,enext,idis,yld,matd,mf1,mt1,nscr,b,nbmax)
    endif
    if (mth.eq.102.and.irec.gt.0) then
       ! capture recoil from the photon momentum (File 6):
@@ -8560,6 +13268,9 @@ contains
       ip=2
       ir=1
       call terpa(yph,e,enext,idisc,c(1),ip,ir)
+      ly1=7+2*nint(c(5))
+      lyn=ly1+2*nint(c(6))-2
+      if (c(lyn).ge.c(ly1).and.e.gt.c(lyn)*(1+tlx6)) yph=c(lyn+1)
       en102=e/(awr+1)
       if (yph.le.ysing) then
          d=df(en102+s,zt,awr+1,zt,awr)
@@ -8583,8 +13294,440 @@ contains
   450 continue
    ebar=0
    dame=0
+   ! above the last table of a product of an exclusive reaction with
+   ! a yield different from zero: the last table is used, with a
+   ! message (the code returned zero, as the LANL code; e.g. JEFF-4.0
+   ! Th-229 mt102 photons, tables to 20 MeV, reaction to 200 MeV)
+   ! (DLA, IAEA, 23 Dec 2026)
+   if (lyx6.and.irec.eq.0.and.nne.eq.ne.and.ne.gt.1.and.e.gt.ehi.and.&
+     pe.ne.zero.and.xsnow.gt.zero.and.law.ne.3.and.law.ne.6) then
+      if (.not.lms6(3)) call yxmes(3,ehi,.false.)
+      lms6(3)=.true.
+      if (law.ne.7) c(iraw+1)=e
+      call getsix(e,f,d,c(iraw),law,lang,lep,irec)
+      ebar=f
+      yld=pe
+      yp6=pe
+      dame=pe*d
+   endif
+   ! capture above the last table of its photons: the recoil (kick of
+   ! the neutron at the incident energy + photon kicks) with the last
+   ! yield and the last table, as the photons themselves and as groupr
+   ! and acer use them there, with a message.  The code gave no recoil
+   ! (heating and damage of capture zero), as the LANL code; JEFF-4.0
+   ! Th-227 to Th-233: tables to 20 MeV, capture to 30 MeV.
+   ! (DLA, IAEA, 23 Dec 2026)
+   if (lyx6.and.mth.eq.102.and.irec.gt.0.and.nne.eq.ne.and.ne.gt.1.and.&
+     e.gt.ehi.and.xsnow.gt.zero.and.law.eq.1) then
+      ip=2
+      ir=1
+      call terpa(yph,e,enext,idisc,c(1),ip,ir)
+      ly1=7+2*nint(c(5))
+      lyn=ly1+2*nint(c(6))-2
+      if (c(lyn).ge.c(ly1).and.e.gt.c(lyn)*(1+tlx6)) yph=c(lyn+1)
+      if (yph.ne.zero) then
+         if (.not.lms6(3)) then
+            write(strng,'(''mt102: photon tables to'',1p,e11.4,'' ev'')')&
+              ehi
+            call mess('sixbar',strng,&
+              'capture recoil with the last yield and table above it')
+         endif
+         lms6(3)=.true.
+         ztt=int(zat/1000)
+         call tabsq6(s,d,c(iraw),law,lep,ztt,awrt,e,c(1))
+         en102=e/(awr+1)
+         if (yph.le.ysing) then
+            d=df(en102+s,zt,awr+1,zt,awr)
+         else
+            d=df(en102,zt,awr+1,zt,awr)+d
+         endif
+         ebar=en102+s
+         yld=pe
+         yp6=pe
+         dame=pe*d
+      endif
+   endif
    return
+
+   contains
+
+      subroutine yx6ex(ex,sx,dx)
+      !----------------------------------------------------------------
+      ! Mean energy and damage at the incident energy ex below the
+      ! first table of a product whose tables start above the
+      ! threshold esx6: the first table (cfx6) and its copy with zero
+      ! secondary energies (cex6), weighted as ub6ex does above a
+      ! threshold placeholder.  (DLA, IAEA, 23 Dec 2026)
+      !----------------------------------------------------------------
+      real(kr)::ex,sx,dx
+      real(kr)::wx,sx2,dx2
+      wx=0
+      if (elo.gt.esx6) wx=(ex-esx6)/(elo-esx6)
+      if (wx.lt.zero) wx=0
+      if (wx.gt.1) wx=1
+      if (law.ne.7) then
+         cex6(2)=ex
+         cfx6(2)=ex
+      endif
+      call getsix(ex,sx,dx,cex6,law,lang,lep,irec)
+      call getsix(ex,sx2,dx2,cfx6,law,lang,lep,irec)
+      sx=sx+wx*(sx2-sx)
+      dx=dx+wx*(dx2-dx)
+      return
+      end subroutine yx6ex
+
+      subroutine yxmes(k,ex,lcmp)
+      !----------------------------------------------------------------
+      ! Message for a product whose tables do not cover the range of
+      ! the reaction: k=1 yield table starts above, 2 ends below, 3
+      ! spectrum tables end below.  (DLA, IAEA, 23 Dec 2026)
+      !----------------------------------------------------------------
+      integer::k
+      real(kr)::ex
+      logical::lcmp
+      character(60)::s1,s2
+      if (k.eq.1) then
+         write(s1,'(''mt'',i3,'' product'',i6,'': yield table from'',&
+           &1p,e11.4,'' ev'')') mth,nint(zap),ex
+         s2='first yield used below it'
+         if (lcmp) s2='first yield used below it, spectra from the threshold'
+      else if (k.eq.2) then
+         write(s1,'(''mt'',i3,'' product'',i6,'': yield table to'',&
+           &1p,e11.4,'' ev'')') mth,nint(zap),ex
+         s2='last yield used above it'
+      else
+         write(s1,'(''mt'',i3,'' product'',i6,'': spectra to'',&
+           &1p,e11.4,'' ev'')') mth,nint(zap),ex
+         s2='last table used above it'
+      endif
+      call mess('sixbar',s1,s2)
+      return
+      end subroutine yxmes
+
+      subroutine ub6ex(ex,sx,dx)
+      !----------------------------------------------------------------
+      ! Mean energy and damage at the incident energy ex inside the
+      ! current table interval: the two tables brought to ex (ubtab6).
+      ! (DLA, IAEA, 19 Dec 2026)
+      !----------------------------------------------------------------
+      real(kr)::ex,sx,dx
+      integer::kx
+      real(kr)::wx,sx2,dx2
+      wx=(ex-elo)/(ehi-elo)
+      ! laws 3 and 5 (13, 15, 23, 25): logarithmic in the incident energy
+      if ((mod(int6f,10).eq.3.or.mod(int6f,10).eq.5).and.elo.gt.zero)&
+        wx=log(ex/elo)/log(ehi/elo)
+      if (law.eq.7) then
+         call ubtab7(c6lo,c(iraw),wx,int6f,c6u1,c6u2,kx)
+      else
+         call ubtab6(c6lo,c(iraw),wx,int6f,lang,c6u1,c6u2,kx)
+         ! the Kalbach slope a (lang=2) at the incident energy ex: h6ddx
+         ! and h6dis take the energy from c(2), which was that of each
+         ! table; ENDF-102 6.2.3.2 a=a(Ea,Eb,cm), only f0 and r are
+         ! tabulated (DLA, IAEA, 22 Dec 2026)
+         c6u1(2)=ex
+         if (kx.eq.2) c6u2(2)=ex
+      endif
+      call getsix(ex,sx,dx,c6u1,law,lang,lep,irec)
+      if (kx.eq.2) then
+         call getsix(ex,sx2,dx2,c6u2,law,lang,lep,irec)
+         sx=sx+wx*(sx2-sx)
+         dx=dx+wx*(dx2-dx)
+      endif
+      return
+      end subroutine ub6ex
+
+      subroutine ub6par(i,ex,sx,dx)
+      !----------------------------------------------------------------
+      ! Parabola through the nodes i, i+1, i+2 at ex.
+      !----------------------------------------------------------------
+      integer::i
+      real(kr)::ex,sx,dx
+      real(kr)::x1,x2,x3,l1,l2,l3
+      x1=enu6(i)
+      x2=enu6(i+1)
+      x3=enu6(i+2)
+      l1=(ex-x2)*(ex-x3)/((x1-x2)*(x1-x3))
+      l2=(ex-x1)*(ex-x3)/((x2-x1)*(x2-x3))
+      l3=(ex-x1)*(ex-x2)/((x3-x1)*(x3-x2))
+      sx=l1*snu6(i)+l2*snu6(i+1)+l3*snu6(i+2)
+      dx=l1*dnu6(i)+l2*dnu6(i+1)+l3*dnu6(i+2)
+      return
+      end subroutine ub6par
+
+      subroutine ub6nod
+      !----------------------------------------------------------------
+      ! Nodes of the current table interval: the two table energies
+      ! (values of the tables themselves), the midpoint and, in every
+      ! segment of three nodes not yet converged, its two intermediate
+      ! points; a segment is converged when its parabola reproduces
+      ! the values computed at the two intermediate points within
+      ! tol6 (mean energy and damage).  At most npas6 refinements.
+      ! (DLA, IAEA, 19 Dec 2026)
+      !----------------------------------------------------------------
+      integer::i,n2,ipas,nbad
+      logical::cv
+      real(kr)::eq1,sq1,dq1,eq3,sq3,dq3,sp,dp,sfl,dfl
+      real(kr)::e2(nnu6mx),s2n(nnu6mx),d2n(nnu6mx)
+      logical::o2(nnu6mx)
+      enu6(1)=elo
+      snu6(1)=flo
+      dnu6(1)=dlo
+      enu6(3)=ehi
+      snu6(3)=fhi
+      dnu6(3)=dhi
+      enu6(2)=(elo+ehi)/2
+      call ub6ex(enu6(2),snu6(2),dnu6(2))
+      nnu6=3
+      oku6(1)=.false.
+      sfl=flr6*max(abs(flo),abs(fhi),abs(snu6(2)))
+      dfl=flr6*max(abs(dlo),abs(dhi),abs(dnu6(2)))
+      do ipas=1,npas6
+         nbad=0
+         do i=1,nnu6-2,2
+            if (.not.oku6(i)) nbad=nbad+1
+         enddo
+         if (nbad.eq.0) exit
+         if (nnu6+2*nbad.gt.nnu6mx) exit
+         n2=0
+         do i=1,nnu6-2,2
+            if (oku6(i)) then
+               e2(n2+1:n2+2)=enu6(i:i+1)
+               s2n(n2+1:n2+2)=snu6(i:i+1)
+               d2n(n2+1:n2+2)=dnu6(i:i+1)
+               o2(n2+1)=.true.
+               n2=n2+2
+            else
+               eq1=(enu6(i)+enu6(i+1))/2
+               call ub6ex(eq1,sq1,dq1)
+               call ub6par(i,eq1,sp,dp)
+               cv=abs(sq1-sp).le.tol6*abs(sq1)+sfl.and.&
+                 abs(dq1-dp).le.tol6*abs(dq1)+dfl
+               eq3=(enu6(i+1)+enu6(i+2))/2
+               call ub6ex(eq3,sq3,dq3)
+               call ub6par(i,eq3,sp,dp)
+               cv=cv.and.abs(sq3-sp).le.tol6*abs(sq3)+sfl.and.&
+                 abs(dq3-dp).le.tol6*abs(dq3)+dfl
+               e2(n2+1)=enu6(i)
+               s2n(n2+1)=snu6(i)
+               d2n(n2+1)=dnu6(i)
+               e2(n2+2)=eq1
+               s2n(n2+2)=sq1
+               d2n(n2+2)=dq1
+               e2(n2+3)=enu6(i+1)
+               s2n(n2+3)=snu6(i+1)
+               d2n(n2+3)=dnu6(i+1)
+               e2(n2+4)=eq3
+               s2n(n2+4)=sq3
+               d2n(n2+4)=dq3
+               o2(n2+1)=cv
+               o2(n2+3)=cv
+               n2=n2+4
+            endif
+         enddo
+         n2=n2+1
+         e2(n2)=enu6(nnu6)
+         s2n(n2)=snu6(nnu6)
+         d2n(n2)=dnu6(nnu6)
+         nnu6=n2
+         enu6(1:n2)=e2(1:n2)
+         snu6(1:n2)=s2n(1:n2)
+         dnu6(1:n2)=d2n(1:n2)
+         oku6(1:n2)=o2(1:n2)
+      enddo
+      return
+      end subroutine ub6nod
+
+      subroutine ub6int(ex,sx,dx)
+      !----------------------------------------------------------------
+      ! Value at ex from the nodes: parabola of its segment, or the
+      ! straight line between the two nearest nodes where the segment
+      ! did not converge.  (DLA, IAEA, 19 Dec 2026)
+      !----------------------------------------------------------------
+      real(kr)::ex,sx,dx
+      integer::i,j
+      real(kr)::t
+      i=1
+      do while (i.lt.nnu6-2.and.ex.gt.enu6(i+2))
+         i=i+2
+      enddo
+      if (oku6(i)) then
+         call ub6par(i,ex,sx,dx)
+      else
+         j=i
+         if (ex.gt.enu6(i+1)) j=i+1
+         t=(ex-enu6(j))/(enu6(j+1)-enu6(j))
+         sx=snu6(j)+t*(snu6(j+1)-snu6(j))
+         dx=dnu6(j)+t*(dnu6(j+1)-dnu6(j))
+      endif
+      return
+      end subroutine ub6int
+
    end subroutine sixbar
+
+   subroutine mrkenr(j,e)
+   !-------------------------------------------------------------------
+   ! Incident energy of a table of the subsection j of File 6: that of
+   ! the threshold for the placeholders in the list of mrktab.
+   ! (DLA, IAEA, 21 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::j,i
+   real(kr)::e
+   do i=1,nmrk
+      if (jmrk(i).eq.j.and.abs(e-emrk(i)).le.1.e-10_kr*e) then
+         e=smrk(i)
+         return
+      endif
+   enddo
+   return
+   end subroutine mrkenr
+
+   subroutine mrk5(ne,t)
+   !-------------------------------------------------------------------
+   ! Threshold placeholders of a tabulated subsection of File 5 (see
+   ! mrkchn of endf): the incident energies t(1,ie) of the table of
+   ! conbar become that of the threshold; the spectra are stored after
+   ! the ne entries.  (DLA, IAEA, 21 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides mrkchn
+   integer::ne
+   real(kr)::t(*)
+   integer::ie,l,i1,i2
+   real(kr)::en(ne),wd(ne),sl(ne),es
+   logical::lch
+   l=3*ne
+   sl=0
+   do ie=1,ne
+      en(ie)=t(3*(ie-1)+1)
+      wd(ie)=t(l+5+2*nint(t(l+5))+2*nint(t(l+6)))&
+        -t(l+7+2*nint(t(l+5)))
+      l=l+6+2*nint(t(l+5))+2*nint(t(l+6))
+   enddo
+   call mrkchn(ne,en,wd,sl,e0mk,thrwid,i1,i2,es,lch)
+   if (.not.lch) return
+   call mrkmes(en(i1),en(i2),es,en(i2+1),1)
+   ! mean energy and damage of the last one: those at the threshold
+   t(3*(i2-1)+2)=t(3*(i1-1)+2)
+   t(3*(i2-1)+3)=t(3*(i1-1)+3)
+   do ie=i1,i2
+      t(3*(ie-1)+1)=es*(1-1.e-8_kr*(i2-ie))
+   enddo
+   return
+   end subroutine mrk5
+
+   subroutine mrkmes(e1,e2,es,er,izap)
+   !-------------------------------------------------------------------
+   ! Line in the output for the placeholders moved to the threshold.
+   ! (DLA, IAEA, 21 Dec 2026)
+   !-------------------------------------------------------------------
+   use mainio ! provides nsyso
+   use endf   ! provides mth
+   real(kr)::e1,e2,es,er
+   integer::izap
+   write(nsyso,'('' mt'',i3,'' product'',i6,'': threshold tables from'',&
+     &1p,e11.4,'' to'',e11.4,'' ev, spectra interpolated from'',e11.4,&
+     &'' to'',e11.4)') mth,izap,e1,e2,es,er
+   return
+   end subroutine mrkmes
+
+   subroutine mrktab(nin,nk)
+   !-------------------------------------------------------------------
+   ! Read the nk subsections of a section of File 6 (head record
+   ! already read) and list the threshold placeholders of the laws 1
+   ! and 7 that are above the threshold (see mrkchn of endf); only the
+   ! ends of each table are needed.  (DLA, IAEA, 21 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides mess
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nin,nk
+   ! internals
+   integer::ik,law,izap,nb,nw,ne,ie,int,nmu,imu,k1,k2,k,n0,i1,i2,m,nd
+   real(kr)::es,x1,x2,w1,w2,sl
+   logical::lch
+   real(kr)::b(1000)
+   real(kr),dimension(:),allocatable::en,wd,sln
+   nmrk=0
+   do ik=1,nk
+      call tab1io(nin,0,0,b,nb,nw)
+      law=nint(b(4))
+      izap=nint(b(1))
+      do while (nb.ne.0)
+         call moreio(nin,0,0,b,nb,nw)
+      enddo
+      if (law.ne.1.and.law.ne.7) then
+         call skip6(nin,0,0,b,law)
+         cycle
+      endif
+      call tab2io(nin,0,0,b,nb,nw)
+      ne=nint(b(6))
+      int=nint(b(8))
+      allocate(en(ne),wd(ne),sln(ne))
+      do ie=1,ne
+         nmu=1
+         if (law.eq.7) then
+            call tab2io(nin,0,0,b,nb,nw)
+            en(ie)=b(2)
+            nmu=nint(b(6))
+         endif
+         w1=1.e30_kr
+         w2=-1.e30_kr
+         do imu=1,nmu
+            ! k1, k2: words of the first and last secondary energies
+            if (law.eq.1) then
+               call listio(nin,0,0,b,nb,nw)
+               en(ie)=b(2)
+               m=nint(b(5))/max(nint(b(6)),1)
+               k1=6+m*nint(b(3))+1
+               k2=6+m*(nint(b(6))-1)+1
+               if (nint(b(6)).le.nint(b(3))) k1=0
+            else
+               call tab1io(nin,0,0,b,nb,nw)
+               k1=6+2*nint(b(5))+1
+               k2=6+2*nint(b(5))+2*nint(b(6))-1
+            endif
+            x1=0
+            x2=-1
+            n0=0
+            ! intensity of the discrete lines
+            nd=0
+            if (law.eq.1) nd=nint(b(3))
+            sl=0
+            do
+               do k=1,nd
+                  if (8+m*(k-1).gt.n0.and.&
+                    8+m*(k-1).le.n0+nw) sl=sl+b(8+m*(k-1)-n0)
+               enddo
+               if (k1.gt.n0.and.k1.le.n0+nw) x1=b(k1-n0)
+               if (k1.gt.0.and.k2.gt.n0.and.k2.le.n0+nw) x2=b(k2-n0)
+               n0=n0+nw
+               if (nb.eq.0) exit
+               call moreio(nin,0,0,b,nb,nw)
+            enddo
+            w1=min(w1,x1)
+            w2=max(w2,x2)
+         enddo
+         wd(ie)=w2-w1
+         sln(ie)=sl
+      enddo
+      if (int.ne.1) then
+         call mrkchn(ne,en,wd,sln,e0mk,thrwid,i1,i2,es,lch)
+         if (lch) then
+            call mrkmes(en(i1),en(i2),es,en(i2+1),izap)
+            do ie=i1,i2
+               if (nmrk.lt.nmrkmx) then
+                  nmrk=nmrk+1
+                  jmrk(nmrk)=ik
+                  emrk(nmrk)=en(ie)
+                  smrk(nmrk)=es*(1-1.e-8_kr*(i2-ie))
+               endif
+            enddo
+         endif
+      endif
+      deallocate(en,wd,sln)
+   enddo
+   return
+   end subroutine mrktab
 
    subroutine getsix(e,ebar,dame,c,law,lang,lep,irec)
    !-------------------------------------------------------------------
@@ -8593,8 +13736,10 @@ contains
    ! numbers for the emitted particle.  For irec.gt.0, return the
    ! numbers for the recoil due to a single emission of the particle.
    !-------------------------------------------------------------------
-   use mathm ! provides legndr
+   use mathm ! provides legndr,legpos,legfit,legtlt
    use endf ! provides terp1 (DLA, IAEA, 19 Oct 2026)
+   use util ! provides mess (DLA, IAEA, 18 Dec 2026)
+   use physics, only: amassn,amu,clight,ev ! (DLA, IAEA, 21 Dec 2026)
    ! externals
    integer::law,lang,lep,irec
    real(kr)::e,ebar,dame,c(*)
@@ -8605,25 +13750,23 @@ contains
    integer::ilab6
    real(kr)::epn,ym,test,en,f,f1,h,d,xl,yl,xx,yy,xxe
    real(kr)::x2,zpp,ztt,b,er,t1,t2,thresh,beta
-   real(kr)::afact,arec,u,e2,ul,fn,dl,hl,f2
-   integer::lt6,it6,nsb,isb
-   real(kr)::xa,ya,xb,yb,sa,sb,fa,fb
+   ! photons given in the centre of mass (DLA, IAEA, 21 Dec 2026)
+   logical::cmph
+   integer::jmu
+   integer,save::ncmph=0
+   real(kr)::bcm,gcm,emn,pcm,ecm,yh,yhl,amu1,amu0,gmu
+   real(kr)::afact,arec,u,e2,ul,dl,hl,f2
+   integer::lt6,it6
+   real(kr)::xa,ya,xb,yb
    real(kr)::x(10),y(10,2)
    integer::ig7
    real(kr)::xg7,fg7,eg7,wg7
-   real(kr),dimension(8),parameter::gx7=(/&
-     -0.9602898564975363e0_kr,-0.7966664774136267e0_kr,&
-     -0.5255324099163290e0_kr,-0.1834346424956498e0_kr,&
-      0.1834346424956498e0_kr, 0.5255324099163290e0_kr,&
-      0.7966664774136267e0_kr, 0.9602898564975363e0_kr/)
-   real(kr),dimension(8),parameter::gw7=(/&
-      0.1012285362903763e0_kr, 0.2223810344533745e0_kr,&
-      0.3137066458778873e0_kr, 0.3626837833783620e0_kr,&
-      0.3626837833783620e0_kr, 0.3137066458778873e0_kr,&
-      0.2223810344533745e0_kr, 0.1012285362903763e0_kr/)
    real(kr)::term(2)
    real(kr)::p(65)
    integer,parameter::nq=64
+   ! negative values of an expansion (DLA, IAEA, 20 Dec 2026)
+   integer::kept,nneg,nx
+   real(kr)::tl(5),area,fq(nqn),fl6(65),xn(nqn),wn(nqn)
    real(kr),dimension(64),parameter::qp=(/&
      -9.99305042E-01_kr,-9.96340117E-01_kr,-9.91013371E-01_kr,&
      -9.83336254E-01_kr,-9.73326828E-01_kr,-9.61008800E-01_kr,&
@@ -8676,8 +13819,18 @@ contains
    integer,parameter::imax=10
    real(kr),parameter::zero=0
    real(kr),parameter::one=1
+   ! kick of charged particles not described, after the neutron of this
+   ! subsection (rec6cm, mu6, dfk6) (DLA, IAEA, 24 Dec 2026)
+   logical::lk6
+   real(kr)::uk6
+   ! polynomial through the values at the 8 Gauss nodes, at the cosines
+   ! of mu6 (DLA, IAEA, 25 Dec 2026)
+   real(kr),save::lg6(ng8,64)
+   logical,save::llg6=.false.
 
    !--branch to appropriate law
+   lk6=.false.
+   uk6=0
    zp=int(zap/1000)
    zt=int(zat/1000)
    if (irec.gt.0) zp=zt-zp
@@ -8808,22 +13961,91 @@ contains
    ebar=0
    dame=0
    nd=nint(c(3))
+   ! recoil generated from the only product given, the neutron (lab
+   ! data), of a reaction that also emits charged particles: damage
+   ! after their emission at every energy and cosine of the neutron
+   ! (DLA, IAEA, 24 Dec 2026)
+   lk6=lcp6.and.irec.gt.0.and.law.eq.1.and.ncpk.gt.0.and.&
+     nncp.eq.1.and.nint(zap).eq.1
+   if (lk6) kcp6=1
    na=nint(c(4))
    nep=nint(c(6))
    ncyc=na+2
+   ! photons given in the centre of mass (lct=2, or lct=3: a photon is
+   ! a light particle) are moved to the laboratory: a photon of cm
+   ! energy e' and cosine mu' has the lab energy gamma e' (1 + beta mu'),
+   ! beta and gamma of the centre of mass (relativistic), so the mean
+   ! energy is gamma (<e'> + beta <e' mu'>); they were taken as lab
+   ! energies (also in the LANL code) (DLA, IAEA, 21 Dec 2026)
+   cmph=zap.eq.zero.and.irec.eq.0.and.(lct.eq.2.or.lct.eq.3)
+   bcm=0
+   gcm=1
+   if (cmph) then
+      emn=amassn*amu*clight*clight/ev
+      pcm=sqrt(e*(e+2*emn))
+      ecm=e+emn+awrt*emn
+      bcm=pcm/ecm
+      gcm=ecm/sqrt((ecm-pcm)*(ecm+pcm))
+      if (ncmph.eq.0) then
+         ncmph=1
+         call mess('getsix','mf6 photons given in the centre of mass',&
+           'moved to the laboratory (gamma, beta of the cm)')
+      endif
+   endif
    h=0
    d=0
    xl=0
    yl=0
+   yhl=0
    el=0
    fl=0
    do i=1,nep
       l=7+ncyc*(i-1)
       xx=abs(c(l))
+      ! primary photons (discrete e'<0, ENDF-102 6.2.3): the energy
+      ! is |e'|+e*awr/(awr+1) where the file gives the binding part;
+      ! |e'| alone was used (also in the LANL code) (DLA, IAEA, 18 Dec 2026)
+      if (i.le.nd.and.zap.eq.zero) then
+         if (c(l).lt.zero) then
+            if (lpsh6) xx=xx+e*awrt/(awrt+1)
+            if (npm6.eq.0) then
+               npm6=1
+               if (lpsh6) then
+                  call mess('getsix',&
+                    'mf6 primary photons (e''<0) taken at',&
+                    '|e''|+e*awr/(awr+1)')
+               else
+                  call mess('getsix',&
+                    'mf6 primary photons (e''<0) taken at |e''|',&
+                    'ENDF/B-VIII.1 convention')
+               endif
+            endif
+         endif
+      endif
       yy=c(l+1)
       x2=xx
+      ! weight of the energy: f0 + beta f1 for cm photons
+      ! (DLA, IAEA, 21 Dec 2026)
+      yh=yy
+      if (cmph.and.na.gt.0) then
+         if (lang.eq.1) then
+            yh=yy+bcm*c(l+2)
+         else if (lang.ge.11) then
+            ! tabulated cosines: mean cosine of the table, lin-lin
+            amu1=0
+            amu0=0
+            do jmu=1,na/2-1
+               gmu=c(l+2*jmu+2)-c(l+2*jmu)
+               amu0=amu0+gmu*(c(l+2*jmu+1)+c(l+2*jmu+3))/2
+               amu1=amu1+gmu*(c(l+2*jmu)*(2*c(l+2*jmu+1)+&
+                 c(l+2*jmu+3))+c(l+2*jmu+2)*(c(l+2*jmu+1)+&
+                 2*c(l+2*jmu+3)))/6
+            enddo
+            if (amu0.gt.zero) yh=yy*(1+bcm*amu1/amu0)
+         endif
+      endif
       if (irec.eq.0) then
-         en=yy*xx
+         en=yh*xx
          zpp=int(zap/1000)
          ztt=int(zat/1000)
          f2=df(xx,zpp,awp,ztt,awrt)
@@ -8831,6 +14053,11 @@ contains
       else
          en=0
          f=0
+         ! the damage uses the distribution without negative values
+         ! that keeps the moments of the expansion (legpos); the
+         ! energy depends on the mean cosine only
+         ! (DLA, IAEA, 20 Dec 2026)
+         nneg=0
          do iq=1,nq
             b=0
             call legndr(qp(iq),p,na)
@@ -8838,9 +14065,40 @@ contains
                b=b+(2*ia-1)*c(l+ia)*p(ia)/2
             enddo
             if (yy.ne.zero) b=b/yy
-            er=(e-2*sqrt(e*awp*xx)*qp(iq)+awp*xx)/(awrt+1-awp)
-            en=en+qw(iq)*b*er
-            f=f+qw(iq)*b*df(er,zp,ap,zt,at)
+            fq(iq)=b
+            if (b.lt.zero) nneg=nneg+1
+         enddo
+         kept=-1
+         nx=nq
+         xn(1:nq)=qp
+         wn(1:nq)=qw
+         if (nneg.gt.0) call legfit(c(l+1),na+1,tl,kept,area)
+         if (kept.ge.0) then
+            nx=nqn
+            xn=xqn
+            wn=wqn
+            do iq=1,nqn
+               call legndr(xqn(iq),p,na)
+               b=0
+               do ia=1,na+1
+                  b=b+(2*ia-1)*c(l+ia)*p(ia)/2
+               enddo
+               fq(iq)=b/yy
+            enddo
+         endif
+         do iq=1,nx
+            b=fq(iq)
+            er=(e-2*sqrt(e*awp*xx)*xn(iq)+awp*xx)/(awrt+1-awp)
+            if (kept.eq.0) b=legtlt(b,xn(iq),tl)
+            en=en+wn(iq)*b*er
+            if (kept.gt.0) b=legtlt(b,xn(iq),tl)
+            if (lk6) then
+               ! energy left after the neutron of lab energy xx and
+               ! the nucleus that recoils with er (DLA, IAEA, 24 Dec 2026)
+               f=f+wn(iq)*b*cpkdam(er,e+qcpk-xx-er)
+            else
+               f=f+wn(iq)*b*df(er,zp,ap,zt,at)
+            endif
          enddo
          x2=en
          en=en*yy
@@ -8853,27 +14111,48 @@ contains
       else if (i.eq.nd+1) then
          xl=xx
          yl=yy
+         yhl=yh
          el=en
          fl=f
       else
-         if (lep.eq.1) t1=x2*yl+el
+         if (lep.eq.1) t1=x2*yhl+el
          if (lep.gt.1) t1=en+el
          ! lin-lin f (lep=2), emitted particle: exact integral of
          ! e'*f, (b-a)*(fa*(2a+b)+fb*(a+2b))/6, instead of the trapezoid
          ! of e'*f (DLA, IAEA, 2 Nov 2026)
          if (lep.gt.1.and.irec.eq.0)&
-           t1=(yl*(2*xl+xx)+yy*(xl+2*xx))/3
+           t1=(yhl*(2*xl+xx)+yh*(xl+2*xx))/3
          h=h+(xx-xl)*t1/2
          if (lep.eq.1) t2=f2*yl+fl
          if (lep.gt.1) t2=f+fl
-         d=d+(xx-xl)*t2/2
+         ! damage of a product given in the laboratory system: the
+         ! integral of f(e')*D(e') with 8 Gauss-Legendre points per
+         ! interval of the file (f histogram or lin-lin), as rec6cm
+         ! and law 7 do.  The trapezoid on the grid of the file (also
+         ! in the LANL code) is too low, D being concave: up to -47%
+         ! for one spectrum, MT444 of the files extended to 150-200
+         ! MeV 5 to 27% low at 150 MeV.  The recoil generated by the
+         ! one-particle approximation (irec>0) is left as it was.
+         ! (DLA, IAEA, 18 Dec 2026)
+         if (irec.eq.0.and.zpp.gt.zero.and.xx.gt.xl) then
+            do ig7=1,ng8
+               xg7=xl+(xx-xl)*(1+g8x(ig7))/2
+               fg7=yl
+               if (lep.gt.1) fg7=yl+(yy-yl)*(xg7-xl)/(xx-xl)
+               d=d+(xx-xl)*g8w(ig7)/2*fg7*df(xg7,zpp,awp,ztt,awrt)
+            enddo
+         else
+            d=d+(xx-xl)*t2/2
+         endif
          xl=xx
          yl=yy
+         yhl=yh
          el=en
          fl=f
       endif
    enddo
    ebar=h
+   if (cmph) ebar=gcm*h
    dame=d
    return
 
@@ -8903,7 +14182,43 @@ contains
       endif
       ebar=afact*e*(1+2*beta*f1+beta*beta)
       if (idame.eq.0) return
-      do iq=1,nq
+      ! expansion with negative values: damage of the distribution
+      ! without them that keeps its moments (DLA, IAEA, 20 Dec 2026)
+      kept=-1
+      if (law.ne.3) then
+         nneg=0
+         do iq=1,nq
+            call legndr(qp(iq),p,nld)
+            fq(iq)=one/2
+            do il=1,nld
+               fq(iq)=fq(iq)+(2*il+1)*c(6+il)*p(il+1)/2
+            enddo
+            if (fq(iq).lt.zero) nneg=nneg+1
+         enddo
+         if (nneg.gt.0) then
+            fl6(1)=1
+            do il=1,nld
+               fl6(il+1)=c(6+il)
+            enddo
+            call legfit(fl6,nld+1,tl,kept,area)
+         endif
+      endif
+      nx=nq
+      xn(1:nq)=qp
+      wn(1:nq)=qw
+      if (kept.ge.0) then
+         nx=nqn
+         xn=xqn
+         wn=wqn
+         do iq=1,nqn
+            call legndr(xqn(iq),p,nld)
+            fq(iq)=one/2
+            do il=1,nld
+               fq(iq)=fq(iq)+(2*il+1)*c(6+il)*p(il+1)/2
+            enddo
+         enddo
+      endif
+      do iq=1,nx
          ! f is the angular distribution of the emitted
          ! particle, evaluated at the particle cm cosine u; the recoil
          ! energy e2 uses the recoil cosine -u, i.e. f_R(-u)=f_p(u).
@@ -8911,17 +14226,19 @@ contains
          ! so the recoil was given the particle distribution itself
          ! (forward-peaked scattering gave the damage of backward
          ! scattering); ebar (heating) was correct. (DLA, IAEA, Oct 2026)
-         u=qp(iq)
+         u=xn(iq)
          f=one/2
-         if (law.ne.3) then
-            call legndr(u,p,nld)
-            do il=1,nld
-               f=f+(2*il+1)*c(6+il)*p(il+1)/2
-            enddo
-         endif
+         if (law.ne.3) f=fq(iq)
+         if (kept.ge.0) f=legtlt(f,u,tl)
          if (irec.gt.0) u=-u
          e2=afact*e*(1+2*beta*u+beta*beta)
-         dame=dame+qw(iq)*f*df(e2,zp,ap,zt,at)
+         ! recoil that breaks up: damage of its fragments
+         ! (DLA, IAEA, 19 Dec 2026)
+         if (lbk6.and.irec.gt.0) then
+            dame=dame+wn(iq)*f*brkdam(e2,ebk6,zt,at)
+         else
+            dame=dame+wn(iq)*f*df(e2,zp,ap,zt,at)
+         endif
       enddo
    else if (lang.ne.12) then
       ! tabulated distribution with lang=11 (histogram) or 13-15:
@@ -8947,32 +14264,22 @@ contains
          if ((it6.eq.3.or.it6.eq.5).and.(xa.le.zero.or.xb.le.zero)) it6=2
          if ((it6.eq.4.or.it6.eq.5).and.(ya.le.zero.or.yb.le.zero)) it6=2
          if (it6.lt.1.or.it6.gt.5) it6=2
-         nsb=16
-         if (it6.le.2) nsb=1
-         do isb=1,nsb
-            sa=xa+(xb-xa)*(isb-1)/nsb
-            sb=xa+(xb-xa)*isb/nsb
-            if (it6.eq.1) then
-               fa=ya
-               fb=ya
+         ! 8-point Gauss-Legendre in every cosine interval, with the
+         ! law of the table (it was the trapezoid, with 16 steps for
+         ! the logarithmic laws) (DLA, IAEA, 18 Dec 2026)
+         do ig7=1,ng8
+            xg7=(xa+xb)/2+g8x(ig7)*(xb-xa)/2
+            fg7=ya
+            if (it6.gt.1) call terp1(xa,ya,xb,yb,xg7,fg7,it6)
+            u=xg7
+            if (irec.gt.0) u=-xg7
+            e2=afact*e*(1+2*beta*u+beta*beta)
+            ebar=ebar+g8w(ig7)*(xb-xa)/2*fg7*e2
+            if (lbk6.and.irec.gt.0) then
+               dame=dame+g8w(ig7)*(xb-xa)/2*fg7*brkdam(e2,ebk6,zt,at)
             else
-               fa=ya
-               if (isb.gt.1) call terp1(xa,ya,xb,yb,sa,fa,it6)
-               fb=yb
-               if (isb.lt.nsb) call terp1(xa,ya,xb,yb,sb,fb,it6)
+               dame=dame+g8w(ig7)*(xb-xa)/2*fg7*df(e2,zp,ap,zt,at)
             endif
-            u=sa
-            if (irec.gt.0) u=-sa
-            e2=afact*e*(1+2*beta*u+beta*beta)
-            el=fa*e2
-            fl=fa*df(e2,zp,ap,zt,at)
-            u=sb
-            if (irec.gt.0) u=-sb
-            e2=afact*e*(1+2*beta*u+beta*beta)
-            en=fb*e2
-            fn=fb*df(e2,zp,ap,zt,at)
-            ebar=ebar+(sb-sa)*(en+el)/2
-            dame=dame+(sb-sa)*(fn+fl)/2
          enddo
       enddo
    else
@@ -8992,16 +14299,24 @@ contains
          u=c(l)
          if (irec.gt.0) u=-u
          yy=c(l+1)
-         e2=afact*e*(1+2*beta*u+beta*beta)
-         en=yy*e2
-         fn=yy*df(e2,zp,ap,zt,at)
-         if (imu.gt.1) then
-            ebar=ebar+(u-ul)*(en+el)/2
-            dame=dame+(u-ul)*(fn+fl)/2
+         ! 8-point Gauss-Legendre in every cosine interval, the
+         ! distribution linear in the cosine (it was the trapezoid)
+         ! (DLA, IAEA, 18 Dec 2026)
+         if (imu.gt.1.and.u.gt.ul) then
+            do ig7=1,ng8
+               xg7=(ul+u)/2+g8x(ig7)*(u-ul)/2
+               fg7=yl+(yy-yl)*(xg7-ul)/(u-ul)
+               e2=afact*e*(1+2*beta*xg7+beta*beta)
+               ebar=ebar+g8w(ig7)*(u-ul)/2*fg7*e2
+               if (lbk6.and.irec.gt.0) then
+                  dame=dame+g8w(ig7)*(u-ul)/2*fg7*brkdam(e2,ebk6,zt,at)
+               else
+                  dame=dame+g8w(ig7)*(u-ul)/2*fg7*df(e2,zp,ap,zt,at)
+               endif
+            enddo
          endif
          ul=u
-         el=en
-         fl=fn
+         yl=yy
       enddo
    endif
    return
@@ -9044,9 +14359,9 @@ contains
          xx=c(ibase+2*i-1)
          yy=c(ibase+2*i)
          if (xx.le.xl) cycle
-         do ig7=1,8
-            xg7=(xl+xx)/2+gx7(ig7)*(xx-xl)/2
-            wg7=gw7(ig7)*(xx-xl)/2
+         do ig7=1,ng8
+            xg7=(xl+xx)/2+g8x(ig7)*(xx-xl)/2
+            wg7=g8w(ig7)*(xx-xl)/2
             if (iint.eq.1) then
                fg7=yl
             else
@@ -9092,22 +14407,19 @@ contains
       integer::ndl,npl,ncl,ii,ig,isub,lx
       integer,parameter::nsub6=40
       real(kr)::amr,vc,x1,x2,epc,wep,dum1,dum2,w0,emx
-      real(kr),dimension(8),parameter::g8x=(/&
-        -0.9602898564975363e0_kr,-0.7966664774136267e0_kr,&
-        -0.5255324099163290e0_kr,-0.1834346424956498e0_kr,&
-         0.1834346424956498e0_kr, 0.5255324099163290e0_kr,&
-         0.7966664774136267e0_kr, 0.9602898564975363e0_kr/)
-      real(kr),dimension(8),parameter::g8w=(/&
-         0.1012285362903763e0_kr, 0.2223810344533745e0_kr,&
-         0.3137066458778873e0_kr, 0.3626837833783620e0_kr,&
-         0.3626837833783620e0_kr, 0.3137066458778873e0_kr,&
-         0.2223810344533745e0_kr, 0.1012285362903763e0_kr/)
 
       ebar=0
       dame=0
       amr=awrt+1-awp
       vc=sqrt(2*e)/(awrt+1)
       w0=0
+      ! recoil generated from the only product given, the neutron, of
+      ! a reaction that also emits charged particles: damage after
+      ! their emission at every cm energy and cosine (dfk6)
+      ! (DLA, IAEA, 24 Dec 2026)
+      lk6=lcp6.and.ilab6.eq.0.and.law.eq.1.and.ncpk.gt.0.and.&
+        nncp.eq.1.and.nint(zap).eq.1
+      if (lk6) kcp6=1
       if (law.eq.6) then
          ! n-body phase space, isotropic in the cm system
          dum1=h6psp(zero,dum2,emx,w0,e,c)
@@ -9115,7 +14427,7 @@ contains
          do isub=1,nsub6
             x1=(isub-1)*emx/nsub6
             x2=isub*emx/nsub6
-            do ig=1,8
+            do ig=1,ng8
                epc=x1+(x2-x1)*(1+g8x(ig))/2
                wep=(x2-x1)*g8w(ig)/2
                call mu6(epc,wep,3,0)
@@ -9142,7 +14454,7 @@ contains
             x1=c(lx)
             x2=c(lx+ncl)
             if (x2.le.x1) cycle
-            do ig=1,8
+            do ig=1,ng8
                epc=x1+(x2-x1)*(1+g8x(ig))/2
                wep=(x2-x1)*g8w(ig)/2
                call mu6(epc,wep,1,0)
@@ -9159,35 +14471,294 @@ contains
       ! kind=1 continuum (h6ddx), 2 discrete line id (h6dis),
       ! 3 phase space (h6psp).
       ! (DLA, IAEA, Oct 2026)
+      ! A Legendre expansion (lang=1) that becomes negative at some
+      ! cosines is integrated with its sign: the integral over the
+      ! cosine is then f0 and the mean lab energy, which depends on f0
+      ! and f1 only, is the one of the file.  The original code set the
+      ! negative values to zero without renormalizing: the integral was
+      ! larger than f0 (ENDF/B-VIII.1 Zr-91 mt91 neutrons: +1.1% in
+      ! energy at 19 MeV, mt301 -1.1%; Zr-93 the same; I-127 recoils +4
+      ! to +11%).  Expansions without negative values: as before.
+      ! (DLA, IAEA, 18 Dec 2026)
+      ! The damage is that of the distribution without negative values
+      ! that keeps f0, f1 and f2 (legpos in mathm, the rule of groupr
+      ! and acer), not the signed integral.  Protection: if f1 does
+      ! not belong to any distribution (e.g. |f1/f0|>1), the values set
+      ! to zero and renormalized to f0 are used for both, with a
+      ! message for the product.  (DLA, IAEA, 20 Dec 2026)
       !----------------------------------------------------------------
       integer::kind,id
       real(kr)::epc,wep
-      integer::jq
-      real(kr)::amr,vc,ur,er,t,ww,dum1,dum2
+      integer::jq,nneg,i6,izp6,kmx,kept,lq
+      real(kr)::amr,vc,ur,er,t,ww,dum1,dum2,pq(65)
+      logical::liso
+      real(kr)::ea,eb,dk,gk6(ng8)
+      real(kr)::tq(nqn),es,ec,dc,tl(5),area
+      character(60)::strn6
       amr=awrt+1-awp
       vc=sqrt(2*e)/(awrt+1)
       ur=awp*sqrt(2*epc/awp)/amr
       if (ilab6.eq.1) ur=sqrt(2*epc/awp)
+      ! energy left after the neutron of cm energy epc and the nucleus
+      ! that recoils from it: it does not depend on the cosine
+      ! (DLA, IAEA, 24 Dec 2026)
+      if (lk6) uk6=e*awrt/(awrt+1)+qcpk-epc*(awrt+1)/amr
+      nneg=0
+      ! continuum: h6ddx once for this secondary energy; it keeps the
+      ! part that does not depend on the cosine and the values at the
+      ! other cosines are formed here with the same expression (the
+      ! legendre polynomials at the 64 cosines from a table made once).
+      ! h6ddx was called for each of the 64 cosines, with a terp1 per
+      ! coefficient and a legndr per call.  Results bit by bit those of
+      ! before; speed only.  (DLA, IAEA, 24 Dec 2026)
+      if (kind.eq.1.and..not.lplq6) then
+         do jq=1,nq
+            call legndr(qp(jq),pq,64)
+            plq6(1:65,jq)=pq(1:65)
+         enddo
+         lplq6=.true.
+      endif
+      kcf6=3
       do jq=1,nq
          ww=qp(jq)
-         if (kind.eq.1) then
+         if (kind.eq.1.and.jq.gt.1.and.kcf6.eq.0) then
+            t=0
+         else if (kind.eq.1.and.jq.gt.1.and.kcf6.eq.1) then
+            t=0
+            do lq=1,ncf6
+               t=t+plq6(lq,jq)*(2*lq-1)*cf6(lq)/2
+            enddo
+         else if (kind.eq.1.and.jq.gt.1.and.kcf6.eq.2) then
+            if (abs(acf6).gt.1.e-6_kr) then
+               t=acf6*(cosh(acf6*ww)+rcf6*sinh(acf6*ww))/(2*sinh(acf6))
+            else
+               t=(1+rcf6*acf6*ww)/2
+            endif
+            t=t*scf6
+            if (t.lt.zero) t=0
+         else if (kind.eq.1) then
+            lraw6=.true.
+            lcf6=jq.eq.1
             t=h6ddx(epc,dum1,dum2,ww,c,lang,lep)
+            lcf6=.false.
+            lraw6=.false.
+            ! isotropic at this secondary energy (every coefficient above
+            ! the first zero): the lab energy is linear in the cosine,
+            ! ea+eb*w.  Energy integral 2*ea; damage integral with the
+            ! 8-point rule in the square root of the lab energy (dmu6)
+            ! instead of the 64 cosines (DLA, IAEA, 24 Dec 2026)
+            if (jq.eq.1.and.kcf6.eq.1) then
+               liso=cf6(1).ge.zero
+               do lq=2,ncf6
+                  if (cf6(lq).ne.zero) liso=.false.
+               enddo
+               if (liso) then
+                  if (cf6(1).eq.zero) return
+                  if (ilab6.eq.1) then
+                     ea=awp*(vc*vc+ur*ur)/2
+                     eb=awp*vc*ur
+                  else
+                     ea=amr*(vc*vc+ur*ur)/2
+                     eb=amr*vc*ur
+                  endif
+                  ebar=ebar+wep*cf6(1)*ea
+                  if (lk6) then
+                     ! the lab energy of the emitter is linear in the
+                     ! cosine: 8-point rule (DLA, IAEA, 24 Dec 2026)
+                     dk=0
+                     do lq=1,ng8
+                        dk=dk+g8w(lq)*cpkdam(ea+eb*g8x(lq),uk6)
+                     enddo
+                     dame=dame+wep*cf6(1)/2*dk
+                  else
+                     dame=dame+wep*cf6(1)/2*dmu6(ea,eb)
+                  endif
+                  return
+               endif
+            endif
          else if (kind.eq.2) then
+            lraw6=.true.
             t=h6dis(id,dum1,dum2,ww,c,lang)
+            lraw6=.false.
          else
             t=h6psp(epc,dum1,dum2,ww,e,c)
          endif
-         if (t.le.zero) cycle
+         tq(jq)=t
+         if (t.lt.zero) nneg=nneg+1
+      enddo
+      if (nneg.eq.0) then
+         ! no negative values: as before
+         ! lk6: the damage after the charged particles is a smooth
+         ! function of the cosine (the lab energy of the emitter is
+         ! linear in it): computed at the 8 Gauss nodes of the module
+         ! and interpolated to the cosines of the integration with the
+         ! polynomial through the 8 values, instead of computed at each
+         ! of them (16 values of the damage function each); same result
+         ! within 1e-6 (DLA, IAEA, 25 Dec 2026)
+         if (lk6) then
+            if (.not.llg6) then
+               do jq=1,nq
+                  do lq=1,ng8
+                     t=1
+                     do i6=1,ng8
+                        if (i6.ne.lq) t=t*(qp(jq)-g8x(i6))/(g8x(lq)-g8x(i6))
+                     enddo
+                     lg6(lq,jq)=t
+                  enddo
+               enddo
+               llg6=.true.
+            endif
+            do lq=1,ng8
+               gk6(lq)=cpkdam(amr*(vc*vc+ur*ur-2*vc*ur*g8x(lq))/2,uk6)
+            enddo
+         endif
+         do jq=1,nq
+            ww=qp(jq)
+            t=tq(jq)
+            if (t.le.zero) cycle
+            if (ilab6.eq.1) then
+               er=awp*(vc*vc+ur*ur+2*vc*ur*ww)/2
+            else
+               er=amr*(vc*vc+ur*ur-2*vc*ur*ww)/2
+            endif
+            ebar=ebar+wep*qw(jq)*t*er
+            if (lk6) then
+               dk=0
+               do lq=1,ng8
+                  dk=dk+lg6(lq,jq)*gk6(lq)
+               enddo
+               dame=dame+wep*qw(jq)*t*dk
+            else
+               dame=dame+wep*qw(jq)*t*df(er,zp,ap,zt,at)
+            endif
+         enddo
+         return
+      endif
+      ! negative values: signed energy (es), energy and damage of the
+      ! distribution without them (ec,dc) (DLA, IAEA, 20 Dec 2026)
+      lraw6=.true.
+      do jq=1,nqn
+         ww=xqn(jq)
+         if (kind.eq.1) tq(jq)=h6ddx(epc,dum1,dum2,ww,c,lang,lep)
+         if (kind.eq.2) tq(jq)=h6dis(id,dum1,dum2,ww,c,lang)
+      enddo
+      lraw6=.false.
+      kmx=nint(c(5))/nint(c(6))-2
+      call legpos(nqn,xqn,wqn,tq,kmx,tl,kept,area)
+      es=0
+      ec=0
+      dc=0
+      do jq=1,nqn
+         ww=xqn(jq)
          if (ilab6.eq.1) then
             er=awp*(vc*vc+ur*ur+2*vc*ur*ww)/2
          else
             er=amr*(vc*vc+ur*ur-2*vc*ur*ww)/2
          endif
-         ebar=ebar+wep*qw(jq)*t*er
-         dame=dame+wep*qw(jq)*t*df(er,zp,ap,zt,at)
+         es=es+wqn(jq)*tq(jq)*er
+         t=max(tq(jq),zero)
+         if (kept.ge.0) t=legtlt(tq(jq),ww,tl)
+         if (t.eq.zero) cycle
+         ec=ec+wqn(jq)*t*er
+         dc=dc+wqn(jq)*t*dfk6(er)
       enddo
+      if (kept.ne.0) then
+         if (es.gt.zero) ebar=ebar+wep*es
+         dame=dame+wep*dc
+         return
+      endif
+      ! protection
+      ebar=ebar+wep*ec
+      dame=dame+wep*dc
+      izp6=nint(zap)
+      do i6=1,nn6
+         if (mtn6(i6).eq.mth.and.izn6(i6).eq.izp6) return
+      enddo
+      if (nn6.lt.nn6max) then
+         nn6=nn6+1
+         mtn6(nn6)=mth
+         izn6(nn6)=izp6
+      endif
+      write(strn6,'(''mt'',i3,'' zap'',i6,'' e='',1p,e11.4,&
+        &'' ep='',e11.4)') mth,izp6,e,epc
+      call mess('getsix','legendre expansion without a possible&
+        & mean cosine',strn6)
+      call mess('getsix','values set to zero and renormalized used&
+        & at those secondary energies',' ')
       return
       end subroutine mu6
+
+      real(kr) function dfk6(er)
+      !----------------------------------------------------------------
+      ! Damage of the recoil of mu6 with lab energy er: the damage
+      ! function of the nucleus, or (lk6) the damage after the emission
+      ! of the charged particles which the evaluation does not describe
+      ! (cpkdam with the energy left uk6).  (DLA, IAEA, 24 Dec 2026)
+      !----------------------------------------------------------------
+      real(kr)::er
+      if (lk6) then
+         dfk6=cpkdam(er,uk6)
+      else
+         dfk6=df(er,zp,ap,zt,at)
+      endif
+      return
+      end function dfk6
+
+      real(kr) function dmu6(ea,eb)
+      !----------------------------------------------------------------
+      ! Integral over the cm cosine w (-1,1) of the damage D(x) of a
+      ! product (charge zp, mass ap) whose lab energy is x=ea+eb*w:
+      ! (1/eb) int D(x) dx from max(ea-eb,break) to ea+eb, with the
+      ! 8-point Gauss-Legendre rule of the module in u=sqrt(x) (D(u*u)
+      ! 2u is smooth from the displacement energy up), in panels of
+      ! equal ratio where the range of u is wider than a factor rmx.
+      ! Against a reference (2000 points per case, 1694 cases, 11
+      ! product/lattice pairs, 0.2-200 MeV): 4e-10; the 64 cosines of
+      ! mu6 are off by up to 5e-3 where the step of D at the
+      ! displacement energy lies inside the range.
+      ! (DLA, IAEA, 24 Dec 2026)
+      !----------------------------------------------------------------
+      real(kr)::ea,eb
+      integer::kp,npn,ig
+      real(kr)::x1,x2,u1,u2,ua,ub,u,sm
+      real(kr),parameter::rmx=4
+      integer,parameter::npmx=8
+      dmu6=0
+      if (zp.eq.zero) return
+      x2=ea+eb
+      if (x2.le.break.or.x2.le.zero) return
+      if (eb.le.1.e-9_kr*ea) then
+         dmu6=2*df(ea,zp,ap,zt,at)
+         return
+      endif
+      x1=max(ea-eb,break,zero)
+      u1=sqrt(x1)
+      u2=sqrt(x2)
+      npn=1
+      if (u1.gt.zero) then
+         if (u2.gt.rmx*u1) npn=min(npmx,int(log(u2/u1)/log(rmx))+1)
+      else
+         npn=4
+      endif
+      sm=0
+      ua=u1
+      do kp=1,npn
+         if (kp.eq.npn) then
+            ub=u2
+         else if (u1.gt.zero) then
+            ub=u1*(u2/u1)**(real(kp,kr)/npn)
+         else
+            ub=u2*kp/npn
+         endif
+         do ig=1,ng8
+            u=(ua+ub)/2+(ub-ua)/2*g8x(ig)
+            sm=sm+(ub-ua)/2*g8w(ig)*df(u*u,zp,ap,zt,at)*2*u
+         enddo
+         ua=ub
+      enddo
+      dmu6=sm/eb
+      return
+      end function dmu6
 
    end subroutine getsix
 
@@ -9455,6 +15026,7 @@ contains
    integer::lang,lep
    real(kr)::ep,epnext,epmax,w,cnow(*)
    ! internals
+   real(kr)::sb
    integer::ndnow,npnow,ncnow,mnow,inow,lnow,nl,na,l,lll
    integer::iza2,inn,ii,jj,ia,illdef
    real(kr)::enow,efirst,eplast,t,tt,s,r,aa,tii,tjj
@@ -9516,11 +15088,13 @@ contains
   190 continue
    t=0
    epnext=emax
+   if (lcf6) kcf6=0
    go to 350
 
    !--use analytic form below efirst.
   200 continue
    t=0
+   if (lcf6) kcf6=0
    go to 350
 
    !--legendre coefficients
@@ -9546,9 +15120,15 @@ contains
             y2=cnow(lll)
             call terp1(x1,y1,x2,y2,ep,tt,lep)
          endif
+         if (lcf6) cf6(l)=tt
          t=t+p(l)*(2*l-1)*tt/2
       enddo
-      if (t.lt.zero) t=0
+      if (lcf6) then
+         kcf6=1
+         ncf6=nl
+      endif
+      ! negative values kept when asked for (DLA, IAEA, 18 Dec 2026)
+      if (t.lt.zero.and..not.lraw6) t=0
 
    !--kalbach systematics
    else if (lang.eq.2) then
@@ -9575,8 +15155,28 @@ contains
       ! the incident particle is a neutron (izap is the product or the
       ! residual here; NJOY2016.80 used it as the projectile)
       ! (DLA, IAEA, 5 Oct 2026)
-      aa=bacha(1,iza2,izat,enow,ep)
-      t=aa*(cosh(aa*w)+r*sinh(aa*w))/(2*sinh(aa))
+      if (na.ge.2) then
+         ! slope a given in the file (NA=2, ENDF-102 6.2.3.2), interpolated
+         ! with the law of r; it was always computed (DLA, IAEA, 22 Dec 2026)
+         aa=0
+         if (ep.ge.cnow(inow)*(1-small).and.&
+             ep.le.cnow(mnow)*(1+small))&
+           call terp1(x1,cnow(lnow-ncnow+3),x2,cnow(lnow+3),ep,aa,lep)
+      else
+         aa=bacha(1,iza2,izat,enow,ep)
+      endif
+      if (lcf6) then
+         kcf6=2
+         scf6=s
+         rcf6=r
+         acf6=aa
+      endif
+      ! limit a -> 0 (isotropic plus r a mu) (DLA, IAEA, 22 Dec 2026)
+      if (abs(aa).gt.1.e-6_kr) then
+         t=aa*(cosh(aa*w)+r*sinh(aa*w))/(2*sinh(aa))
+      else
+         t=(1+r*aa*w)/2
+      endif
       t=t*s
       if (t.lt.zero) t=0
 
@@ -9610,8 +15210,30 @@ contains
               cnow(jj+4+ia),w,tjj,inn)
          endif
       enddo
+      ! f(mu) of each row = b0 b(mu) / (integral of b over mu), then
+      ! interpolated between the rows, as the absolute coefficients of
+      ! lang=1.  ENDF-102 6.2.3.3 stores b(mu) = 0.5 f(mu)/f0 (integral
+      ! 0.5), the LAW=7 conversion of acer f(mu)/f0 (integral 1): the
+      ! integral removes the convention.  b0 interpolated times the
+      ! interpolated shape lost a third of the continuum next to a row
+      ! with b0 = 0; b0 was extrapolated outside the continuum and
+      ! negative values were kept (DLA, IAEA, 20 Dec 2026)
+      sb=tabmu(cnow(ii+2),na/2,inn)
+      if (sb.gt.zero) then
+         tii=cnow(ii+1)*tii/sb
+      else
+         tii=0
+      endif
+      sb=tabmu(cnow(jj+2),na/2,inn)
+      if (sb.gt.zero) then
+         tjj=cnow(jj+1)*tjj/sb
+      else
+         tjj=0
+      endif
       call terp1(x1,tii,x2,tjj,ep,t,lep)
-      t=t*s
+      if (ep.lt.cnow(inow)*(1-small).or.&
+        ep.gt.cnow(mnow)*(1+small)) t=0
+      if (t.lt.zero) t=0
 
    !--bad value for lang
    else
@@ -9646,6 +15268,7 @@ contains
    integer::i,lang
    real(kr)::epnext,epmax,w,cnow(*)
    ! internals
+   real(kr)::sb
    integer::ndnow,npnow,ncnow,inow,lnow,mnow,nl,na,l,iza2,inn,ia
    integer,parameter::mxlg=65
    real(kr)::enow,t,s,r,aa
@@ -9679,13 +15302,17 @@ contains
    if (lang.eq.1) then
       call legndr(w,p,na)
       t=0
+      ! the row of a line is E', b0, b1, ... bNA with b0 the probability
+      ! of the line: the sum took b(l) for P(l-1), the E' of the next row
+      ! for the last term, and multiplied by b0 again (as groupr f6dis)
+      ! (DLA, IAEA, 20 Dec 2026)
       do l=1,nl
          if (l.le.ncnow-1) then
-            t=t+(2*l-1)*p(l)*cnow(inow+1+l)/2
+            t=t+(2*l-1)*p(l)*cnow(inow+l)/2
          endif
       enddo
-      t=t*cnow(inow+1)
-      if (t.lt.zero) t=0
+      ! negative values kept when asked for (DLA, IAEA, 18 Dec 2026)
+      if (t.lt.zero.and..not.lraw6) t=0
 
    !--kalbach systematics
    else if (lang.eq.2) then
@@ -9694,8 +15321,17 @@ contains
       iza2=nint(zap)
       ! the incident particle is a neutron (see h6ddx)
       ! (DLA, IAEA, 5 Oct 2026)
-      aa=bacha(1,iza2,izat,enow,epnext)
-      t=aa*(cosh(aa*w)+r*sinh(aa*w))/(2*sinh(aa))
+      ! slope a given in the file (NA=2) (DLA, IAEA, 22 Dec 2026)
+      if (na.ge.2) then
+         aa=cnow(inow+3)
+      else
+         aa=bacha(1,iza2,izat,enow,epnext)
+      endif
+      if (abs(aa).gt.1.e-6_kr) then
+         t=aa*(cosh(aa*w)+r*sinh(aa*w))/(2*sinh(aa))
+      else
+         t=(1+r*aa*w)/2
+      endif
       t=t*s
       if (t.lt.zero) t=0
 
@@ -9709,7 +15345,16 @@ contains
               cnow(inow+3+ia),cnow(inow+4+ia),w,t,inn)
          endif
       enddo
-      t=t*cnow(inow+1)
+      ! f(mu) = b0 b(mu) / (integral of b over mu): ENDF-102 6.2.3.3
+      ! stores b(mu) = 0.5 f(mu)/f0 (integral 0.5), the LAW=7 conversion
+      ! of acer f(mu)/f0 (integral 1); the integral of the row removes the
+      ! convention (DLA, IAEA, 20 Dec 2026)
+      sb=tabmu(cnow(inow+2),na/2,inn)
+      if (sb.gt.zero) then
+         t=t*cnow(inow+1)/sb
+      else
+         t=0
+      endif
 
    !--illegal lang
    else
@@ -9733,6 +15378,9 @@ contains
    integer::iza1,iza
    real(kr)::aa,za,ac,zc,ab,zb,nc,nb,na,sa,sb
    real(kr)::ecm,ea,eb,x1,x3,fa,fb
+   integer,save::iza1s=-1,iza2s=-1,izats=-1
+   real(kr),save::sas,sbs,aas,acs,abs6
+   real(kr),save::esv=-1,epsv=-1,bsv=0
    character(60)::strng
    real(kr),parameter::third=.333333333e0_kr
    real(kr),parameter::twoth=.666666667e0_kr
@@ -9758,6 +15406,14 @@ contains
 
    iza1=iza1i
    if (iza1i.eq.0) iza1=1
+   if (iza1.eq.iza1s.and.iza2.eq.iza2s.and.izat.eq.izats.and.&
+     e.eq.esv.and.ep.eq.epsv) then
+      bacha=bsv
+      return
+   endif
+   ! separation energies kept for the same projectile, product and
+   ! target (DLA, IAEA, 19 Dec 2026)
+   if (iza1.ne.iza1s.or.iza2.ne.iza2s.or.izat.ne.izats) then
    iza=izat
    if (iza.eq.6000) iza=6012
    if (iza.eq.12000) iza=12024
@@ -9815,6 +15471,20 @@ contains
    if (iza2.eq.1003) sb=sb-s3
    if (iza2.eq.2003) sb=sb-s4
    if (iza2.eq.2004) sb=sb-s5
+   iza1s=iza1
+   iza2s=iza2
+   izats=izat
+   sas=sa
+   sbs=sb
+   aas=aa
+   acs=ac
+   abs6=ab
+   endif
+   sa=sas
+   sb=sbs
+   aa=aas
+   ac=acs
+   ab=abs6
    ecm=aa*e/ac
    ea=ecm*tomev+sa
    eb=tomev*ep*ac/ab+sb
@@ -9828,6 +15498,9 @@ contains
    if (iza2.eq.1) fb=half
    if (iza2.eq.2004) fb=2
    bacha=b1*x1+b2*x1**3+b3*fa*fb*x3**4
+   esv=e
+   epsv=ep
+   bsv=bacha
    return
    end function bacha
 
@@ -9894,23 +15567,22 @@ contains
    return
    end function h6psp
 
-   subroutine tabsq6(g,h,a,law,z,awr,e,yld)
+   subroutine tabsq6(g,h,a,law,lep,z,awr,e,yld)
    !-------------------------------------------------------------------
    ! Compute average of photon recoil energy from capture and
    ! corresponding damage energy for File 6 capture photons
+   ! The continuum is integrated with the half width of each interval
+   ! (the Gauss weights add to 2): it had twice its weight against
+   ! the discrete photons.  LEP=1 spectra are histograms, they were
+   ! taken lin-lin (DLA, IAEA, 17 Dec 2026)
    !-------------------------------------------------------------------
    use endf ! provides terp1
    ! externals
-   integer::law
+   integer::law,lep
    real(kr)::g,h,a(*),z,awr,e,yld(*)
    ! internals
-   integer::nd,np,ncyc,ibase,inn,nc,i,j,ip,ir,idis
-   real(kr)::ein,rein,x,y,xr,awc,xh,yh,xl,yl,dx,s,yield,enext
-   integer,parameter::nq=4
-   real(kr),dimension(nq),parameter::qp=(/&
-     -.86114e0_kr,-.33998e0_kr,.33998e0_kr,.86114e0_kr/)
-   real(kr),dimension(nq),parameter::qw=(/&
-     .34785e0_kr,.65215e0_kr,.65215e0_kr,.34785e0_kr/)
+   integer::nd,np,ncyc,ibase,inn,nc,i,j,ip,ir,idis,k
+   real(kr)::ein,rein,x,y,xr,awc,xh,yh,xl,yl,dx,s,yield,enext,xa,xb,xc
 
    !--initialize
    ein=2*tm
@@ -9923,16 +15595,28 @@ contains
    ncyc=nint(a(5))/np
    ibase=6
    inn=2
+   if (lep.eq.1) inn=1
 
    !--interpolate the photon yield
    ip=2
    ir=1
    call terpa(yield,e,enext,idis,yld(1),ip,ir)
+   ! above the last energy of the yield table (increasing energies)
+   ! the last yield, as sixbar uses it (DLA, IAEA, 23 Dec 2026)
+   ip=7+2*nint(yld(5))
+   ir=ip+2*nint(yld(6))-2
+   if (yld(ir).ge.yld(ip).and.e.gt.yld(ir)*(1+1.e-5_kr).and.&
+     yld(ir+1).ne.0) yield=yld(ir+1)
 
    !--accumulate contributions from discrete levels
    if (nd.ne.0) then
       do i=1,nd
          x=a(ibase+ncyc*(i-1)+1)
+         ! primary photons (e'<0) (DLA, IAEA, 18 Dec 2026)
+         if (x.lt.0.e0_kr) then
+            x=-x
+            if (lpsh6) x=x+e*awr/(awr+1)
+         endif
          y=a(ibase+ncyc*(i-1)+2)
          xr=x*x*rein
          g=g+xr*y
@@ -9954,14 +15638,29 @@ contains
          yl=yh
          yh=a(ibase+ncyc*(i-1)+2)
          if (xl.ne.xh) then
-            dx=xh-xl
-            do j=1,nq
-               x=xl+(1+qp(j))*dx/2
-               call terp1(xl,yl,xh,yh,x,y,inn)
-               xr=x*x*rein
-               g=g+qw(j)*xr*dx*y
-               h=h+qw(j)*df(xr,z,awr+1,z,awr)*dx*y
-               s=s+qw(j)*dx*y
+            ! the interval is divided at the photon energy whose recoil
+            ! energy is the displacement threshold, where the damage
+            ! function has a step (no rule converges across it)
+            ! (DLA, IAEA, 18 Dec 2026)
+            xb=sqrt(break*ein)
+            do k=1,2
+               xa=xl
+               xc=xh
+               if (xb.gt.xl.and.xb.lt.xh) then
+                  if (k.eq.1) xc=xb
+                  if (k.eq.2) xa=xb
+               else if (k.eq.2) then
+                  exit
+               endif
+               dx=(xc-xa)/2
+               do j=1,ng8
+                  x=xa+(1+g8x(j))*dx
+                  call terp1(xl,yl,xh,yh,x,y,inn)
+                  xr=x*x*rein
+                  g=g+g8w(j)*xr*dx*y
+                  h=h+g8w(j)*df(xr,z,awr+1,z,awr)*dx*y
+                  s=s+g8w(j)*dx*y
+               enddo
             enddo
          endif
       enddo
@@ -9980,6 +15679,7 @@ contains
    !-------------------------------------------------------------------
    use util ! provides error,mess
    use endf ! provides endf routines
+   use mathm ! provides legfit
    ! externals
    integer::idis,nle,lcd,matd,mfd,mtd,nin,nc
    real(kr)::e,enext,fle(*),c(nc)
@@ -9995,11 +15695,19 @@ contains
    save iso,iraw,ir,nne,ne,inn
    save elo,ehi,nlo,nhi,flo,fhi,ltt,ltt3,lttn
    save lct,awr,lnrm,lnul
+   ! tables with negative values (DLA, IAEA, 20 Dec 2026)
+   integer::kept
+   real(kr)::tl(5),area
+   logical::neglo,neghi
+   save neglo,neghi
 
    !--initialize
    idis=0
+   lnegfl=.false.
    if (e.gt.zero) go to 110
    iso=0
+   neglo=.false.
+   neghi=.false.
    lnrm=0
    lnul=0
    call findf(matd,mfd,mtd,nin)
@@ -10078,6 +15786,10 @@ contains
       else
          call hnorm(fnrm,lnrm,mfd,mtd,c(iraw+1))
       endif
+      call legfit(flo,nlo,tl,kept,area)
+      neglo=kept.ge.0
+      call legfit(fhi,nhi,tl,kept,area)
+      neghi=kept.ge.0
       ! check for total isotropy.
       if (ne.eq.2.and.nlo.eq.1.and.nhi.eq.1) iso=1
    endif
@@ -10098,7 +15810,34 @@ contains
    if (nle.eq.1) go to 150
    if (iso.eq.1) go to 150
    if (e.lt.ehi*(1-small)) go to 130
-   if (nne.eq.ne.and.e.lt.ehi+ehi/100) go to 130
+   ! ltt=3, node of the tape equal to the switch energy.  The tables
+   ! are used from the switch energy (below), which is right where the
+   ! evaluation has a repeated energy there: reconr leaves the lower
+   ! side just below it and the upper side at it.  Where the evaluation
+   ! gives the step with two energies a few units of the last digit
+   ! apart (FENDL-3.2d O-16 at 30 MeV: 3.0e7 and 3.000001e7) the node
+   ! at the switch energy carries the cross sections of the LOWER side:
+   ! it takes the Legendre coefficients (it took the tables: 17 % more
+   ! elastic heating at that node, and with tolgr=0 a ramp to it from
+   ! the node before) (DLA, IAEA, 24 Dec 2026)
+   if (nne.eq.ne.and.ltt3.eq.3.and.lttn.eq.1.and.&
+     e.le.ehi*(1+small)) then
+      if (lowsid(e)) then
+         write(strng,'(''mt'',i3,'': legendre side at the switch '',&
+           &''energy'',1p,e12.5,'' ev'')') mtd,e
+         call mess('hgtfle',strng,'node of the tape = lower side of a step')
+         go to 130
+      endif
+   endif
+   ! the 1 % above the last energy is for the end of the data.  With
+   ! ltt=3 it also acted at the last energy of the Legendre part:
+   ! the coefficients were extrapolated up to 1.01 times the switch
+   ! energy and the tables started there with a step (FENDL-3.2d
+   ! C-12: elastic heating +30 % from 20 to 20.2 MeV; inherited from
+   ! LANL).  At the switch energy and above the tables are used.
+   ! (DLA, IAEA, 23 Dec 2026)
+   if (nne.eq.ne.and.e.lt.ehi+ehi/100.and.&
+     .not.(ltt3.eq.3.and.lttn.eq.1)) go to 130
 
    !--no.  slide raw high energy data into low energy positions.
   120 continue
@@ -10107,6 +15846,7 @@ contains
    enddo
    nlo=nhi
    elo=ehi
+   neglo=neghi
 
    !--read in new raw data at high energy.
    if (nne.eq.ne.and.ltt3.eq.3.and.lttn.eq.1) then
@@ -10149,7 +15889,16 @@ contains
    else
       call hnorm(fnrm,lnrm,mfd,mtd,c(iraw+1))
    endif
-   if (ehi.le.e*(1+small).and.nne.lt.ne) go to 120
+   call legfit(fhi,nhi,tl,kept,area)
+   neghi=kept.ge.0
+   ! an energy that is above the last energy of the Legendre part of
+   ! an ltt=3 section when that energy is read here (the grid went
+   ! over its last interval in one step): the tables follow; the code
+   ! stopped and extrapolated the coefficients for that energy (seen
+   ! with the short grid of hpas2: FENDL-3.2d C-12 elastic heating
+   ! +25 % at 22 MeV; inherited from LANL) (DLA, IAEA, 23 Dec 2026)
+   if (ehi.le.e*(1+small).and.(nne.lt.ne.or.&
+     (ltt3.eq.3.and.lttn.eq.1))) go to 120
 
    !--yes.  interpolate for coefficients at desired energy.
   130 continue
@@ -10168,6 +15917,7 @@ contains
       endif
    enddo
    nle=nlmax
+   lnegfl=neglo.or.neghi
    enext=ehi
    if (inn.eq.1) idis=1
    return
@@ -10470,7 +16220,7 @@ contains
    ! internals
    integer::l2flg,imax,lmax,i,istor,nb,nw,j,lg,mt0,mt0old,n,jm1
    integer::kk,k,ii,kp1,l,ja,jb,lm1,ip1,mtl,no455,lnu
-   integer::mf,mt,l1,l2,n1,n2,nnu,idone,imax2
+   integer::mf,mt,l1,l2,n1,n2,nnu,imax2
    integer::i10,maths,mtnow,mtmess,mttst,nn
    integer::m1,m2,nmf3,nmf12
    integer,parameter::nqmx=450
@@ -10479,12 +16229,19 @@ contains
    integer::ngam(300)
    integer::mtq(nqmx)
    real(kr)::eeq(nqmx)
+   ! QM, QI, LR of the MF3 sections and levels reached by the cascade
+   ! (DLA, IAEA, 20 Dec 2026)
+   real(kr)::qmth(nqmx),qith(nqmx)
+   integer::lrth(nqmx),kgs,nqdef,nolev,mtolev
+   logical,dimension(:),allocatable::have
    real(kr),dimension(:),allocatable::scr
+   ! longer lists (DLA, IAEA, 20 Dec 2026)
+   real(kr),dimension(:),allocatable::sgrow
    real(kr),dimension(:),allocatable::e,eg,es,y,aa,r
    ! lo=2 cascade: transition probabilities TP kept for the propagation
    ! of the level populations (DLA, IAEA, 3 Nov 2026)
    real(kr),dimension(:),allocatable::tpr
-   integer::nmiss3,iq3,kq3,ngpb3
+   integer::nmiss3,k3,ngpb3
    real(kr)::emiss3,gpb3
    character(66)::strng3
    real(kr),dimension(:),allocatable::nu,tmpnu
@@ -10575,6 +16332,9 @@ contains
       nmf3=nmf3+1
       mtq(nmf3)=mth
       eeq(nmf3)=scr(2)
+      qmth(nmf3)=scr(1)
+      qith(nmf3)=scr(2)
+      lrth(nmf3)=nint(scr(4))
       call tosend(nin,0,0,scr)
       go to 10
    elseif (mfh.eq.12) then
@@ -10653,6 +16413,7 @@ contains
       istor=1
       imax2=imax*imax
       allocate(e(imax))
+      if (.not.allocated(have)) allocate(have(imax))
       allocate(eg(lmax))
       allocate(es(lmax))
       allocate(y(lmax))
@@ -10678,6 +16439,14 @@ contains
    l2flg=1
    l=1
    call listio(nin,0,0,scr(l),nb,nw)
+   ! a list longer than one page: scr enlarged to the whole record and
+   ! all the pages read into it.  The next pages
+   ! overwrote the heap beyond the npage+50 words of scr (DLA, IAEA, 20 Dec 2026)
+   if (6+nint(scr(5)).gt.size(scr)) then
+      allocate(sgrow(6+nint(scr(5))+50))
+      sgrow(1:nw)=scr(1:nw)
+      call move_alloc(sgrow,scr)
+   endif
    l=l+nw
    do while (nb.ne.0)
       call moreio(nin,0,0,scr(l),nb,nw)
@@ -10717,38 +16486,85 @@ contains
       elseif (iverf.le.5) then
          m2=m1+17
       endif
+      ! level energies: QM - QI, with the QM of the sections of this
+      ! family without break-up (LR=0).  The threshold (Ethr*A/(A+1),
+      ! i.e. -QI) was the level energy only for inelastic scattering of
+      ! a target in its ground state: (n,p), (n,a) ... families and
+      ! isomeric targets gave transitions to unknown levels (FENDL-3.2d
+      ! Fe-56 MT801: 0.238 instead of 0.564 MeV).  Kept, with a message,
+      ! where no QM can be used.  The branchings of the previous family
+      ! are cleared: a level of this family without its own section
+      ! took those of the previous family ((DLA, IAEA, 20 Dec 2026))
+      aa=0
+      tpr=0
+      have=.false.
+      have(1)=.true.
+      kgs=0
+      do nn=1,nmf3
+         if (kgs.eq.0.and.mtq(nn).gt.mt0.and.mtq(nn).le.m2.and.&
+           lrth(nn).eq.0) kgs=nn
+      enddo
+      nqdef=0
       nn=1
       mttst=-1
       do while (mttst.lt.m2.and.nn.le.nmf3)
          mttst=mtq(nn)
-         if (mttst.ge.m1.and.mttst.le.m2) e(mttst-mt0)=-eeq(nn)
+         if (mttst.ge.m1.and.mttst.le.m2) then
+            e(mttst-mt0)=-1
+            if (kgs.gt.0) e(mttst-mt0)=qmth(kgs)-qith(nn)
+            if (e(mttst-mt0).lt.zero) then
+               e(mttst-mt0)=-eeq(nn)
+               nqdef=nqdef+1
+            endif
+         endif
          nn=nn+1
       enddo
+      if (nqdef.gt.0) then
+         write(strng3,'(''mf3 mt'',i3,''-'',i3,'':'',i3,&
+           &'' level energies from -qi'')') m1,m2,nqdef
+         call mess('hconvr',strng3,'no qm of a level without break-up')
+      endif
    endif
    j=mth-mt0
    e(j)=scr(1)
+   have(j)=.true.
    n=n2h
    jm1=j-1
    ngpb3=0
    gpb3=0
-   do kk=1,jm1
-      k=jm1-kk+1
-      ii=0
-      idone=0
-      do while (ii.lt.n.and.idone.eq.0)
-         ii=ii+1
-         i=ii
-         ei=scr(6+(lg+1)*i-lg)
-         if (ei.eq.zero.and.e(k).eq.zero) then
-            idone=1
-         elseif (ei.ne.zero) then
-            if (abs(ei-e(k))/ei.le.0.0001_kr) idone=1
-         endif
-      enddo
-      if (idone.eq.0) then
-         aa((k-1)*imax+j)=0
-         tpr((k-1)*imax+j)=0
-         r((k-1)*imax+j)=0
+   nmiss3=0
+   emiss3=0
+   nolev=0
+   do k=1,jm1
+      aa((k-1)*imax+j)=0
+      tpr((k-1)*imax+j)=0
+   enddo
+   ! each transition goes to one level only, the nearest one within
+   ! 1.e-4 of ES.  The levels were searched for a transition instead:
+   ! two levels closer than the tolerance took the same one (level and
+   ! cascade counted twice), and only the first of two transitions with
+   ! the same ES was used (DLA, IAEA, 17 Dec 2026)
+   do i=1,n
+      ei=scr(6+(lg+1)*i-lg)
+      k3=0
+      if (ei.eq.zero) then
+         k3=1
+      else
+         do k=1,jm1
+            if (abs(ei-e(k))/ei.le.0.0001_kr) then
+               if (k3.eq.0) then
+                  k3=k
+               else if (abs(ei-e(k)).lt.abs(ei-e(k3))) then
+                  k3=k
+               endif
+            endif
+         enddo
+      endif
+      if (k3.eq.0) then
+         ! transition to a level not found among the levels of this
+         ! reaction: ignored, with a warning (DLA, IAEA, 3 Nov 2026)
+         nmiss3=nmiss3+1
+         emiss3=ei
       else
          p=scr(7+(lg+1)*i-lg)
          g=1
@@ -10759,10 +16575,19 @@ contains
             ngpb3=ngpb3+1
             gpb3=g
          endif
-         aa((k-1)*imax+j)=p*g
-         tpr((k-1)*imax+j)=p
-         r((k-1)*imax+j)=p
+         aa((k3-1)*imax+j)=aa((k3-1)*imax+j)+p*g
+         tpr((k3-1)*imax+j)=tpr((k3-1)*imax+j)+p
+         ! a level without its own lo=2 section: its photons are not
+         ! known ((DLA, IAEA, 20 Dec 2026))
+         if (.not.have(k3)) then
+            nolev=nolev+1
+            mtolev=mt0+k3
+         endif
       endif
+   enddo
+   do kk=1,jm1
+      k=jm1-kk+1
+      r((k-1)*imax+j)=tpr((k-1)*imax+j)
       if (k.ne.jm1) then
          kp1=k+1
          do ii=kp1,jm1
@@ -10776,24 +16601,6 @@ contains
          enddo
       endif
    enddo
-   ! transitions to levels not found among the levels of this
-   ! reaction: ignored, with a warning (DLA, IAEA, 3 Nov 2026)
-   nmiss3=0
-   emiss3=0
-   do iq3=1,n
-      ei=scr(6+(lg+1)*iq3-lg)
-      idone=0
-      do kq3=1,jm1
-         if (ei.eq.zero.and.e(kq3).eq.zero) idone=1
-         if (ei.ne.zero) then
-            if (abs(ei-e(kq3))/ei.le.0.0001_kr) idone=1
-         endif
-      enddo
-      if (idone.eq.0) then
-         nmiss3=nmiss3+1
-         emiss3=ei
-      endif
-   enddo
    if (ngpb3.gt.0) then
       write(strng3,'(''mf12 mt'',i3,'':'',i3,'' gp outside [0,1], e.g.'',&
         &1p,e10.3)') mth,ngpb3,gpb3
@@ -10803,6 +16610,11 @@ contains
       write(strng3,'(''mf12 mt'',i3,'':'',i3,'' transitions to unknown'',&
         &'' level es='',1p,e10.3)') mth,nmiss3,emiss3
       call mess('hconvr',strng3,'transition ignored (lo=2)')
+   endif
+   if (nolev.gt.0) then
+      write(strng3,'(''mf12 mt'',i3,'':'',i3,'' transitions to mt'',i3,&
+        &'' (no lo=2 section)'')') mth,nolev,mtolev
+      call mess('hconvr',strng3,'photons of that level not given')
    endif
    l=0
    ysum=0
@@ -11087,7 +16899,7 @@ contains
    real(kr)::damep,hx,hxp,subtot,elo,ehi,x,y
    real(kr)::en102
    real(kr),dimension(:),allocatable::sk,sd,sy
-   real(kr)::c(64)
+   real(kr)::c(ncrec)
    integer::kgb,kg
    integer::imt(50)
    real(kr),dimension(:),allocatable::scr
@@ -11106,6 +16918,9 @@ contains
    ! data, photons in mt3 (DLA, IAEA, 13 Oct 2026)
    real(kr),dimension(:),allocatable::p3,k3
    logical::has3,has102,l26,l27
+   ! mt3 on the pendf tape (DLA, IAEA, 23 Dec 2026)
+   logical::lmt3
+   real(kr)::sgq
    ! damage (d3) and number (y3) of the mt3 photons; capture photon
    ! kicks for the damage and the kkerma=2 lower limit
    ! (DLA, IAEA, 18 Oct 2026)
@@ -11115,6 +16930,21 @@ contains
    logical::l26d
    integer::ip402,ip401,ip304,n3c
    real(kr)::kpp,edq,eth3,eth4,q3c,x3c,ea3,rr3,eg3,pc3,rm3,en3,en4,et
+   ! mt3 photons that capture cannot have emitted (DLA, IAEA, 25 Dec 2026)
+   real(kr)::df3,f3m,e3m
+   integer::n3m
+   real(kr),parameter::tol3m=1.e-6_kr
+   ! threshold of a section = its last node with zero cross section
+   ! (DLA, IAEA, 25 Dec 2026)
+   real(kr)::ez,etz
+   real(kr),parameter::ethsh=1.e-10_kr
+   ! mt3 photons distributed (DLA, IAEA, 18 Dec 2026)
+   logical::l9,lc9,l27e,lfis9
+   integer::n9,n9u,n9s,n9f
+   real(kr)::rem9,w9t,lft9,e9a,f9m,e9m
+   real(kr)::a9t,a9,fa9,ff9,f9s,e9s
+   real(kr)::b9t,b9,fb9,f9f,e9f
+   real(kr),parameter::tol9=1.e-3_kr
 
    !--allocate buffers for loada/finda
    allocate(bufo(nbuf))
@@ -11157,6 +16987,20 @@ contains
       enddo
       mt301=(npk-1)*2+2
    endif
+   ! is mt3 on the pendf tape?  reconr writes it, as the sum of its
+   ! parts, when the evaluation gives photons for mt3
+   ! (DLA, IAEA, 23 Dec 2026)
+   lmt3=.false.
+   call findf(matd,3,1,nin)
+   do
+      call contio(nin,0,0,scr,nb,nw)
+      if (math.ne.matd.or.mfh.ne.3.or.mth.gt.3) exit
+      if (mth.eq.3) then
+         lmt3=.true.
+         exit
+      endif
+      call tosend(nin,0,0,scr)
+   enddo
   100 continue
    call contio(nscr,0,0,scr,nb,nw)
    if (mfh.eq.12) mgam=1
@@ -11169,6 +17013,19 @@ contains
    call findf(matd,mfc,mtc,nscr)
    npkk=npk
    if (kchk.eq.1) npkk=3*npk-2+ngk
+   ! weights for the mt3 photons (DLA, IAEA, 18 Dec 2026)
+   kw9=npkk
+   npkk=npkk+nk9
+   ! fixed part of the weights (DLA, IAEA, 24 Dec 2026)
+   ka9=npkk
+   na9=0
+   if (kchk.eq.1) na9=nk9
+   npkk=npkk+na9
+   ! prompt photons of fission (DLA, IAEA, 24 Dec 2026)
+   kb9=npkk
+   nb9=0
+   if (kchk.eq.1.and.mt458.eq.1) nb9=nk9
+   npkk=npkk+nb9
    if (mgam.gt.0) npkk=npkk+3
    npkt=npk-1
 
@@ -11209,6 +17066,24 @@ contains
    mtd=mth
    mtx=mth
    if (mth.eq.3) mtd=1
+   ! the multiplicities of the mt3 photons are multiplied by mt3 of
+   ! the pendf tape.  The code took mt1 minus mt2 in two passes, each
+   ! with the seven digits of the tape: where the elastic cross
+   ! section is much larger than the nonelastic one the difference
+   ! has few digits left, while e+q multiplies mt102, and the capture
+   ! kerma (a small difference of both) had node to node noise
+   ! (FENDL-3.2d Mo-98: capture heating per capture 144 to 167 eV at
+   ! 467 eV; thermal mt301 of the Mo isotopes 12 to 21 eV b;
+   ! inherited from LANL).  mt1 - mt2 is kept, with a message, when
+   ! the tape has no mt3.  (DLA, IAEA, 23 Dec 2026)
+   if (mth.eq.3.and.mfh.eq.12) then
+      if (lmt3) then
+         mtd=3
+      else
+         call mess('gheat','mt3 photons: no mt3 on the pendf tape',&
+           'mt1 - mt2 used')
+      endif
+   endif
    if (mth.eq.3) has3=.true.
    if (mth.eq.102) has102=.true.
    if (iprint.eq.1.and.mfh.eq.12.and.idame.gt.0.and.mtd.eq.102)&
@@ -11309,12 +17184,30 @@ contains
    i=i+1
    call finda(i,c,npkk,iold,bufo,nbuf)
    e=sigfig(c(1),9,0)
+   if (lqm) then
+      cbq(1:nqc)=c(1:nqc)
+      sgq=0
+   endif
    if (e.lt.elow*(1-small).or.e.gt.ehigh*(1+small)) go to 180
    call gety1(e,enext,jdis,y,nscr,scr)
    x=zero
    if (mfd.eq.3) then
       call gety2(e,enext,idis,x,nin,b)
       if (x.eq.zero) go to 195
+   endif
+   ! model and photon production for the selection of nodes: the
+   ! cross section of this pass is that of the reaction (File 12) or
+   ! the photon production cross section itself (File 13); the pass
+   ! of mt2 for the mt3 photons subtracts (DLA, IAEA, 23 Dec 2026)
+   if (lqm) then
+      if (mfd.eq.3) then
+         sgq=x
+         dtq(1)=x*y
+         if (mtd.eq.2) dtq(1)=-x*y
+      else
+         sgq=y
+         dtq(1)=y
+      endif
    endif
    if (lqx.ne.0) call terpa(q,e,enx,idx,qbar(lqx),ipx,irx)
    egk=egkr
@@ -11371,7 +17264,7 @@ contains
             if (c(2+2*npkt).lt.c(2+npkt)) c(2+2*npkt)=c(2+npkt)
             do ii=1,nmt
                indxx=imt(ii)
-               if (mtp(indxx).lt.442) then
+               if (.not.lspec(mtp(indxx))) then
                   c(indxx+npkt)=c(indxx+npkt)+dlt
                   if (c(indxx+2*npkt).lt.c(indxx+npkt))&
                     c(indxx+2*npkt)=c(indxx+npkt)
@@ -11457,8 +17350,8 @@ contains
    if (nmt.gt.0) then
       do ii=1,nmt
          indxx=imt(ii)
-         if (mtp(indxx).ge.444) c(indxx)=c(indxx)+dame
-         if (mtp(indxx).lt.442) c(indxx)=c(indxx)+h
+         if (ldamp(mtp(indxx))) c(indxx)=c(indxx)+dame
+         if (.not.lspec(mtp(indxx))) c(indxx)=c(indxx)+h
          if (mtp(indxx).eq.442) c(indxx)=c(indxx)-h
          if (mtp(indxx).eq.443.and.mth.eq.102) c(indxx)=c(indxx)+hk
          if (kkerma.eq.1.and.mtp(indxx).eq.443.and.mth.eq.102) then
@@ -11526,7 +17419,7 @@ contains
    if (nmt.gt.0) then
       do ii=1,nmt
          indxx=imt(ii)
-         if (mtp(indxx).lt.442) c(indxx)=c(indxx)+h
+         if (.not.lspec(mtp(indxx))) c(indxx)=c(indxx)+h
          if (mtp(indxx).eq.442) c(indxx)=c(indxx)-h
       enddo
    endif
@@ -11548,11 +17441,21 @@ contains
    endif
   180 continue
   195 continue
+   if (lqm) call qacc(i,c,sgq)
    it=i
    if (i.eq.ne) it=-it
    call loada(it,c,npkk,inew,bufn,nbuf)
    if (abs(e-elist(ilist)).lt.small*e) ilist=ilist+1
    if (i.lt.ne) go to 190
+   ! the table of this subsection is read to its end: the next record
+   ! of the tape must be the next table or the end of the section.
+   ! The loop above reads the last pages of a table only when a node
+   ! of the grid lies there, inside the range where the photons are
+   ! given; that is so with the grid of the tape, not with the few
+   ! nodes of the second pass of the common grid (hpas2)
+   ! (DLA, IAEA, 23 Dec 2026)
+   e=big
+   call gety1(e,enxt,jdis,y,nscr,scr)
 
    !--loop over all subsections and reactions.
    isave=iold
@@ -11638,6 +17541,44 @@ contains
    l26=has3.and..not.has102.and.kkerma.ne.1.and.&
      ip402+ip401+ip304.gt.0
    l27=has3.and.has102.and.kkerma.ge.2.and.ip304.gt.0
+   ! The mt3 photon energy that the rules above take from no partial
+   ! kerma (above eth4; at every energy when mt102 has its photons and
+   ! kkerma=0) is distributed among the nonelastic reactions without
+   ! their own photon data at that energy, in proportion to their
+   ! weights w = energy-balance heating above the lower kinematic limit
+   ! (nheat, k9acc): partial = partial - lam*w, lam = rest/sum(w), at
+   ! most 1.  No reaction goes below its lower limit; where the sum of
+   ! the weights is zero, or the photons exceed it, the rest is not
+   ! distributed (message).  mt301 and 303 are not changed.
+   ! The kkerma>=2 rule above (mt3 photons to 304 below eth4) is used
+   ! only where capture and fission have their own photon data at that
+   ! energy (ENDF/B-VIII.1 Np-237 gives them up to 0.549 MeV and all
+   ! the photons in mt3 above).  (DLA, IAEA, 18 Dec 2026)
+   l9=nk9.gt.0.and.has3
+   lc9=.false.
+   if (l9.and..not.has102) then
+      do i=1,n3d
+         if (mt3d(i).eq.102) lc9=.true.
+      enddo
+   endif
+   lfis9=.false.
+   do i=1,n3d
+      if (mt3d(i).eq.18.or.mt3d(i).eq.19) lfis9=.true.
+   enddo
+   n9=0
+   n9u=0
+   n9s=0
+   f9s=0
+   e9s=0
+   n9f=0
+   f9f=0
+   e9f=0
+   e9a=0
+   f9m=0
+   e9m=0
+   n3m=0
+   f3m=0
+   e3m=0
    ! capture damage from the mt3 photons (all kkerma modes)
    ! (DLA, IAEA, 18 Oct 2026)
    nmt2=0
@@ -11645,15 +17586,27 @@ contains
    l26d=.false.
    if (has3.and..not.has102.and.idame.gt.0) then
       do ii=1,nmt2
-         if (mtp(imt2(ii)).ge.444) l26d=.true.
+         if (ldamp(mtp(imt2(ii)))) l26d=.true.
       enddo
    endif
-   if (l26.or.l27.or.l26d) then
+   if (l26.or.l27.or.l26d.or.l9) then
       ! first inelastic threshold (eth3) and first endothermic
       ! threshold of the other nonelastic reactions (eth4) from the pendf
       ! (DLA, IAEA)
+      ! The threshold of a section is its last node with zero cross
+      ! section (ez), shaded up by less than the distance between two
+      ! energies of the tape, so that e.lt.eth is true up to that node
+      ! and false above it.  It was the first node above zero: a node
+      ! that tolgr adds between the two has a cross section above
+      ! zero and was treated as below the threshold (FENDL-3.2d Mo-95:
+      ! mt4 zero at 206.3 keV, next node of the tape 250 keV; mt402
+      ! up to 3.45 % at the four nodes added between them).  Nothing
+      ! changes on the nodes of the tape: none lies between the two.
+      ! A section that starts above zero keeps its first energy.
+      ! (DLA, IAEA, 25 Dec 2026)
       eth3=big
       eth4=big
+      enx3=big
       call findf(matd,3,1,nin)
       do
          call contio(nin,0,0,b,nb,nw)
@@ -11663,6 +17616,7 @@ contains
          if (mth.eq.4.or.mth.eq.5.or.mth.eq.11.or.&
            (mth.ge.16.and.mth.le.91).or.mth.ge.103) then
             et=big
+            ez=-1
             e=0
             call gety1(e,enxt,idis,x,nin,b)
             if (x.gt.zero) et=e
@@ -11670,20 +17624,37 @@ contains
                if (enxt.le.e) exit
                e=enxt
                call gety1(e,enxt,idis,x,nin,b)
-               if (x.gt.zero) et=e
+               if (x.gt.zero) then
+                  et=e
+               else
+                  ez=e
+               endif
             enddo
+            etz=et
+            if (et.lt.big.and.ez.gt.zero) etz=ez*(1+ethsh)
             if (mth.eq.4.or.(mth.ge.51.and.mth.le.91)) then
-               if (et.lt.eth3) eth3=et
+               if (etz.lt.eth3) eth3=etz
             else if ((mth.ge.18.and.mth.le.21).or.mth.eq.38) then
                continue
             else if (et.gt.1) then
-               if (et.lt.eth4) eth4=et
+               if (etz.lt.eth4) eth4=etz
+            endif
+            ! reactions that emit a particle after a neutron: below
+            ! the lowest of their thresholds every level that can be
+            ! excited is bound (kcons3) (DLA, IAEA, 25 Dec 2026)
+            if (mth.eq.11.or.mth.eq.16.or.mth.eq.17.or.&
+              (mth.ge.22.and.mth.le.25).or.&
+              (mth.ge.28.and.mth.le.30).or.&
+              (mth.ge.32.and.mth.le.37).or.&
+              mth.eq.41.or.mth.eq.42.or.mth.eq.44.or.mth.eq.45) then
+               if (etz.lt.enx3) enx3=etz
             endif
          endif
          call tosend(nin,0,0,b)
       enddo
+      if (enx3.ge.big) enx3=0
       ! capture cross section and q value (DLA, IAEA)
-      if (l26.or.l26d) then
+      if (l26.or.l26d.or.lc9) then
          call findf(matd,3,102,nin)
          call contio(nin,0,0,b,nb,nw)
          e=0
@@ -11698,13 +17669,25 @@ contains
          call finda(i,c,npkk,iold,bufo,nbuf)
          e=c(1)
          x3c=0
-         if (l26.or.l26d) call gety1(e,enxt,idis,x3c,nin,b)
+         if (l26.or.l26d.or.lc9) call gety1(e,enxt,idis,x3c,nin,b)
+         ! mt3 photon energy not taken from any partial kerma
+         ! (DLA, IAEA, 18 Dec 2026)
+         rem9=p3(i)
          ! mt3 photons to 304 below eth4 (DLA, IAEA, 14 Oct 2026)
-         if (l27.and.e.lt.eth4.and.p3(i).ne.zero) then
+         ! only where capture and fission have their own photon data at
+         ! this energy; elsewhere they are distributed
+         ! (DLA, IAEA, 18 Dec 2026)
+         l27e=l27.and.e.lt.eth4
+         if (l27e.and.nk9.gt.0) then
+            if (.not.ownph(102,e)) l27e=.false.
+            if (lfis9.and..not.ownph(18,e)) l27e=.false.
+         endif
+         if (l27e.and.p3(i).ne.zero) then
             c(ip304)=c(ip304)-p3(i)
             n3c=n3c+1
+            rem9=0
          endif
-         if ((l26.or.l26d).and.x3c.gt.zero.and.p3(i).ne.zero) then
+         if ((l26.or.l26d.or.lc9).and.x3c.gt.zero.and.p3(i).ne.zero) then
             if (e.lt.eth3) then
                pc3=p3(i)
             else
@@ -11714,6 +17697,9 @@ contains
                eg3=ea3/(1+rr3)
                pc3=min(x3c*eg3,p3(i))
             endif
+            ! capture share out of the rest (DLA, IAEA, 18 Dec 2026)
+            rem9=p3(i)-pc3
+            if (l26.and.ip304.gt.0.and.e.lt.eth4) rem9=0
             if (l26) then
                rm3=p3(i)-pc3
                if (ip402.gt.0) c(ip402)=c(ip402)-pc3
@@ -11740,7 +17726,7 @@ contains
                dc3=dc3-x3c*damn
                do ii=1,nmt2
                   indxx=imt2(ii)
-                  if (mtp(indxx).ge.444) c(indxx)=c(indxx)+dc3
+                  if (ldamp(mtp(indxx))) c(indxx)=c(indxx)+dc3
                enddo
                ndm=ndm+1
             endif
@@ -11773,6 +17759,142 @@ contains
                   nfl=nfl+1
                endif
             endif
+            ! Below the first inelastic threshold all the mt3 photons
+            ! were given to capture (pc3=p3).  The part that capture
+            ! cannot have emitted - its energy balance below its lower
+            ! limit, the recoil of the neutron and of the photon kicks
+            ! - stayed in the total balance, which fell to the sum of
+            ! the lower limits: the other reactions open there
+            ! (exothermic (n,p), (n,a)) counted in mt301 with their
+            ! lower limit although the rule had left them no photons.
+            ! FENDL-3.2d Mo-95: the multiplicity of mf12 mt3 is that of
+            ! the capture cascade, 9.15 MeV per nonelastic reaction,
+            ! also for (n,a) with e+q = 6.39 MeV; in mt301 the (n,a)
+            ! reaction had 0.27 MeV per reaction (recoil of Zr-92).
+            ! That part is put back in the total (and in mt303, mt401
+            ! and the groups of kkerma=3): mt301 = elastic + capture at
+            ! its limit + the balance of the other reactions.  Nothing
+            ! changes where capture is the only reaction open.
+            ! Not in a file whose mt3 photons cover fission: there the
+            ! photons that capture cannot have emitted are those of
+            ! fission, really emitted, and the balance of the total is
+            ! right (protection: the fissile files with photons lumped
+            ! in mt3 of FENDL-3.2d, ENDF/B-VIII.1 and JEFF-4.0 give
+            ! the capture photons apart).  (DLA, IAEA, 25 Dec 2026)
+            if (l26.and.kkerma.ge.2.and.kchk.eq.1.and.ip402.gt.0.and.&
+              e.lt.eth3.and..not.lfis9) then
+               df3=c(ip402+npkt)-c(ip402)
+               ! only where it changes mt301: if the total with that
+               ! part is not above its lower limit (capture is the
+               ! only reaction with energy above its own), mt301 is
+               ! the sum of the lower limits either way (kcons2) and
+               ! the records are left as they are
+               if (df3.gt.zero.and.&
+                 c(2)+df3-c(2+npkt).gt.tol3m*abs(c(2+npkt))) then
+                  c(2)=c(2)+df3
+                  if (mt303.gt.0) c(mt303)=c(mt303)+df3
+                  if (ip401.gt.0) c(ip401)=c(ip401)+df3
+                  if (ngk.gt.0) then
+                     kgb=3*npk-2
+                     c(kgb+4)=c(kgb+4)+df3
+                     c(kgb+10)=c(kgb+10)+df3
+                  endif
+                  n3m=n3m+1
+                  if (p3(i).gt.zero) then
+                     if (df3/p3(i).gt.f3m) then
+                        f3m=df3/p3(i)
+                        e3m=e
+                     endif
+                  endif
+               endif
+            endif
+         endif
+         ! rest of the mt3 photons distributed among the nonelastic
+         ! reactions without photon data (DLA, IAEA, 18 Dec 2026)
+         if (l9.and.rem9.gt.zero) then
+            w9t=c(kw9+1)
+            lft9=rem9
+            if (w9t.gt.zero) then
+               ! two steps: first the photon energy that every
+               ! reaction must emit (a9t, its energy balance above its
+               ! upper kinematic limit), then the rest with one factor
+               ! on the free part of the weights.  One factor on the
+               ! whole weight left the reactions with fixed photon
+               ! energy (levels, mt91, (n,2n)) above their own upper
+               ! limit wherever the photons did not suffice for all
+               ! (FENDL-3.2d Mo-92 at 14 MeV: 3.7 MeV per inelastic
+               ! continuum reaction deposited locally, limit 0.18) and
+               ! took those photons from the reactions with charged
+               ! particles.  Photons below the fixed part: shared in
+               ! proportion to it, with a message (the evaluation gives
+               ! fewer photons than the kinematics requires).
+               ! (DLA, IAEA, 24 Dec 2026)
+               ! Fission with MF1/MT458: its prompt photon energy
+               ! (b9t = EGP x cross section, k9acc) is given in a
+               ! second step, after the part fixed by the kinematics
+               ! and before the free part.  Where the photons do not
+               ! reach it fission keeps the rest (message): in the
+               ! same step as the levels the lack would be shared with
+               ! them and with capture, whose photon energy is exact
+               ! (six actinides with the photons of fission given
+               ! apart: fission photons of the file 0.78 to 1.08 of
+               ! EGP).  (DLA, IAEA, 24 Dec 2026)
+               a9t=0
+               if (na9.gt.0) a9t=min(c(ka9+1),w9t)
+               b9t=0
+               if (nb9.gt.0) b9t=min(c(kb9+1),w9t-a9t)
+               fb9=1
+               if (rem9.ge.w9t) then
+                  fa9=1
+                  ff9=1
+               else if (rem9.ge.a9t+b9t) then
+                  fa9=1
+                  ff9=(rem9-a9t-b9t)/(w9t-a9t-b9t)
+               else if (rem9.ge.a9t) then
+                  fa9=1
+                  fb9=(rem9-a9t)/b9t
+                  ff9=0
+                  if (1-fb9.gt.tol9) then
+                     n9f=n9f+1
+                     if (1-fb9.gt.f9f) then
+                        f9f=1-fb9
+                        e9f=e
+                     endif
+                  endif
+               else
+                  fa9=rem9/a9t
+                  fb9=0
+                  ff9=0
+                  if (1-fa9.gt.tol9) then
+                     n9s=n9s+1
+                     if (1-fa9.gt.f9s) then
+                        f9s=1-fa9
+                        e9s=e
+                     endif
+                  endif
+               endif
+               do ii=3,npk
+                  if (lspec(mtp(ii)).or.mtp(ii).eq.303) cycle
+                  if (c(kw9+ii-1).gt.zero) then
+                     a9=0
+                     if (na9.gt.0) a9=min(c(ka9+ii-1),c(kw9+ii-1))
+                     b9=0
+                     if (nb9.gt.0) b9=min(c(kb9+ii-1),c(kw9+ii-1)-a9)
+                     c(ii)=c(ii)-fa9*a9-fb9*b9&
+                       -ff9*(c(kw9+ii-1)-a9-b9)
+                  endif
+               enddo
+               lft9=rem9-fa9*a9t-fb9*b9t-ff9*(w9t-a9t-b9t)
+               n9=n9+1
+               if (n9.eq.1) e9a=e
+            endif
+            if (lft9.gt.tol9*p3(i)) then
+               n9u=n9u+1
+               if (lft9.gt.f9m*p3(i)) then
+                  f9m=lft9/p3(i)
+                  e9m=e
+               endif
+            endif
          endif
          it=i
          if (i.eq.ne) it=-it
@@ -11781,6 +17903,34 @@ contains
       isave=iold
       iold=inew
       inew=isave
+      if (l9.and.n9.gt.0) then
+         write(strng1,'(''mt3 photons distributed among the nonelastic'',&
+           &'' reactions'')')
+         write(strng2,'(''without photon data from'',1p,e10.3,&
+           &'' ev ('',i7,'' energies)'')') e9a,n9
+         call mess('gheat',strng1,strng2)
+      endif
+      if (l9.and.n9s.gt.0) then
+         write(strng1,'(''mt3 photons below the fixed part at'',i7,&
+           &'' energies'')') n9s
+         write(strng2,'(''of the reactions: up to'',f6.1,&
+           &'' % short at'',1p,e10.3,'' ev'')') 100*f9s,e9s
+         call mess('gheat',strng1,strng2)
+      endif
+      if (l9.and.n9f.gt.0) then
+         write(strng1,'(''mt3 photons do not cover egp of mt458 at'',&
+           &i7,'' energies'')') n9f
+         write(strng2,'(''fission keeps the rest: up to'',f6.1,&
+           &'' % short at'',1p,e10.3,'' ev'')') 100*f9f,e9f
+         call mess('gheat',strng1,strng2)
+      endif
+      if (l9.and.n9u.gt.0) then
+         write(strng1,'(''mt3 photons above what these reactions can'',&
+           &'' give at'',i7,'' energies'')') n9u
+         write(strng2,'(''not distributed: up to'',f6.1,&
+           &'' % of them at'',1p,e10.3,'' ev'')') 100*f9m,e9m
+         call mess('gheat',strng1,strng2)
+      endif
       ! message: thresholds eth3 (all mt3 photons to capture below it)
       ! and eth4 (rest of the mt3 photons to 304 below it) (DLA, IAEA)
       en3=eth3
@@ -11805,6 +17955,14 @@ contains
          write(strng2,'(''at'',i8,'' energies'')') ndm
          call mess('gheat',strng1,strng2)
       endif
+   endif
+   ! mt3 photons that capture cannot have emitted (DLA, IAEA, 25 Dec 2026)
+   if (n3m.gt.0) then
+      write(strng1,'(''mt3 photons above what capture can emit at'',&
+        &i7,'' en.'')') n3m
+      write(strng2,'(''not charged to the others: up to'',1p,e9.2,&
+        &'' at'',e10.3,'' ev'')') f3m,e3m
+      call mess('gheat',strng1,strng2)
    endif
    ! kkerma=2 lower limit of capture with the photon kicks
    ! (DLA, IAEA, 18 Oct 2026)
@@ -12031,13 +18189,8 @@ contains
    integer::law
    real(kr)::g,h,a(*),z,awr
    ! internals
-   integer::nr,np,ibase,ir,nbt,inn,i,j
-   real(kr)::ein,rein,xl,yl,xh,yh,dx,x,y,xr,s
-   integer,parameter::nq=4
-   real(kr),dimension(nq),parameter::qp=(/&
-     -.86114e0_kr,-.33998e0_kr,.33998e0_kr,.86114e0_kr/)
-   real(kr),dimension(nq),parameter::qw=(/&
-     .34785e0_kr,.65215e0_kr,.65215e0_kr,.34785e0_kr/)
+   integer::nr,np,ibase,ir,nbt,inn,i,j,k
+   real(kr)::ein,rein,xl,yl,xh,yh,dx,x,y,xr,s,xa,xb,xc
 
    !--initialize
    ein=2*tm
@@ -12066,14 +18219,29 @@ contains
          inn=nint(a(6+2*ir))
       endif
       if (xl.ne.xh) then
-         dx=xh-xl
-         do j=1,nq
-            x=xl+(1+qp(j))*dx/2
-            call terp1(xl,yl,xh,yh,x,y,inn)
-            xr=x*x*rein
-            g=g+qw(j)*xr*dx*y
-            h=h+qw(j)*df(xr,z,awr+1,z,awr)*dx*y
-            s=s+qw(j)*dx*y
+         ! the interval is divided at the photon energy whose recoil
+         ! energy is the displacement threshold, where the damage
+         ! function has a step (no rule converges across it)
+         ! (DLA, IAEA, 18 Dec 2026)
+         xb=sqrt(break*ein)
+         do k=1,2
+            xa=xl
+            xc=xh
+            if (xb.gt.xl.and.xb.lt.xh) then
+               if (k.eq.1) xc=xb
+               if (k.eq.2) xa=xb
+            else if (k.eq.2) then
+               exit
+            endif
+            dx=xc-xa
+            do j=1,ng8
+               x=xa+(1+g8x(j))*dx/2
+               call terp1(xl,yl,xh,yh,x,y,inn)
+               xr=x*x*rein
+               g=g+g8w(j)*xr*dx*y
+               h=h+g8w(j)*df(xr,z,awr+1,z,awr)*dx*y
+               s=s+g8w(j)*dx*y
+            enddo
          enddo
       endif
    enddo
@@ -12230,6 +18398,22 @@ contains
       if (c(kgb+14).gt.zero) rch=c(kgb+13)/c(kgb+14)
       if (rch.lt.rchmax.and.c(kgb+18).gt.zero)&
         ex(4)=max(zero,c(kgb+10)-max(c(kgb+12),c(kgb+11)))
+      ! Many charged-particle reactions (rch >= rchmax): the group is
+      ! capped as well below the lowest threshold of the reactions
+      ! that emit a particle after a neutron ((n,2n), (n,n'x); enx3
+      ! from gheat): every level that can be excited there is bound
+      ! and can only emit photons, so the recoil is a true upper
+      ! limit of inelastic scattering, with or without mt3 photons at
+      ! that energy; the upper limit of the charged-particle reactions
+      ! is their balance, so the cap takes only the energy that the
+      ! photons of the file do not cover.  FENDL-3.2d N-14: no photon
+      ! of the first level between 2.4795 MeV and the start of mf13
+      ! mt3 at 2.6581 MeV, and photons on a 1 MeV grid across the
+      ! structure of mt4 at 5.6-6.2 MeV: mt301 up to 22.6 % above
+      ! mt443.  Above enx3 (8.09 MeV there) levels may decay by
+      ! particles: not capped, as before.  (DLA, IAEA, 25 Dec 2026)
+      if (rch.ge.rchmax.and.enx3.gt.zero.and.c(1).lt.enx3)&
+        ex(4)=max(zero,c(kgb+10)-max(c(kgb+12),c(kgb+11)))
    else
       do g=1,3
          ex(g)=max(zero,c(kgb+3*g-2)-max(c(kgb+3*g),c(kgb+3*g-1)))
@@ -12254,6 +18438,20 @@ contains
       if (ig.gt.0) then
          if (ex(ig).gt.zero.or.ex(4).gt.zero)&
            c(i)=min(c(i),max(c(i+2*npkt),c(i+npkt)))
+      else if (ex(4).gt.zero.and.mp.ge.304.and.&
+        .not.(mp.ge.318.and.mp.le.321).and.mp.ne.338.and.&
+        .not.(mp.ge.442.and.mp.le.447)) then
+         ! Photons lumped in mt3, nonelastic group capped: the other
+         ! partials of nonelastic reactions as well (not fission).  A
+         ! reaction to discrete levels with a charged particle has an
+         ! exact kinematic limit; where the photons of the file do not
+         ! cover the energy of its levels the partial stayed above
+         ! it, and mt301, which is not below the sum of the partials
+         ! requested (below), depended on the list: FENDL-3.2d N-14
+         ! with 403-407 requested, +2.1 % at 5.75 MeV.  For a reaction
+         ! without such a limit the upper limit is its balance before
+         ! the photons: no change.  (DLA, IAEA, 25 Dec 2026)
+         c(i)=min(c(i),max(c(i+2*npkt),c(i+npkt)))
       endif
    enddo
    ! mt301 not below the sum of the disjoint partials plus the lower
@@ -12374,6 +18572,54 @@ contains
    return
    end function lchrg
 
+   logical function cpng(mt,izg,ng)
+   !-------------------------------------------------------------------
+   ! True when the reaction mt emits a light charged particle (p, d, t,
+   ! he3, alpha) that is not among the products izg(1:ng) given in its
+   ! File 6 section (DLA, IAEA, 24 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::mt,ng
+   integer::izg(*)
+   integer::nn,nc,zc(3),ac(3),i,j,iz
+   logical::found
+   cpng=.false.
+   nc=0
+   zc=0
+   ac=0
+   if (mt.eq.103.or.(mt.ge.600.and.mt.le.649)) then
+      nc=1
+      zc(1)=1
+      ac(1)=1
+   else if (mt.eq.104.or.(mt.ge.650.and.mt.le.699)) then
+      nc=1
+      zc(1)=1
+      ac(1)=2
+   else if (mt.eq.105.or.(mt.ge.700.and.mt.le.749)) then
+      nc=1
+      zc(1)=1
+      ac(1)=3
+   else if (mt.eq.106.or.(mt.ge.750.and.mt.le.799)) then
+      nc=1
+      zc(1)=2
+      ac(1)=3
+   else if (mt.eq.107.or.(mt.ge.800.and.mt.le.849)) then
+      nc=1
+      zc(1)=2
+      ac(1)=4
+   else
+      call mulpart(mt,nn,nc,zc,ac)
+   endif
+   do i=1,nc
+      iz=1000*zc(i)+ac(i)
+      found=.false.
+      do j=1,ng
+         if (izg(j).eq.iz) found=.true.
+      enddo
+      if (.not.found) cpng=.true.
+   enddo
+   return
+   end function cpng
+
    subroutine kset(inc)
    !-------------------------------------------------------------------
    ! Partial kermas of the consistency set of kkerma=1 and 2
@@ -12398,7 +18644,7 @@ contains
    do i=2,npk
       mt=mtp(i)
       inc(i)=-1
-      if (mt.le.301.or.mt.ge.442) cycle
+      if (mt.le.301.or.lspec(mt)) cycle
       if (((mt.ge.319.and.mt.le.321).or.mt.eq.338).and.l318) then
          inc(i)=0
       else if (mt.eq.303.or.mt.eq.327.or.mt.eq.401) then
@@ -12428,8 +18674,9 @@ contains
    integer::idict,idict1,nx,inow,nwd,n,ilo,ihi,j,ibase
    integer::iowr,mfnin,mtnin,mfnscr,mtnscr,inow6
    real(kr)::x,y,xlast,ylo,yhi,thin,rat,elo,test,e
-   real(kr)::c(64)
+   real(kr)::c(ncrec)
    integer::ncds(50)
+   integer::npw,mtw(50),ncw(50)
    integer::mt302,mt304,mt318,mt402,mtkk,nflr,nneg,iu
    integer::i444,inck(50),ik
    integer::ib3,g3
@@ -12470,13 +18717,26 @@ contains
      (mtp(i),i=2,npk)
    npkk=npk
    if (kchk.eq.1) npkk=3*npk-2+ngk
+   ! weights for the mt3 photons (DLA, IAEA, 18 Dec 2026)
+   kw9=npkk
+   npkk=npkk+nk9
+   ! fixed part of the weights (DLA, IAEA, 24 Dec 2026)
+   ka9=npkk
+   na9=0
+   if (kchk.eq.1) na9=nk9
+   npkk=npkk+na9
+   ! prompt photons of fission (DLA, IAEA, 24 Dec 2026)
+   kb9=npkk
+   nb9=0
+   if (kchk.eq.1.and.mt458.eq.1) nb9=nk9
+   npkk=npkk+nb9
    if (mgam.gt.0) npkk=npkk+3
    if (mgam.eq.0.and.i6.gt.0) npkk=npkk+1
    npkt=npk-1
    npkd=npk
    npktd=npkt
    do i=2,npk
-      if (mtp(i).ge.442) then
+      if (lspec(mtp(i))) then
          npkd=npkd-1
          npktd=npktd-1
       endif
@@ -12508,6 +18768,12 @@ contains
    e318=0
   105 continue
    inpk=inpk+1
+   ! internal partial: nothing written (DLA, IAEA, 25 Dec 2026)
+   if (lhidp(mtp(inpk))) then
+      ncds(inpk)=0
+      if (inpk.lt.npk) go to 105
+      go to 107
+   endif
    mth=mtp(inpk)
    nflr=0
    nneg=0
@@ -12535,18 +18801,33 @@ contains
    nn=nn+1
    if (nn.gt.ne) go to 125
    call finda(nn,c,npkk,iold,buf,nbuf)
-   do j=1,npkk
-      if (c(j).gt.big) then
-         c(j)=sigfig(c(j),6,0)
-      else
-         c(j)=sigfig(c(j),7,0)
-      endif
-   enddo
-   e=sigfig(c(1),9,0)
+   ! the values are rounded to 7 digits; the energy keeps the 9 digits
+   ! of the grid of the pendf tape (the whole row was rounded to 7:
+   ! repeated energies with different values in the heatr sections,
+   ! shifted against the cross sections of the same tape)
+   ! (DLA, IAEA, 21 Dec 2026)
+   ! kkerma=2, 3: the record is rounded after the rules (below).  It
+   ! was rounded before them, and where a rule removes nearly all of
+   ! the energy balance (kkerma=3 with a capture without photon data:
+   ! (e+q) sigma of 1e8 ev-b against a recoil of 5e3) mt301 was the
+   ! difference of two numbers rounded to 7 digits: Cd-110 42 % of the
+   ! nodes below the inelastic threshold off the sum of its partials,
+   ! up to +12.5 % (DLA, IAEA, 24 Dec 2026)
+   if (kkerma.lt.2) then
+      do j=2,npkk
+         if (c(j).gt.big) then
+            c(j)=sigfig(c(j),6,0)
+         else
+            c(j)=sigfig(c(j),7,0)
+         endif
+      enddo
+   endif
+   c(1)=sigfig(c(1),9,0)
+   e=c(1)
    ! kkerma=0, warning where the energy-balance kerma is
    ! below the lower kinematic limit c(npk+inpk-1) (values unchanged)
    ! (DLA, IAEA, Oct 2026)
-   if (kkerma.eq.0.and.kchk.eq.1.and.mth.ge.301.and.mth.lt.442) then
+   if (kkerma.eq.0.and.kchk.eq.1.and.mth.ge.301.and..not.lspec(mth)) then
       flr=c(npk+inpk-1)
       if (c(inpk).lt.flr-abs(flr)*1.e-5_kr) then
          nflr=nflr+1
@@ -12560,10 +18841,24 @@ contains
    ! (DLA, IAEA, 14 Oct 2026)
    if (kkerma.ge.2) then
       flr=c(inpk)
+      if (flr.gt.big) then
+         flr=sigfig(flr,6,0)
+      else
+         flr=sigfig(flr,7,0)
+      endif
       call kcons2(c)
       if (kkerma.eq.3) call kcons3(c,inpk)
+      ! the record is rounded here, after the rules (DLA, IAEA,
+      ! 24 Dec 2026)
+      do j=2,npkk
+         if (c(j).gt.big) then
+            c(j)=sigfig(c(j),6,0)
+         else
+            c(j)=sigfig(c(j),7,0)
+         endif
+      enddo
       ! counted if above the rounding of the 7-digit values
-      if (mth.ge.301.and.mth.lt.442.and.abs(c(inpk)-flr).gt.&
+      if (mth.ge.301.and..not.lspec(mth).and.abs(c(inpk)-flr).gt.&
         1.e-6_kr*max(abs(c(inpk)),abs(flr))) then
          nflr=nflr+1
          if (c(inpk).lt.flr) nneg=nneg+1
@@ -12776,6 +19071,7 @@ contains
       endif
    enddo
    if (inpk.lt.npk) go to 105
+  107 continue
    if (kkerma.eq.1) then
      write(nsyso,'(/'' total kerma (mt=301) '',&
        &''replaced by the kinematic kerma (mt=443).'')')
@@ -12850,8 +19146,20 @@ contains
    nw=6*(nx+20)
    if (nw.lt.npage+50) nw=npage+50
    allocate(b(nw))
+   ! partials written to the tape: the internal ones are left out
+   ! (DLA, IAEA, 25 Dec 2026)
+   npw=1
+   mtw(1)=0
+   ncw(1)=0
+   do i=2,npk
+      if (.not.lhidp(mtp(i))) then
+         npw=npw+1
+         mtw(npw)=mtp(i)
+         ncw(npw)=ncds(i)
+      endif
+   enddo
    inpk=2
-   mtn=mtp(inpk)
+   mtn=mtw(inpk)
    j=0
 
    !--loop over existing dictionary records
@@ -12863,18 +19171,18 @@ contains
       !--insert heating mt dictionary data (or overwrite
       !  original dictionary data with revised data).
       do while ((mfi.eq.3 .and. mtn.le.mti) .or.&
-                (mfi.gt.3 .and. inpk.le.npk))
+                (mfi.gt.3 .and. inpk.le.npw))
          if (mfi.eq.3 .and. mtn.eq.mti) iowr=1
          b(j+1)=0
          b(j+2)=0
          b(j+3)=3
-         b(j+4)=mtp(inpk)
-         b(j+5)=ncds(inpk)
+         b(j+4)=mtw(inpk)
+         b(j+5)=ncw(inpk)
          b(j+6)=0
          j=j+6
          inpk=inpk+1
-         if (inpk.le.npk) then
-            mtn=mtp(inpk)
+         if (inpk.le.npw) then
+            mtn=mtw(inpk)
          else
             mtn=10000
          endif
@@ -12892,12 +19200,12 @@ contains
       endif
    enddo
    !--insert rest of heating mt dictionary data, if any.
-   do i=inpk,npk
+   do i=inpk,npw
       b(j+1)=0
       b(j+2)=0
       b(j+3)=3
-      b(j+4)=mtp(i)
-      b(j+5)=ncds(i)
+      b(j+4)=mtw(i)
+      b(j+5)=ncw(i)
       b(j+6)=0
       j=j+6
    enddo
