@@ -113,6 +113,14 @@ module acefc
    ! threshold of the reaction for its placeholders, 0 = none (mrkchn)
    ! (DLA, IAEA, 21 Dec 2026)
    real(kr)::e0mk
+   ! tables of File 6 that do not cover the range of the reaction
+   ! (extt1, extgrp): range eyx1 to eyx2 of the reaction; lyxs while a
+   ! section with such tables is read; kyx1, kyx2: yield table of the
+   ! subsection extended at its start, end (DLA, IAEA, 23 Dec 2026)
+   logical::lyxs=.false.
+   integer::nyxf=0,kyx1=0,kyx2=0
+   real(kr)::eyx1=0,eyx2=0
+   real(kr),parameter::tlyx=1.e-5_kr
 
    ! tolerance of the linearization of File 5 and File 15 secondary-energy
    ! tables with several interpolation laws (DLA, IAEA, 20 Dec 2026)
@@ -309,6 +317,7 @@ contains
    integer,dimension(6),parameter::zap20x=(/1,1001,1002,1003,2003,2004/)
    real(kr)::delta,temp,y201,y203,y204,y205,y206,y207
    real(kr)::e,enext,y,xsthr,e201,e203,e204,e205,e206,e207
+   real(kr)::eyf
    real(kr)::b(350)
    real(kr),dimension(:),allocatable::scr
    real(kr),dimension(:),allocatable::dict,dictp
@@ -805,6 +814,19 @@ contains
                if (jj.eq.0.and.scr(8+2*ii).gt.zero) jj=ii
             enddo
             if (jj.gt.1) jj=jj-1
+            ! first energy of the production of the particle.  A yield
+            ! table of an exclusive reaction (not mt5, not fission) that
+            ! starts with a yield different from zero above the
+            ! threshold of the reaction: the product exists from the
+            ! threshold (extt1 of thrdst extends the table); the code
+            ! took the first energy of the table, as the LANL code
+            ! (FENDL-3.2d Li-6 (n,t): no alphas below 0.0253 eV)
+            ! (DLA, IAEA, 23 Dec 2026)
+            eyf=scr(7+2*jj)
+            if (jj.eq.1.and.mth.ne.5.and.mth.ne.38.and.&
+              (mth.lt.18.or.mth.gt.21)) then
+               if (scr(10).ne.zero.and.eyf.gt.xsthr) eyf=xsthr
+            endif
             if (nprod+6.gt.maxpr) call error('first',&
               'too many production items',' ')
             ! MT201-207 are derived production cross sections (ENDF-6,
@@ -835,7 +857,7 @@ contains
                enddo
             endif
             if (izap.eq.1.and.izai.ne.1) then
-               e201=scr(7+2*jj)
+               e201=eyf
                if (xsthr.gt.e201) e201=xsthr
                if (e201.lt.t201) t201=e201
                nprod=nprod+1
@@ -844,7 +866,7 @@ contains
                kprod(nprod)=6
                lprod(nprod)=ik
             else if (izap.eq.1001.and.izai.ne.1001) then
-               e203=scr(7+2*jj)
+               e203=eyf
                if (xsthr.gt.e203) e203=xsthr
                if (e203.lt.t203) t203=e203
                nprod=nprod+1
@@ -853,7 +875,7 @@ contains
                kprod(nprod)=6
                lprod(nprod)=ik
             else if (izap.eq.1002.and.izai.ne.1002) then
-               e204=scr(7+2*jj)
+               e204=eyf
                if (xsthr.gt.e204) e204=xsthr
                if (e204.lt.t204) t204=e204
                nprod=nprod+1
@@ -862,7 +884,7 @@ contains
                kprod(nprod)=6
                lprod(nprod)=ik
             else if (izap.eq.1003.and.izai.ne.1003) then
-               e205=scr(7+2*jj)
+               e205=eyf
                if (xsthr.gt.e205) e205=xsthr
                if (e205.lt.t205) t205=e205
                nprod=nprod+1
@@ -871,7 +893,7 @@ contains
                kprod(nprod)=6
                lprod(nprod)=ik
             else if (izap.eq.2003.and.izai.ne.2003) then
-               e206=scr(7+2*jj)
+               e206=eyf
                if (xsthr.gt.e206) e206=xsthr
                if (e206.lt.t206) t206=e206
                nprod=nprod+1
@@ -880,7 +902,7 @@ contains
                kprod(nprod)=6
                lprod(nprod)=ik
             else if (izap.eq.2004.and.izai.ne.2004) then
-               e207=scr(7+2*jj)
+               e207=eyf
                if (xsthr.gt.e207) e207=xsthr
                if (e207.lt.t207) t207=e207
                nprod=nprod+1
@@ -5615,6 +5637,9 @@ contains
    integer::jscr,iso,ne,law,lidp,last,il,ja,jb,nure,nurb
    integer::jj,ll,ib,iza,mf,mt,lend,lendp,inow
    integer::lff,lxx,nn,mm,iint,loc,ix
+   ! tables of the delayed-neutron fractions (DLA, IAEA, 25 Dec 2026)
+   integer,parameter::ndn5mx=50
+   integer::ldn5(ndn5mx)
    integer::mt418,mt518
    integer::nt4,nt16,nt103,nt104,nt105,nt106,nt107
    real(kr)::urlo,urhi,e,enext,s,test,awp,spi,q,x,teste,zaid
@@ -6833,6 +6858,7 @@ contains
          !--dndat entry
          xss(lff)=dntc(i)/shake
          lff=lff+1
+         if (i.le.ndn5mx) ldn5(i)=lff
          if (nn.eq.1.and.nint(scr(8)).eq.2) then
             xss(lff)=0
             lff=lff+1
@@ -6873,6 +6899,10 @@ contains
          endif
       enddo
       next=lff
+      ! fractions of the delayed-neutron groups (probabilities of the
+      ! subsections of mf5 mt455) normalized to their sum, as the laws
+      ! of the other reactions (DLA, IAEA, 25 Dec 2026)
+      if (ndnf.le.ndn5mx) call pntabs(ndnf,ldn5,455,'acelod')
 
       !--ldnd block
       ldnd=next
@@ -7793,7 +7823,7 @@ contains
       signow=sigfig(signow,7,0)
       xss(esz+nes+j)=sigfig(xss(esz+nes+j)+signow,9,0)
       xss(esz+3*nes+j)=signow
-      call terpa(h,e,en,idis,scr(llht),npp,nrr)
+      call terpah(h,e,en,idis,scr(llht),npp,nrr)
       h=h/xss(esz+nes+j)
       if (izai.le.2004) h=0
       write(nsyso,'(5x,1p,4e12.4)') xss(esz+j),&
@@ -8307,10 +8337,185 @@ contains
 
    !--end of loop over laws
    enddo
+   ! probabilities of the laws normalized to their sum
+   ! (DLA, IAEA, 25 Dec 2026)
+   call pnlaws(nint(xss(ldlw+i-1))+dlw-1,mt)
    call tosend(nin,0,0,scr)
    deallocate(scr)
    return
    end subroutine acelf5
+
+   subroutine pnlaws(l1,mt)
+   !-------------------------------------------------------------------
+   ! Probabilities of the laws of a reaction taken from File 5 (one law
+   ! per subsection; first law at l1 of xss): the tables of the chain
+   ! of laws are located and normalized to their sum (pntabs).
+   ! (DLA, IAEA, 25 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::l1,mt
+   ! internals
+   integer,parameter::nlmax=50
+   integer::nl,l,lnw
+   integer::lrr(nlmax)
+   nl=0
+   l=l1
+   do
+      nl=nl+1
+      if (nl.gt.nlmax) return
+      lrr(nl)=l+3
+      lnw=nint(xss(l))
+      if (lnw.eq.0) exit
+      l=dlw+lnw-1
+   enddo
+   call pntabs(nl,lrr,mt,'acelf5')
+   return
+   end subroutine pnlaws
+
+   subroutine pntabs(nl,lrr,mt,from)
+   !-------------------------------------------------------------------
+   ! nl probability tables of the subsections of a File 5 section in
+   ! xss (laws of a reaction, or fractions of the delayed-neutron
+   ! groups), each starting at lrr with its interpolation scheme (nr,
+   ! nbt, int, ne, energies, probabilities): where the probabilities do
+   ! not add up to 1 (ENDF-102 5.1) they are normalized to their sum at
+   ! the energies of each table, with a message.  The code wrote them
+   ! as given, as the LANL code (ENDF/B-VIII.1 O-18: 0.5 with one
+   ! subsection in every File 5 section).  At a repeated energy of a
+   ! table the other tables are taken on the same side of it.
+   ! (DLA, IAEA, 25 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides mess
+   use endf ! provides terp1
+   ! externals
+   integer::nl,lrr(*),mt
+   character(*)::from
+   ! internals
+   integer::k,kk,j,n,ntot,js,isd,ln
+   real(kr)::e,s,pv,wrst,swrst,ewrst
+   real(kr),dimension(:),allocatable::pn
+   character(60)::strng
+   real(kr),parameter::ptol5=1.e-5_kr
+   real(kr),parameter::emev=1.e6_kr
+   real(kr),parameter::zero=0
+
+   !--sum of the probabilities at the energies of each table
+   ntot=0
+   do k=1,nl
+      ntot=ntot+nint(xss(lrr(k)+1+2*nint(xss(lrr(k)))))
+   enddo
+   allocate(pn(ntot))
+   wrst=0
+   swrst=1
+   ewrst=0
+   js=0
+   do k=1,nl
+      ln=lrr(k)+1+2*nint(xss(lrr(k)))
+      n=nint(xss(ln))
+      do j=1,n
+         e=xss(ln+j)
+         isd=1
+         if (j.lt.n) then
+            if (xss(ln+j+1).le.e) isd=-1
+         endif
+         if (j.gt.1) then
+            if (xss(ln+j-1).ge.e) isd=1
+         endif
+         s=xss(ln+n+j)
+         do kk=1,nl
+            if (kk.ne.k) then
+               call pvlaw(lrr(kk),e,isd,pv)
+               s=s+pv
+            endif
+         enddo
+         js=js+1
+         pn(js)=xss(ln+n+j)
+         if (s.gt.zero.and.abs(s-1).gt.ptol5) then
+            pn(js)=pn(js)/s
+            if (abs(s-1).gt.wrst) then
+               wrst=abs(s-1)
+               swrst=s
+               ewrst=e
+            endif
+         endif
+      enddo
+   enddo
+
+   !--store the normalized probabilities
+   if (wrst.gt.zero) then
+      js=0
+      do k=1,nl
+         ln=lrr(k)+1+2*nint(xss(lrr(k)))
+         n=nint(xss(ln))
+         do j=1,n
+            js=js+1
+            xss(ln+n+j)=pn(js)
+         enddo
+      enddo
+      write(strng,'(''mf5 mt'',i3,'': probabilities add up to'',&
+        &f8.4,'' at'',1p,e10.3,'' eV'')') mt,swrst,ewrst*emev
+      call mess(from,strng,'normalized to 1')
+   endif
+   deallocate(pn)
+   return
+
+   contains
+
+      subroutine pvlaw(lr,ex,iside,px)
+      !----------------------------------------------------------------
+      ! Probability at the energy ex of the table whose interpolation
+      ! scheme starts at lr (nr, nbt, int, ne, energies,
+      ! probabilities), zero outside the table; at a repeated energy
+      ! the upper (iside=1) or the lower (iside=-1) value.
+      !----------------------------------------------------------------
+      integer::lr,iside
+      real(kr)::ex,px
+      integer::lt,m,jj,jx,nr0,ir,law
+      real(kr)::x1,x2,xx
+      real(kr),parameter::eps=1.e-9_kr
+      nr0=nint(xss(lr))
+      lt=lr+1+2*nr0
+      m=nint(xss(lt))
+      px=0
+      if (m.lt.1) return
+      if (ex.lt.xss(lt+1)*(1-eps).or.ex.gt.xss(lt+m)*(1+eps)) return
+      if (m.eq.1) then
+         px=xss(lt+m+1)
+         return
+      endif
+      jx=0
+      do jj=1,m-1
+         if (iside.gt.0) then
+            if (xss(lt+jj).le.ex*(1+eps)) jx=jj
+         else
+            if (jx.eq.0.and.xss(lt+jj+1).ge.ex*(1-eps)) jx=jj
+         endif
+      enddo
+      if (jx.eq.0) jx=1
+      x1=xss(lt+jx)
+      x2=xss(lt+jx+1)
+      if (x2.le.x1) then
+         px=xss(lt+m+jx)
+         if (iside.gt.0) px=xss(lt+m+jx+1)
+         return
+      endif
+      ! interpolation law of the interval (nr=0: lin-lin)
+      law=2
+      if (nr0.gt.0) then
+         law=nint(xss(lr+2*nr0))
+         do ir=1,nr0
+            if (jx+1.le.nint(xss(lr+ir))) then
+               law=nint(xss(lr+nr0+ir))
+               exit
+            endif
+         enddo
+      endif
+      xx=min(max(ex,x1),x2)
+      call terp1(x1,xss(lt+m+jx),x2,xss(lt+m+jx+1),xx,px,law)
+      return
+      end subroutine pvlaw
+
+   end subroutine pntabs
 
    subroutine acelf6(next,i,matd,mt,q,iza,izai,nin,newfor,ismooth)
    !-------------------------------------------------------------------
@@ -11005,6 +11210,33 @@ contains
    return
    end subroutine acehpd
 
+   subroutine terpah(h,e,en,idis,a,ip,ir)
+   !-------------------------------------------------------------------
+   ! terpa for the tables of the mean energy of a particle against the
+   ! incident energies of its distribution (heating of the particle
+   ! production blocks).  Below the first energy of the table its first
+   ! value is used: the energies of the table come from sigfig, which
+   ! multiplies by 1.0000000000001, so the first energy of the grid
+   ! (1e-5 eV of an exothermic reaction) lay just below the table and
+   ! the heating of the particle was zero at that point with the
+   ! production right (FENDL-3.2d B-10, Cl-35, Pb-206, Pb-208; same in
+   ! the LANL code).  (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides terpa
+   ! externals
+   integer::idis,ip,ir
+   real(kr)::h,e,en,a(*)
+   ! internals
+   integer::l1
+   real(kr)::ex
+
+   l1=7+2*nint(a(5))
+   ex=e
+   if (ex.lt.a(l1)) ex=a(l1)
+   call terpa(h,ex,en,idis,a,ip,ir)
+   return
+   end subroutine terpah
+
    subroutine acelcp(next,matd,nin,za,awr)
    !-------------------------------------------------------------------
    ! Store particle production data.
@@ -11491,7 +11723,7 @@ contains
                npp=2
                do ie=it,nes
                   e=xss(esz+ie-1)
-                  call terpa(h,e,en,idis,scr(llht),npp,nrr)
+                  call terpah(h,e,en,idis,scr(llht),npp,nrr)
                   xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)&
                     +h*xss(hpd+2+ie-it)
                enddo
@@ -11628,7 +11860,7 @@ contains
                   npp=2
                   do ie=it,nes
                      e=xss(esz+ie-1)
-                     call terpa(h,e,en,idis,scr(llht),npp,nrr)
+                     call terpah(h,e,en,idis,scr(llht),npp,nrr)
                      ss=0
                      if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
                      xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+h*ss
@@ -11751,7 +11983,7 @@ contains
                   npp=2
                   do ie=it,nes
                      e=xss(esz+ie-1)
-                     call terpa(h,e,en,idis,scr(llht),npp,nrr)
+                     call terpah(h,e,en,idis,scr(llht),npp,nrr)
                      ss=0
                      if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
                      xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+h*ss
@@ -11957,7 +12189,7 @@ contains
                      npp=2
                      do ie=it,nes
                         e=xss(esz+ie-1)
-                        call terpa(h,e,en,idis,scr(llht),npp,nrr)
+                        call terpah(h,e,en,idis,scr(llht),npp,nrr)
                         ss=0
                         if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
                         xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+h*ss
@@ -12431,7 +12663,7 @@ contains
                      npp=2
                      do ie=it,nes
                         e=xss(esz+ie-1)
-                        call terpa(h,e,en,idis,scr(llh),npp,nrr)
+                        call terpah(h,e,en,idis,scr(llh),npp,nrr)
                         xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)&
                           +h*scr(lld+ie-it)
                      enddo
@@ -12656,7 +12888,7 @@ contains
                         do ie=it,nes
                            e=xss(esz+ie-1)
                            if (law.eq.1) then
-                              call terpa(h,e,en,idis,scr(llh),npp,nrr)
+                              call terpah(h,e,en,idis,scr(llh),npp,nrr)
                            else
                               tt1=amass*(amass+1-aprime)/aprime
                               tt2=1+((1+amass)/amass)*(q/e)
@@ -13102,7 +13334,7 @@ contains
                      npy=2
                      do ie=it,nes
                         e=xss(esz+ie-1)
-                        call terpa(h,e,en,idis,scr(llht),npp,nrr)
+                        call terpah(h,e,en,idis,scr(llht),npp,nrr)
                         call terpa(y,e*emev,en,idis,scr(lly),npy,nry)
                         h=h*y
                         ss=0
@@ -13257,7 +13489,7 @@ contains
                   do ie=iaa,nes
                      e=xss(esz+ie-1)*emev
                      if (law.eq.1) then
-                        call terpa(h,e,en,idis,scr(llh),npp,nrr)
+                        call terpah(h,e,en,idis,scr(llh),npp,nrr)
                         ! yield at this energy, own tab1 (DLA, IAEA, 19 Oct 2026)
                         call terpa(y,e,en,idis,scr(lly),npy,nry)
                         h=h*y
@@ -13350,7 +13582,7 @@ contains
                   npp=2
                   do ie=iaa,nes
                      e=xss(esz+ie-1)*emev
-                     call terpa(h,e,en,idis,scr(llht),npp,nrr)
+                     call terpah(h,e,en,idis,scr(llht),npp,nrr)
                      if (xss(esz+nes+ie-1).ne.zero) then
                        h=(h/emev)*xss(2+k+ie-iaa)/xss(esz+nes+ie-1)
                        xss(esz+4*nes+ie-1)=&
@@ -23826,6 +24058,11 @@ contains
    real(kr)::a(20)
    character(60)::strng,strng2
    integer::nchk(0:999)
+   ! sections of File 6 with tables that do not cover the range of
+   ! the reaction; last energy of mf3 of each reaction in the
+   ! evaluation (DLA, IAEA, 23 Dec 2026)
+   integer::nyx(0:999)
+   real(kr)::elst(0:999)
    real(kr),parameter::tol=1.e-9_kr
 
    !--work storage (module-level arrays of this routine)
@@ -23854,6 +24091,22 @@ contains
       enddo
       awp1=a(1)
    endif
+   ! last energy of mf3 of each reaction (the upper limit of the file
+   ! in mf1 can be above it: ENDF/B-VIII.0 p + H-3, 20 MeV and 12 MeV)
+   elst=0
+   call repoz(nendf)
+   call findf(matd,3,0,nendf)
+   call contio(nendf,0,0,a,nb,nw)
+   do while (mfh.eq.3)
+      mt=mth
+      call tab1io(nendf,0,0,wb,nb,nw)
+      do while (nb.ne.0)
+         call moreio(nendf,0,0,wb,nb,nw)
+      enddo
+      if (mt.ge.0.and.mt.le.999.and.nw.ge.2) elst(mt)=wb(nw-1)
+      call tosend(nendf,0,0,wb)
+      call contio(nendf,0,0,a,nb,nw)
+   enddo
    call findf(matd,3,0,npend)
    call contio(npend,0,0,a,nb,nw)
    do while (mfh.eq.3)
@@ -23873,6 +24126,7 @@ contains
    !--count the sections that need a change
    efst=0
    nchk=0
+   nyx=0
    nmk=0
    nmf=0
    nmksec=0
@@ -23890,8 +24144,20 @@ contains
          if (eth(mth).gt.0) then
             mt=mth
             nmrk=0
+            ! yield tables of an exclusive reaction (not mt5, not
+            ! fission) against its range (DLA, IAEA, 23 Dec 2026)
+            lyxs=mfh.eq.6.and.mt.ne.5.and.mt.ne.38.and.&
+              (mt.lt.18.or.mt.gt.21)
+            eyx1=eth(mt)
+            eyx2=elst(mt)
+            nyxf=0
             call frstde(nendf,mfh,ex)
+            lyxs=.false.
             efst(mfh,mt)=ex
+            if (nyxf.gt.0) then
+               nyx(mt)=1
+               ntrim=ntrim+1
+            endif
             if (ex.lt.eth(mt)*(1-tol)) then
                nchk(mt)=nchk(mt)+1
                ntrim=ntrim+1
@@ -23946,6 +24212,9 @@ contains
          mf=mfh
          mt=mth
          e0mk=e0q(mt)
+         lyxs=mf.eq.6.and.nyx(mt).gt.0
+         eyx1=eth(mt)
+         eyx2=elst(mt)
          call contio(0,nthr,0,a,nb,nw)
          if (nchk(mt).eq.0.and.nmk(mt).gt.0) then
             ! only threshold placeholders to replace: nothing trimmed
@@ -23968,9 +24237,14 @@ contains
             else
                nround=nround+1
             endif
+         else if (lyxs) then
+            ! only tables to extend to the range of the reaction
+            ex=0
+            call trim6(nendf,nthr,a,ex,nfall)
          else
             call tosend(nendf,nthr,0,wb)
          endif
+         lyxs=.false.
       else if (mfh.eq.15.and.mth.le.999) then
          mt=mth
          e0mk=e0q(mt)
@@ -24067,6 +24341,17 @@ contains
          call rdrec(nin,3,ia,nw)
          law=nint(wb(4))
          ex=min(ex,wb(7+2*nint(wb(5))))
+         ! yield table that starts above (ends below) the range of the
+         ! reaction with a yield different from zero (extt1)
+         ! (DLA, IAEA, 23 Dec 2026)
+         if (lyxs) then
+            ia=7+2*nint(wb(5))
+            nw=ia+2*nint(wb(6))-2
+            if (wb(nw).ge.wb(ia)) then
+               if (wb(ia+1).ne.0.and.wb(ia).gt.eyx1*(1+tlyx)) nyxf=nyxf+1
+               if (wb(nw+1).ne.0.and.wb(nw).lt.eyx2*(1-tlyx)) nyxf=nyxf+1
+            endif
+         endif
          ispec=0
          if (law.eq.1.or.law.eq.7) ispec=1
          if (law.eq.1.or.law.eq.2.or.law.eq.5) then
@@ -24547,6 +24832,167 @@ contains
    return
    end subroutine trimt1
 
+   subroutine extt1(ia)
+   !--------------------------------------------------------------------
+   ! Yield table (TAB1 in wb(ia...)) of a product of an exclusive
+   ! reaction that starts above the start eyx1 of the reaction, or
+   ! ends below its end eyx2, with a yield different from zero: a
+   ! product of the final state exists over the whole range of the
+   ! reaction, so a point with the first (last) yield is added there,
+   ! with a message (kyx1, kyx2).  The code followed the table, as the
+   ! LANL code: no alphas in the ACE file for FENDL-3.2d Li-6 (n,t)
+   ! below 0.0253 eV, nor for Be-9 (n,2n) below 2.01 MeV.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides mess
+   use endf ! provides mth
+   ! externals
+   integer::ia
+   ! internals
+   integer::nr,np,ix,i,j
+   real(kr)::x1,y1,xn,yn
+   character(60)::s1
+   nr=nint(wb(ia+4))
+   np=nint(wb(ia+5))
+   ix=ia+6+2*nr
+   x1=wb(ix)
+   y1=wb(ix+1)
+   xn=wb(ix+2*np-2)
+   yn=wb(ix+2*np-1)
+   if (xn.lt.x1) return
+   if (y1.ne.0.and.eyx1.gt.0.and.x1.gt.eyx1*(1+tlyx)) then
+      do i=ix+2*np-1,ix,-1
+         wb(i+2)=wb(i)
+      enddo
+      wb(ix)=eyx1
+      wb(ix+1)=y1
+      np=np+1
+      do j=1,nr
+         wb(ia+6+2*(j-1))=wb(ia+6+2*(j-1))+1
+      enddo
+      wb(ia+5)=np
+      kyx1=1
+      write(s1,'(''mf6 mt'',i3,'' product'',i6,'': yield table from'',&
+        &1p,e11.4,'' ev'')') mth,nint(wb(ia)),x1
+      call mess('thrdst',s1,&
+        'first yield used from the start of the reaction')
+   endif
+   if (yn.ne.0.and.eyx2.gt.0.and.xn.lt.eyx2*(1-tlyx)) then
+      wb(ix+2*np)=eyx2
+      wb(ix+2*np+1)=yn
+      np=np+1
+      wb(ia+6+2*(nr-1))=wb(ia+6+2*(nr-1))+1
+      wb(ia+5)=np
+      kyx2=1
+      write(s1,'(''mf6 mt'',i3,'' product'',i6,'': yield table to'',&
+        &1p,e11.4,'' ev'')') mth,nint(wb(ia)),xn
+      call mess('thrdst',s1,&
+        'last yield used to the end of the reaction')
+   endif
+   return
+   end subroutine extt1
+
+   subroutine extgrp(ktype,i0,ne)
+   !--------------------------------------------------------------------
+   ! Groups (tables at the incident energies) of a product whose yield
+   ! table was extended to the range of the reaction (extt1), read by
+   ! trimgr:
+   !  - start: for the spectra (laws 1 and 7) of a reaction with
+   !    threshold a table without content at eyx1, which sqzgrp
+   !    replaces by the first table compressed as it does with the
+   !    threshold placeholders of the evaluations; otherwise (angular
+   !    tables, no threshold, histogram between incident energies) a
+   !    copy of the first group;
+   !  - end: a copy of the last group at eyx2.
+   ! The new groups are stored after the last one.
+   ! (DLA, IAEA, 23 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides error
+   use endf ! provides npage
+   ! externals
+   integer::ktype,i0,ne
+   ! internals
+   integer::nr,p,p0,n1,nf,ig,int1
+   real(kr)::x1,x2,w1,wm
+   logical::lth
+   nr=nint(wb(i0+4))
+   p0=gst(ne+1)
+   p=p0
+   if (ne+3.gt.ngmx) call error('thrdst','too many groups',' ')
+   ! the first table of the evaluation is a threshold table itself
+   ! (range below thrwid times the widest one; e.g. given at a
+   ! threshold rounded up): nothing is added at the start, so that
+   ! the chain of placeholders stays that of the evaluation (sqzgrp)
+   lth=.false.
+   if (ispec.eq.1.and.ne.gt.1) then
+      call grprng(ktype,gst(1),x1,x2)
+      w1=x2-x1
+      wm=0
+      do ig=2,ne
+         call grprng(ktype,gst(ig),x1,x2)
+         if (x2-x1.gt.wm) wm=x2-x1
+      enddo
+      lth=w1.lt.thrwid*wm
+   endif
+   if (kyx1.gt.0.and.gen(1).gt.eyx1*(1+tlyx).and..not.lth) then
+      n1=gst(2)-gst(1)
+      if (p+n1+20+npage.gt.nwbm) call error('thrdst',&
+        'storage exceeded',' ')
+      int1=nint(wb(i0+7))
+      if (ispec.eq.1.and.e0mk.gt.0.and.mod(int1,10).ne.1) then
+         wb(p:p+19)=0
+         wb(p+1)=eyx1
+         if (ktype.eq.1) then
+            wb(p+4)=4
+            wb(p+5)=2
+            nf=10
+         else
+            wb(p+4)=1
+            wb(p+5)=1
+            wb(p+6)=1
+            wb(p+7)=2
+            wb(p+12)=1
+            wb(p+13)=2
+            wb(p+14)=2
+            wb(p+15)=2
+            nf=20
+         endif
+      else
+         wb(p:p+n1-1)=wb(gst(1):gst(1)+n1-1)
+         wb(p+1)=eyx1
+         nf=n1
+      endif
+      do ig=ne,1,-1
+         gst(ig+1)=gst(ig)
+         gen(ig+1)=gen(ig)
+      enddo
+      gst(1)=p
+      gen(1)=eyx1
+      ne=ne+1
+      p=p+nf
+      gst(ne+1)=p
+      do ig=1,nr
+         wb(i0+6+2*(ig-1))=wb(i0+6+2*(ig-1))+1
+      enddo
+      wb(i0+5)=ne
+   endif
+   if (kyx2.gt.0.and.eyx2.gt.0.and.gen(ne).lt.eyx2*(1-tlyx)) then
+      n1=p0-gst(ne)
+      if (p+n1+npage.gt.nwbm) call error('thrdst',&
+        'storage exceeded',' ')
+      wb(p:p+n1-1)=wb(gst(ne):gst(ne)+n1-1)
+      wb(p+1)=eyx2
+      ne=ne+1
+      gst(ne)=p
+      gen(ne)=eyx2
+      p=p+n1
+      gst(ne+1)=p
+      wb(i0+6+2*(nr-1))=wb(i0+6+2*(nr-1))+1
+      wb(i0+5)=ne
+   endif
+   return
+   end subroutine extgrp
+
    subroutine trimgr(nin,nout,ktype,ex,nfall)
    !--------------------------------------------------------------------
    ! Read a TAB2 structure of incident-energy groups, remove the groups
@@ -24590,6 +25036,10 @@ contains
       endif
    enddo
    gst(ne+1)=ia
+
+   !--product whose tables do not cover the range of the reaction
+   if (lyxs.and.(kyx1.gt.0.or.kyx2.gt.0).and.ktype.ne.2.and.ne.ge.1)&
+     call extgrp(ktype,i0,ne)
 
    !--threshold placeholders of the spectra
    jm=0
@@ -24777,6 +25227,9 @@ contains
       ispec=0
       if (law.eq.1.or.law.eq.7) ispec=1
       call trimt1(ia,ex,nfall)
+      kyx1=0
+      kyx2=0
+      if (lyxs) call extt1(ia)
       call wrrec(nout,3,ia)
       if (law.eq.1.or.law.eq.2.or.law.eq.5) then
          call trimgr(nin,nout,1,ex,nfall)
