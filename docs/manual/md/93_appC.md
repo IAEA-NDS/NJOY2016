@@ -422,16 +422,16 @@ This appendix reproduces the input instructions written as comments at the begin
                    onsets of the damage, and points dividing
                    the intervals wider than 1 %; only the
                    candidates needed are kept.  Every section
-                   of mf3, mf10 and mf13 of the temperature
-                   (the files reconr puts on its grid) is
-                   written on the common grid (the points of
-                   the input tape are kept; its sections get
-                   the new nodes by linear interpolation) and
-                   the dictionary is corrected.  Every value
-                   of the sections of heatr is computed at
-                   its node.  Run heatr after
-                   reconr and broadr and before gaspr, purr,
-                   acer and groupr.
+                   of mf3, mf10, mf13 and mf23 of the temperature
+                   (the files reconr puts on its grid) is written
+                   on the common grid (the points of the input
+                   tape are kept; its sections get the new nodes
+                   by linear interpolation) and the dictionary is
+                   corrected; if no node is added the tape is
+                   written directly.  Every value of the sections
+                   of heatr is computed at its node.  Run heatr
+                   after reconr and broadr and before gaspr,
+                   purr, acer and groupr.
  card 3      for npk gt 0 only
     mtk      mt numbers for partial kermas desired
              total (mt301) will be provided automatically.
@@ -2864,6 +2864,25 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
                  assumed to include the decay products already and
                  the residuals are not decayed (warning).
              2 = always decay the residuals (as selected by idec)
+    tolgr    common grid of the output tape (optional, default=0)
+             (DLA, IAEA, 25 Dec 2026)
+             0 = the gas sections are written at the energies of
+                 mt1 of the input tape; no node is added
+             >0 = tolerance: nodes are added to the grid of the
+                 tape so that mt203-207 are linearly interpolable
+                 within tolgr (relative to the value, with a floor
+                 of 1e-6 of the largest value of the section at
+                 and above the energy): the energies of the yield
+                 tables of File 6 that are not nodes of the tape
+                 (both sides of their steps) and the nodes needed
+                 between them.  All the sections of Files 3, 10,
+                 13 and 23 of the tape (the files that reconr
+                 writes on its union grid) are written on the
+                 common grid, with the lin-lin value at the nodes
+                 added.  If no node is needed the tape is written
+                 as with tolgr=0.  The option is meant for runs
+                 without heatr: after heatr with its tolgr few or
+                 no nodes are needed.
     The defaults (idec=0, mt5opt=0) are the NJOY2016.80 (LANL)
     behavior: prompt break-up (Be-8) in the explicit reactions,
     mt5 residuals not decayed; the IAEA version also breaks up the
@@ -2880,6 +2899,42 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
     beta-delayed:    Li-8 (beta-, 0.84 s) -> 2a;
        B-8 (beta+, 0.77 s) -> 2a;
        Li-9 (beta-, 0.18 s) -> 50.8% n+2a  (1.016 a/decay)
+       Li-10 (unbound) -> n + Li-9 at once (no gas particle), then
+       as Li-9: counted with the beta-delayed decays (DLA, IAEA,
+       25 Dec 2026)
+
+ Revision of 22 Dec 2026 (DLA, IAEA):
+    - levels mt600-849 of a family with a break-up flag (lr=1 or
+      22-36) are used instead of mt103-107 (idec 0-2); before,
+      levels were always skipped (NJOY2016.80 the same)
+    - directory: NC of mt203-207 counts the 3 header records
+    - a File 6 yield table that ends (starts) with a non-zero yield
+      inside the range of the other tables summed with it: step to
+      zero in the sum (was a ramp to the next point), message
+    - no repeated energy at the gas threshold when the threshold is
+      a rounding unit below the first mt1 point
+    - mf6/mt5 yields read directly into the yield storage (the
+      10000-word work array overflowed with long tables); message
+      for yield tables with interpolation laws other than lin-lin
+    - every yield is used with its own interpolation law at the
+      mt1 points, also in the sums of several yield tables (mf6/mt5
+      totals, a particle in several subsections), which were
+      interpolated lin-lin between the points of their union grid
+
+ Revision of 25 Dec 2026 (DLA, IAEA):
+    - common grid option tolgr (card 1)
+    - a repeated energy of mt1 (a step given on a text tape) is
+      written with its two sides; before, once with the values of
+      the upper side (NJOY2016.80 the same)
+    - File 6 yield tables of an exclusive reaction (lr=1 levels,
+      idec=3) that do not cover the range of the reaction: first or
+      last yield used outside the table, with a message (the rule
+      of heatr, groupr and acer)
+    - message when the input tape has mt203-207 (replaced)
+    - Li-10 (JEFF-4.0 Be-10, FENDL-3.2d C-13) in the table of the
+      unstable residuals, with the beta-delayed decays (idec=1)
+    - mf6/mt5 balance in the listing and in the messages: numbers
+      with exponent when they do not fit the fixed format
 
  (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com)
 -------------------------------------------------------------------

@@ -8,8 +8,8 @@ negative Legendre expansions of File 6, discrete levels computed at every energy
 equal levels; GROUPR: File 6 photon tables given in the centre of mass, centre-of-mass conversion, ends of the matrix rows (also
 GAMINR) and speed; ENDF: integrals and interpolation with the laws 3-5; HEATR, GROUPR and ACER: threshold placeholder tables
 above the threshold; HEATR: File 6 photons given in the centre of mass and the Kalbach slope (NJOY2016 issues). Second part
-of the same version: GASPR: break-up levels MT600-849, yields with their interpolation laws; HEATR: common grid of the output
-tape (new parameter tolgr), recoil table of the MT5 residuals at every node, photons lumped in MT3 (two-step distribution,
+of the same version: GASPR: break-up levels MT600-849, yields with their interpolation laws, common grid of the output tape
+(new parameter tolgr), repeated energies, Li-10; HEATR: common grid of the output tape (new parameter tolgr), recoil table of the MT5 residuals at every node, photons lumped in MT3 (two-step distribution,
 fission, capture below the first inelastic threshold), kkerma rules independent of the partials requested, reactions
 whose charged particle is not described, speed; HEATR, GROUPR and ACER: File 6 tables that do not cover the range of the
 reaction, File 5 probabilities that do not add up to 1; ACER: heating of charged particles at the first energy.
@@ -276,8 +276,27 @@ reaction, File 5 probabilities that do not add up to 1; ACER: heating of charged
     records of MT203-207 in the dictionary includes the header records; a yield table of File 6 that ends with a non-zero
     value gives a step to zero in the sums (FENDL-3.2d Re-187 MT204 is zero above 180 MeV, with a message); no repeated
     energy at the gas threshold; every yield is evaluated with its own interpolation law at the MT1 points, also in the
-    sums of tables; the MF6/MT5 yields are read with bound checks (long tables stopped the code). The output keeps the
-    MT1 grid of the input tape.
+    sums of tables; the MF6/MT5 yields are read with bound checks (long tables stopped the code). By default the output
+    keeps the MT1 grid of the input tape.
+  - gaspr, new sixth parameter of card 1, tolgr (default 0 = the tape as before): the nodes needed for MT203-207 to be
+    linearly interpolable within tolgr are added (energies of the File 6 yield tables above the threshold of each
+    reaction, both sides of their steps, and a bisection of yield x cross section) and every section of Files 3, 10, 13
+    and 23 of the temperature, the files that RECONR writes on its union grid, is written on the common grid; the tape
+    is written directly when no node is needed. Meant for runs without HEATR (after HEATR with its tolgr few or no
+    nodes are left to add). FENDL-3.2d, 192 files with 0.005: 815 nodes added (0.02 %), intervals with the midpoint off
+    by more than the tolerance 371 -> 0 (W-184 helium production was 78 % low at 35 MeV).
+  - gaspr: a repeated energy of MT1 (a step that survives only as two equal energies on a text tape) is written with
+    its two sides; it was written once, with the values of the upper side (JEFF-4.0 B-10 at 20 MeV: MT205 -0.64 % in
+    the group 19-20 MeV; also ENDF/B-VIII.1 F-19 and Pb-204, JEFF-4.0 F-19). File 6 yield tables of an exclusive
+    reaction that do not cover its range (levels with LR=1, ACER-equivalent mode) keep their first or last yield outside
+    the table, with a message, as HEATR, GROUPR and ACER. Li-10 is in the table of unstable residuals, with the
+    beta-delayed decays: it is unbound (n + Li-9 at once; the neutron is not a gas particle) and its alphas are those
+    of the beta decay of Li-9; 29 files of the four libraries give it as a product of MF6/MT5 (FENDL-3.2d C-13, N-15,
+    O-17, Ne-20, Ne-21, Ne-22: MT207 at most +0.026 % above 49 MeV). A message is given when the input tape already has
+    MT203-207 (replaced). The balance of MF6/MT5 is printed with an exponent when large (asterisks before).
+  - heatr with tolgr: the sections of File 23 are written on the common grid too (Files 3, 10, 13 and 23: every file
+    that RECONR writes on its union grid); the tape is written directly when no node is added; message when the input
+    tape has MT203-207 (GASPR runs after HEATR). No change with the option off.
   - heatr mt5tab (IAEA model): the recoil table of the MT5 residuals without distribution has a row at every node of
     the PENDF grid (internal, at most 20000 rows), every yield with its law at the node; the moments of the light
     particles between table energies by unit base; the extra residual of the reactions without residual has the mean
