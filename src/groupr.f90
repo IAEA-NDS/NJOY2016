@@ -63,6 +63,11 @@ module groupm
    integer::ndelg
    real(kr)::dntc(8)
    real(kr)::awr,q,thresh,alpha
+   ! first energy of mf3 of the current reaction and cross section at
+   ! the last two energies asked to getsig (the ends of the panel),
+   ! for the products whose tables do not cover the range of the
+   ! reaction (getmf6) (DLA, IAEA, 23 Dec 2026)
+   real(kr)::e1mf3=0,xsg6a=0,xsg6b=0
    integer::lrflag
    real(kr)::awrp
    integer::izap
@@ -7249,6 +7254,9 @@ contains
       lrflag=l2h
       if (mf.ne.3) lrflag=0
       thresh=(awr+1)*(-q)/awr
+      e1mf3=sigma(7+2*nint(sigma(5)))
+      xsg6a=0
+      xsg6b=0
       alpha=(awr-1)**2/(awr+1)**2
       return
    endif
@@ -7282,6 +7290,8 @@ contains
    else
       ! other reactions
       call gety1(e,enext,idis,s,nsig,sigma)
+      xsg6a=xsg6b
+      xsg6b=s
       ! below a first point with nonzero sigma (threshold jump), gety1
       ! returns enext just below it without idis: flag the jump so that
       ! panel does not spread it over the panel below the threshold
@@ -8075,6 +8085,81 @@ contains
    return
    end subroutine mrkmov
 
+   subroutine yxins6(tmp,l,ntmp,jl,ne,maxj,iyp,izp,eq,e0,mtd,elo)
+   !-------------------------------------------------------------------
+   ! Product of File 6 (laws 1 and 7, tables jl(1:ne) of getmf6) of an
+   ! exclusive reaction with threshold (eq>0) whose yield table starts
+   ! above the first energy e0 of mf3 with a yield different from zero,
+   ! and whose first table is above it too: the product exists from
+   ! there, so a table marked as threshold placeholder is added at e0
+   ! (the first table is not a threshold table itself; f6lab gives
+   ! it the shape of the first table between the interpolated edges,
+   ! as for the placeholders of the evaluations), with a message.
+   ! One rule with heatr (sixbar) and acer (extt1, extgrp of thrdst).
+   ! (DLA, IAEA, 23 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error,mess
+   ! externals
+   integer::l,ntmp,ne,maxj,iyp,izp,mtd
+   integer::jl(*)
+   real(kr)::tmp(*),eq,e0,elo
+   ! internals
+   integer::ie,i1,i,np,nd,nc
+   real(kr)::w1,wm,wx
+   character(60)::s1
+   real(kr),parameter::tl=1.e-5_kr
+   real(kr),parameter::zero=0
+
+   if (mtd.eq.5.or.mtd.eq.38.or.(mtd.ge.18.and.mtd.le.21)) return
+   if (eq.le.zero.or.e0.le.zero.or.ne.lt.1) return
+   if (mod(nint(tmp(izp+7)),10).eq.1) return
+   i1=iyp+6+2*nint(tmp(iyp+4))
+   ! only tables with increasing energies
+   if (tmp(i1+2*nint(tmp(iyp+5))-2).lt.tmp(i1)) return
+   if (tmp(i1+1).eq.zero.or.tmp(i1).le.e0*(1+tl)) return
+   if (tmp(jl(1)+1).le.e0*(1+tl)) return
+   ! the first table is a threshold table itself (range below thrwid
+   ! times the widest one): nothing is added
+   wm=0
+   w1=0
+   do ie=1,ne
+      i=jl(ie)
+      np=nint(tmp(i+5))
+      nd=nint(tmp(i+2))
+      wx=-1
+      if (np.gt.nd.and.np.gt.0) then
+         nc=nint(tmp(i+4))/np
+         wx=tmp(i+6+nc*(np-1))-tmp(i+6+nc*nd)
+      endif
+      if (ie.eq.1) w1=wx
+      if (ie.gt.1.and.wx.gt.wm) wm=wx
+   enddo
+   if (ne.gt.1.and.w1.lt.thrwid*wm) return
+   if (ne+1.gt.maxj) call error('getmf6',&
+     'too many subsection energy points',' ')
+   if (l+10.gt.ntmp) call error('getmf6','storage exceeded',' ')
+   do ie=ne,1,-1
+      jl(ie+1)=jl(ie)
+   enddo
+   jl(1)=l
+   tmp(l:l+9)=0
+   tmp(l)=-1
+   tmp(l+1)=e0
+   tmp(l+4)=4
+   tmp(l+5)=2
+   l=l+10
+   ne=ne+1
+   tmp(izp+5)=ne
+   do i=1,nint(tmp(izp+4))
+      tmp(izp+6+2*(i-1))=tmp(izp+6+2*(i-1))+1
+   enddo
+   if (e0.lt.elo) elo=e0
+   write(s1,'(''mt'',i3,'' product'',i6,'': yield table from'',&
+     &1p,e11.4,'' ev'')') mtd,nint(tmp(iyp)),tmp(i1)
+   call mess('getmf6',s1,'first yield and spectra used from the threshold')
+   return
+   end subroutine yxins6
+
    subroutine getmf6(ans,ed,enext,idisc,yld,eg,ng,nl,iglo,ng2,nq,&
      matd,mfd,mtd,nin,nlg)
    !-------------------------------------------------------------------
@@ -8100,6 +8185,14 @@ contains
    real(kr)::g1,g2
    real(kr)::val,fx,ex,cx,cxx,rn,dx,wnow,wold,cnow,cold,e0mk
    integer::nx,ncyc,n,ix
+   ! tables that do not cover the range of the reaction: yield used
+   ! outside its table, nearest table used outside the tables (yxins6
+   ! adds a table at the threshold) (DLA, IAEA, 23 Dec 2026)
+   logical::lyxg
+   integer::lyg1,lygn
+   logical,save::lmg6(3,9)
+   real(kr),parameter::tlyg=1.e-5_kr
+   character(60)::syx6
    integer,parameter::mxlg=65
    real(kr)::term(mxlg),terml(mxlg)
    integer,parameter::maxss=500
@@ -8133,6 +8226,7 @@ contains
    ! mt5 is not that of its reactions (DLA, IAEA, 21 Dec 2026)
    e0mk=thresh
    if (mtd.eq.5) e0mk=0
+   lmg6=.false.
    jlo6=-1
    ! cut lists of the previous section (DLA, IAEA, 21 Dec 2026)
    do ixc=1,mxc6
@@ -8472,6 +8566,10 @@ contains
          endif
       enddo
       if (int.ne.1) call mrkmov(ne,e0mk,wdm,slm,tmp,jloss(jjss(nss)),.true.)
+      ! product whose yield table starts above the threshold: a marked
+      ! table at the threshold (DLA, IAEA, 23 Dec 2026)
+      call yxins6(tmp,l,ntmp,jloss(jjss(nss)),ne,maxss-jjss(nss)+1,&
+        iyss(nss),izss(nss),e0mk,e1mf3,mtd,elo)
 
    !--read in data for law 6.  convert them to law 1.
    else if (law.eq.6) then
@@ -8578,6 +8676,10 @@ contains
          slm(ie)=0
       enddo
       if (int.ne.1) call mrkmov(ne,e0mk,wdm,slm,tmp,jloss(jjss(nss)),.true.)
+      ! product whose yield table starts above the threshold: a marked
+      ! table at the threshold (DLA, IAEA, 23 Dec 2026)
+      call yxins6(tmp,l,ntmp,jloss(jjss(nss)),ne,maxss-jjss(nss)+1,&
+        iyss(nss),izss(nss),e0mk,e1mf3,mtd,elo)
    endif
 
    !--check for multiple particle subsections
@@ -8651,6 +8753,44 @@ contains
    ip=2
    ir=1
    call terpa(pe,ed,eihi,idisc,ddmf6(iy),ip,ir)
+   ! yield table of a product of an exclusive reaction (not mt5, not
+   ! fission) that starts above or ends below the energy with a yield
+   ! different from zero: that yield is used, with a message (the
+   ! code took zero, as the LANL code) (DLA, IAEA, 23 Dec 2026)
+   lyxg=mtd.ne.5.and.mtd.ne.38.and.(mtd.lt.18.or.mtd.gt.21)
+   if (lyxg) then
+      lyg1=iy+6+2*nint(ddmf6(iy+4))
+      lygn=lyg1+2*nint(ddmf6(iy+5))-2
+      if (ddmf6(lygn).ge.ddmf6(lyg1)) then
+         ! only inside the range of mf3 of the reaction and where its
+         ! cross section is not zero at the ends of the panel (groupr
+         ! asks for all the energies of the group structure)
+         if (xsg6a.le.zero.and.xsg6b.le.zero) then
+            continue
+         else if (ed.lt.ddmf6(lyg1)*(1-tlyg).and.&
+           ddmf6(lyg1+1).ne.zero.and.ed.ge.e1mf3*(1-tlyg).and.&
+           ddmf6(lyg1).gt.e1mf3*(1+tlyg)) then
+            pe=ddmf6(lyg1+1)
+            if (.not.lmg6(1,iss)) then
+               write(syx6,'(''mt'',i3,'' product'',i6,&
+                 &'': yield table from'',1p,e11.4,'' ev'')')&
+                 mtd,jzap,ddmf6(lyg1)
+               call mess('getmf6',syx6,'first yield used below it')
+            endif
+            lmg6(1,iss)=.true.
+         else if (ed.gt.ddmf6(lygn)*(1+tlyg).and.&
+           ddmf6(lygn+1).ne.zero) then
+            pe=ddmf6(lygn+1)
+            if (.not.lmg6(2,iss)) then
+               write(syx6,'(''mt'',i3,'' product'',i6,&
+                 &'': yield table to'',1p,e11.4,'' ev'')')&
+                 mtd,jzap,ddmf6(lygn)
+               call mess('getmf6',syx6,'last yield used above it')
+            endif
+            lmg6(2,iss)=.true.
+         endif
+      endif
+   endif
    if (abs(eihi-enext).lt.enext*small.and.idisc.gt.idis) idis=idisc
    if (eihi.lt.enext*(1-small)) idis=idisc
    if (eihi.lt.enext*(1-small)) enext=eihi
@@ -8695,6 +8835,39 @@ contains
          go to 300
       endif
   230 continue
+   ! outside the tables of a product of an exclusive reaction with a
+   ! yield different from zero: the nearest table as it is, with a
+   ! message (below the first table only where no table was added at
+   ! the threshold, yxins6).  The code gave no spectrum there, as the
+   ! LANL code (DLA, IAEA, 23 Dec 2026)
+   ! not with a table without range (a threshold table of the
+   ! evaluation with a range is used as it is), and only where the
+   ! cross section is not zero at the ends of the panel
+   if (lyxg.and.pe.ne.zero.and.nne.ge.1.and.&
+     (xsg6a.gt.zero.or.xsg6b.gt.zero)) then
+      lyg1=jloss(jj)
+      if (ed.gt.ddmf6(lyg1+1)) lyg1=jloss(jj+nne-1)
+      lygn=nint(ddmf6(lyg1+5))
+      if (lygn.ge.1) then
+         lygn=lyg1+6+(nint(ddmf6(lyg1+4))/lygn)*(lygn-1)
+         if (ddmf6(lygn).gt.zero) then
+            jlo=lyg1
+            jhi=jlo
+            elo=ddmf6(jlo+1)
+            ehi=elo
+            int=1
+            if (.not.lmg6(3,iss)) then
+               write(syx6,'(''mt'',i3,'' product'',i6,&
+                 &'': no spectrum table at'',1p,e11.4,'' ev'')')&
+                 mtd,jzap,ed
+               call mess('getmf6',syx6,&
+                 'nearest table used outside the tables')
+            endif
+            lmg6(3,iss)=.true.
+            go to 300
+         endif
+      endif
+   endif
    go to 450
 
    !--set up loop over secondary energy
@@ -14221,11 +14394,17 @@ contains
    real(kr),parameter::wmin=1.e-6_kr
    real(kr),parameter::tenth=0.1e0_kr
    real(kr),parameter::zero=0
+   ! probabilities of the subsections normalized to their sum
+   ! (DLA, IAEA, 25 Dec 2026)
+   real(kr)::psum,pnrm
+   logical,save::lpmg=.false.
+   real(kr),parameter::ptol5=1.e-5_kr
    save nktot,nupm,loc
 
    !--initialize
    ethi=0
    if (ed.eq.zero) then
+      lpmg=.false.
       ier=1
       ntmp=300000
       do while (ier.ne.0)
@@ -14504,6 +14683,28 @@ contains
          sed(ik,ig)=0
       enddo
    enddo
+   !--probabilities of the subsections that do not add up to 1 at ed
+   !--(ENDF-102 5.1): normalized to their sum, with a message.  The
+   !--code used them as given, as the LANL code (ENDF/B-VIII.1 O-18:
+   !--0.5 with one subsection in every File 5 section, half of the
+   !--neutrons of the matrix lost) (DLA, IAEA, 25 Dec 2026)
+   psum=0
+   do ik=1,nktot
+      ip=2
+      ir=1
+      call terpa(pe,ed,eihi,idisc,sedist(loc(ik)+1),ip,ir)
+      psum=psum+pe
+   enddo
+   pnrm=1
+   if (psum.gt.zero.and.abs(psum-1).gt.ptol5) then
+      pnrm=1/psum
+      if (.not.lpmg) then
+         write(strng,'(''mf'',i2,'' mt'',i3,'': probabilities add up to'',&
+           &f8.4,'' at'',1p,e10.3,'' eV'')') mfd,mtd,psum,ed
+         call mess('getsed',strng,'normalized to 1')
+         lpmg=.true.
+      endif
+   endif
    iout=0
    ik=0
    do while (ik.lt.nktot.and.iout.eq.0)
@@ -14517,6 +14718,7 @@ contains
       ip=2
       ir=1
       call terpa(pe,ed,eihi,idisc,sedist(lnow),ip,ir)
+      pe=pe*pnrm
       if (abs(eihi-enext).lt.enext*small.and.idisc.gt.idis)&
         idis=idisc
       if (eihi.lt.enext*(1-small)) idis=idisc
