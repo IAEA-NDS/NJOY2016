@@ -25104,6 +25104,7 @@ newpath
    311.71   680.00 lineto
    312.43   692.92 lineto
    316.10   712.80 lineto
+   316.10   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -25824,6 +25825,7 @@ newpath
    482.20   647.20 lineto
    482.67   680.00 lineto
    482.85   692.92 lineto
+   483.13   712.80 lineto
    483.13   712.80 lineto
 stroke
 newpath
@@ -26555,6 +26557,7 @@ newpath
    412.20   647.20 lineto
    413.01   680.00 lineto
    413.33   692.92 lineto
+   416.38   712.80 lineto
    416.38   712.80 lineto
 stroke
 newpath
@@ -28428,6 +28431,7 @@ newpath
    227.27   683.28 lineto
    214.81   694.91 lineto
    191.71   712.80 lineto
+   191.71   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -29671,6 +29675,7 @@ newpath
    153.71   653.76 lineto
    141.51   683.28 lineto
    137.11   694.91 lineto
+   133.15   712.80 lineto
    133.15   712.80 lineto
 stroke
 newpath
@@ -30978,6 +30983,7 @@ newpath
    408.45   653.76 lineto
    428.27   683.28 lineto
    437.40   694.91 lineto
+   453.44   712.80 lineto
    453.44   712.80 lineto
 stroke
 newpath
@@ -34222,6 +34228,7 @@ newpath
    489.47   683.28 lineto
    489.47   694.91 lineto
    489.47   712.80 lineto
+   489.47   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -36818,6 +36825,7 @@ newpath
    489.55   683.28 lineto
    489.55   694.91 lineto
    489.55   712.80 lineto
+   489.55   712.80 lineto
 stroke
 newpath
  0.882 0.000 0.000 setrgbcolor
@@ -39156,6 +39164,7 @@ newpath
    489.55   683.28 lineto
    489.55   694.91 lineto
    489.55   712.80 lineto
+   489.55   712.80 lineto
 stroke
 newpath
  0.000 0.784 0.000 setrgbcolor
@@ -40869,6 +40878,7 @@ newpath
    489.47   683.28 lineto
    489.47   694.91 lineto
    489.47   712.80 lineto
+   489.47   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.882 setrgbcolor
@@ -42420,6 +42430,7 @@ newpath
    489.45   653.76 lineto
    489.45   683.28 lineto
    489.45   694.91 lineto
+   489.44   712.80 lineto
    489.44   712.80 lineto
 stroke
 newpath
@@ -44466,6 +44477,7 @@ newpath
    489.20   683.28 lineto
    489.19   694.91 lineto
    489.19   712.80 lineto
+   489.19   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -45847,6 +45859,7 @@ newpath
    489.04   683.28 lineto
    489.04   694.91 lineto
    489.03   712.80 lineto
+   489.03   712.80 lineto
 stroke
 newpath
  0.882 0.000 0.000 setrgbcolor
@@ -47159,6 +47172,7 @@ newpath
    489.20   683.28 lineto
    489.19   694.91 lineto
    489.19   712.80 lineto
+   489.19   712.80 lineto
 stroke
 newpath
  0.000 0.784 0.000 setrgbcolor
@@ -47874,6 +47888,7 @@ newpath
    350.23   683.28 lineto
    353.87   694.91 lineto
    359.48   712.80 lineto
+   359.48   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -47944,6 +47959,7 @@ newpath
    385.17   653.76 lineto
    372.24   683.28 lineto
    367.14   694.91 lineto
+   359.31   712.80 lineto
    359.31   712.80 lineto
 stroke
 newpath
@@ -48939,6 +48955,7 @@ newpath
    446.37   653.76 lineto
    451.79   683.28 lineto
    453.93   694.91 lineto
+   457.22   712.80 lineto
    457.22   712.80 lineto
 stroke
 newpath
@@ -51500,6 +51517,7 @@ newpath
    478.79   653.76 lineto
    480.58   683.28 lineto
    481.29   694.91 lineto
+   482.37   712.80 lineto
    482.37   712.80 lineto
 stroke
 newpath
@@ -54127,6 +54145,7 @@ newpath
    477.42   683.28 lineto
    477.36   694.91 lineto
    477.27   712.80 lineto
+   477.27   712.80 lineto
 stroke
 newpath
  0.882 0.000 0.882 setrgbcolor
@@ -54754,6 +54773,7 @@ newpath
    366.95   614.40 lineto
    262.08   663.60 lineto
    220.75   682.98 lineto
+   157.20   712.80 lineto
    157.20   712.80 lineto
 stroke
 newpath
@@ -57933,6 +57953,7 @@ newpath
    198.78   683.28 lineto
    188.39   694.91 lineto
    172.42   712.80 lineto
+   172.42   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -60566,6 +60587,7 @@ newpath
    462.12   653.76 lineto
    461.76   683.28 lineto
    461.62   694.91 lineto
+   461.41   712.80 lineto
    461.41   712.80 lineto
 stroke
 newpath
@@ -96922,6 +96944,7 @@ newpath
    191.84   683.28 lineto
    175.46   694.91 lineto
    144.51   712.80 lineto
+   144.51   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -99530,6 +99553,7 @@ newpath
    441.49   683.28 lineto
    440.62   694.91 lineto
    438.50   712.80 lineto
+   438.50   712.80 lineto
 stroke
 newpath
  0.882 0.000 0.000 setrgbcolor
@@ -100747,6 +100771,7 @@ newpath
    226.96   653.76 lineto
    196.93   683.28 lineto
    186.83   694.91 lineto
+   172.92   712.80 lineto
    172.92   712.80 lineto
 stroke
 newpath
@@ -104006,6 +104031,7 @@ newpath
    152.58   683.28 lineto
    140.88   694.91 lineto
    122.88   712.80 lineto
+   122.88   712.80 lineto
 stroke
 newpath
  0.000 0.000 0.000 setrgbcolor
@@ -106613,6 +106639,7 @@ newpath
    457.54   653.76 lineto
    457.12   683.28 lineto
    456.96   694.91 lineto
+   456.71   712.80 lineto
    456.71   712.80 lineto
 stroke
 newpath
