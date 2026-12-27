@@ -48,7 +48,7 @@ where Z~C~ and A~C~ are those of the compound system (target + neutron). Both sh
 
 ## 14.4 Common grid of the output tape (`tolgr`)
 
-GASPR adds sections that are products of a yield and a cross section. Between two energies of MT1 such a product is not a straight line, and the energies of the yield tables of File 6 are not all in the grid of RECONR. With `tolgr` = 0 (default) the gas sections are exact at the energies of MT1 and are read as straight lines between them; in FENDL-3.2d the value at the middle of an interval is then off by more than 0.5 % in 371 intervals of 67 of the 192 files (W-184 helium production 78 % low at the middle of an interval at 35 MeV).
+GASPR adds sections that are products of a yield and a cross section. Between two energies of MT1 such a product is not a straight line, and the energies of the yield tables of File 6 are not all in the grid of RECONR (they are when RECONR is run with `iyld` = 1, Chapter 2). With `tolgr` = 0 (default) the gas sections are exact at the energies of MT1 and are read as straight lines between them; in FENDL-3.2d the value at the middle of an interval is then off by more than 0.5 % in 371 intervals of 67 of the 192 files (W-184 helium production 78 % low at the middle of an interval at 35 MeV).
 
 With `tolgr` > 0 (a fractional tolerance; 0.005 is the value used for the IAEA libraries) GASPR
 

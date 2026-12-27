@@ -51,6 +51,19 @@ This appendix reproduces the input instructions written as comments at the begin
              (default=0)
     ngrid    number of user energy grid points to be added.
              (default=0)
+    iyld     energies of the yield tables of file 6 and of the
+             tabulated fission-neutron multiplicities of file 1
+             (mt452, 455, 456) as nodes of the grid
+             (DLA, IAEA, 27 Dec 2026)
+               0  no (default)
+               1  yes: every energy of those tables inside the
+                  range of the cross section of its reaction,
+                  with the two sides of a repeated energy and of
+                  a histogram point.  The yields are not
+                  linearized; the values of the evaluator are
+                  then kept in the quantities that the later
+                  modules form on the grid.  For incident
+                  neutrons and incident charged particles only.
  card 4
     err      fractional reconstruction tolerance used when
              resonance-integral error criterion (see errint)

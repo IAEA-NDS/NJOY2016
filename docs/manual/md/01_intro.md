@@ -22,7 +22,7 @@ The modules not listed (DTFR, CCCCR, RESXSR, POWR, MIXR) are identical to NJOY20
 
 | Ch. | Module | Main changes | New input |
 |:--|:--|:----------|:------|
-| 2 | RECONR | Neutron vs charged-particle and photonuclear sublibraries; union grid; buffer reads | – |
+| 2 | RECONR | Neutron vs charged-particle and photonuclear sublibraries; union grid; buffer reads; unresolved range; steps, thresholds and precision of the energies; grid of incident charged particles | card 3: `iyld` |
 | 3 | BROADR | Panel search (broadened values within about 10^−6^ of the Doppler integral); MT4 of isomeric targets; thinning across pages | – |
 | 4 | UNRESR | Laplace method for the self-shielded cross sections (no sampling, GOE level statistics), floor of the total and probability tables (MT153) as PURR; l=3 and l=4 sequences; INT law of the parameters; validity messages | card 2: `iurm`, `smin`, `nbnd`, `itab` |
 | 5 | HEATR | KERMA and damage energy of capture, fission, multi-particle, File 6 and MT5-residual reactions; MF12 LO=2 cascades; kinematic KERMA; unit base between incident energies; one 8-point Gauss rule for the damage integrals; residuals that break up | `kkerma`, `mtrec`, up to 10 partial KERMAs |
