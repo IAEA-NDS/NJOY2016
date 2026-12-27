@@ -19,6 +19,7 @@ module endf
    ! threshold placeholders of the spectra (DLA, IAEA, 21 Dec 2026)
    public mrkchn
    public regr3
+   public yldnod
 
    !--Public variables
    integer,public::npage=306
@@ -2451,5 +2452,225 @@ contains
    lch=i2.gt.i1.or.en(i1).lt.es*(1-tol)
    return
    end subroutine mrkchn
+
+   subroutine yldnod(n3,n6,matd,en,nen)
+   !--------------------------------------------------------------------
+   ! Energies of the yield tables of file 6 (every product of every
+   ! section) and of the tabulated fission-neutron multiplicities of
+   ! file 1 (mt452, 455, 456) on tape n6, inside the range of the
+   ! cross section of their reaction in file 3 of tape n3 (from its
+   ! last leading zero to its last energy): as a text tape holds them
+   ! (eprt of util), with the two sides of a repeated energy and of a
+   ! histogram point (one unit of the seventh digit away, as the steps
+   ! of file 3), in ascending order, none repeated.
+   ! They are made nodes of the grid of incident charged particles
+   ! before its step is limited (lunion of reconr, unionx of acefc),
+   ! so that the values of the evaluator are kept in the quantities
+   ! that acer and groupr form on the grid (DLA).  The yields are not
+   ! linearized.  The tapes are left where the search ended: the
+   ! caller positions them again.  (DLA, IAEA, 26 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n3,n6,matd,nen
+   real(kr),dimension(:),allocatable::en
+   ! internals
+   integer::nb,nw,mt,l,i,ik,nk,law,lnu,ldg
+   real(kr)::e1(999),e2(999),ef1,ef2
+   logical::lead
+   real(kr),dimension(:),allocatable::a
+   real(kr),parameter::big=1.e30_kr
+   real(kr),parameter::zero=0
+
+   nen=0
+   if (allocated(en)) deallocate(en)
+   allocate(en(2000))
+   allocate(a(npage+50))
+   e1=big
+   e2=-1
+
+   !--range of every section of file 3
+   call findf(matd,1,451,n3)
+   do
+      call contio(n3,0,0,a,nb,nw)
+      if (math.ne.matd) exit
+      if (mfh.eq.0) cycle
+      if (mfh.gt.3) exit
+      if (mfh.lt.3) then
+         call tofend(n3,0,0,a)
+         cycle
+      endif
+      mt=mth
+      call tab1io(n3,0,0,a,nb,nw)
+      l=7+2*nint(a(5))
+      lead=.true.
+      if (mt.ge.1.and.mt.le.999) then
+         e1(mt)=a(l)
+         do
+            do i=l,nw-1,2
+               if (lead) then
+                  if (a(i+1).eq.zero) then
+                     e1(mt)=a(i)
+                  else
+                     lead=.false.
+                  endif
+               endif
+               e2(mt)=a(i)
+            enddo
+            if (nb.eq.0) exit
+            call moreio(n3,0,0,a,nb,nw)
+            l=1
+         enddo
+      endif
+      call tosend(n3,0,0,a)
+   enddo
+   ef1=min(e1(18),e1(19),e1(20),e1(21),e1(38))
+   ef2=max(e2(18),e2(19),e2(20),e2(21),e2(38))
+
+   !--multiplicities of file 1 and yields of file 6
+   call findf(matd,1,451,n6)
+   do
+      call contio(n6,0,0,a,nb,nw)
+      if (math.ne.matd) exit
+      if (mfh.eq.0) cycle
+      if (mfh.gt.6) exit
+      if (mfh.eq.1) then
+         if (mth.eq.452.or.mth.eq.455.or.mth.eq.456) then
+            ldg=l1h
+            lnu=l2h
+            if (mth.eq.455.and.ldg.eq.0) then
+               call listio(n6,0,0,a,nb,nw)
+               do while (nb.ne.0)
+                  call moreio(n6,0,0,a,nb,nw)
+               enddo
+            endif
+            if (lnu.eq.2.and..not.(mth.eq.455.and.ldg.ne.0))&
+              call ytabn(n6,a,ef1,ef2,en,nen,law)
+         endif
+         call tosend(n6,0,0,a)
+      else if (mfh.eq.6) then
+         mt=mth
+         nk=n1h
+         do ik=1,nk
+            if (mt.ge.1.and.mt.le.999) then
+               call ytabn(n6,a,e1(mt),e2(mt),en,nen,law)
+            else
+               call ytabn(n6,a,big,zero,en,nen,law)
+            endif
+            call skip6(n6,0,0,a,law)
+         enddo
+         call tosend(n6,0,0,a)
+      else
+         call tofend(n6,0,0,a)
+      endif
+   enddo
+   deallocate(a)
+   return
+   end subroutine yldnod
+
+   subroutine ytabn(nt,a,elo,ehi,en,nen,law)
+   !--------------------------------------------------------------------
+   ! Read the tab1 record at the current position of nt (a yield or a
+   ! multiplicity; law = its l2) and add to the list en the energies
+   ! that lie between elo and ehi.  (DLA, IAEA, 26 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides eprt,sigfig
+   ! externals
+   integer::nt,nen,law
+   real(kr)::a(*),elo,ehi
+   real(kr),dimension(:),allocatable::en
+   ! internals
+   integer::nb,nw,nr,l,i,ip,ir,j
+   integer::nbt(50),jnt(50)
+   real(kr)::x,xl
+   logical::hist
+   real(kr),parameter::small=1.e-9_kr
+
+   call tab1io(nt,0,0,a,nb,nw)
+   law=l2h
+   nr=n1h
+   if (nr.gt.50) nr=50
+   do j=1,nr
+      nbt(j)=nint(a(5+2*j))
+      jnt(j)=nint(a(6+2*j))
+   enddo
+   l=7+2*n1h
+   ip=0
+   ir=1
+   xl=-1
+   do
+      do i=l,nw-1,2
+         ip=ip+1
+         x=a(i)
+         ! histogram law in the interval that ends or starts here
+         do while (ir.lt.nr.and.ip.gt.nbt(ir))
+            ir=ir+1
+         enddo
+         hist=jnt(ir).eq.1
+         if (ir.lt.nr.and.ip.eq.nbt(ir)) hist=hist.or.jnt(ir+1).eq.1
+         if (x.gt.elo*(1+small).and.x.lt.ehi*(1-small)) then
+            if (abs(x-xl).le.small*x) then
+               ! repeated energy: its two sides, one unit of the
+               ! seventh digit away, as lunion and unionx shade the
+               ! steps of file 3
+               call yaddn(sigfig(x,7,-1),en,nen)
+               call yaddn(sigfig(x,7,1),en,nen)
+            else
+               if (hist) call yaddn(sigfig(x,7,-1),en,nen)
+               if (i+2.gt.nw-1) then
+                  call yaddn(eprt(x,0),en,nen)
+               else if (abs(a(i+2)-x).gt.small*x) then
+                  call yaddn(eprt(x,0),en,nen)
+               endif
+            endif
+         endif
+         xl=x
+      enddo
+      if (nb.eq.0) exit
+      call moreio(nt,0,0,a,nb,nw)
+      l=1
+   enddo
+   return
+   end subroutine ytabn
+
+   subroutine yaddn(x,en,nen)
+   !--------------------------------------------------------------------
+   ! Add x to the ascending list en if it is not there.
+   ! (DLA, IAEA, 26 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   real(kr)::x
+   integer::nen
+   real(kr),dimension(:),allocatable::en
+   ! internals
+   integer::lo,hi,m,i
+   real(kr),dimension(:),allocatable::tmp
+   real(kr),parameter::small=1.e-9_kr
+
+   ! first index whose energy is not below x
+   lo=1
+   hi=nen+1
+   do while (lo.lt.hi)
+      m=(lo+hi)/2
+      if (en(m).lt.x*(1-small)) then
+         lo=m+1
+      else
+         hi=m
+      endif
+   enddo
+   if (lo.le.nen) then
+      if (abs(en(lo)-x).le.small*x) return
+   endif
+   if (nen.ge.size(en)) then
+      allocate(tmp(2*size(en)))
+      tmp(1:nen)=en(1:nen)
+      call move_alloc(tmp,en)
+   endif
+   do i=nen,lo,-1
+      en(i+1)=en(i)
+   enddo
+   en(lo)=x
+   nen=nen+1
+   return
+   end subroutine yaddn
 
 end module endf
