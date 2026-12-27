@@ -1266,7 +1266,12 @@ contains
    real(kr),parameter::eps=1.e-10_kr
    real(kr),parameter::etop=1.e10_kr
    real(kr),parameter::elow=1.e-5_kr
-   real(kr),parameter::step=1.2e0_kr
+   ! largest step of the grid for incident charged particles: it was
+   ! 1.2, with the added energies rounded to two digits.  The same
+   ! value as in lunion of reconr (DLA, IAEA, 26 Dec 2026)
+   real(kr),parameter::step=1.02e0_kr
+   integer::nsd,isd
+   real(kr)::ebase
    integer,parameter::miter=9
    integer,parameter::nbuf=1000
    real(kr),parameter::zero=0
@@ -1823,14 +1828,20 @@ contains
          call finda(k,c,2,iold,bufn,nbuf)
          if (k.le.nold) then
             er=c(1)
-            egrid=0
-            do while (egrid.lt.er)
+            ! equal steps in lethargy, none above step: a grid that
+            ! reconr made with the same limit gets no energy here
+            ! (DLA, IAEA, 26 Dec 2026)
+            nsd=1
+            if (eg.gt.zero.and.er.gt.step*eg*(1+1.e-6_kr))&
+              nsd=int(log(er/eg)/log(step)*(1-eps))+1
+            ebase=eg
+            do isd=1,nsd
                j=j+1
                c(1)=eg
                c(2)=0
                call loada(j,c,2,inew,buf,nbuf)
-               egrid=sigfig(step*eg,2,0)
-               if (egrid.lt.er) eg=egrid
+               if (isd.lt.nsd) eg=sigfig(&
+                 ebase*(er/ebase)**(real(isd,kr)/nsd),7,0)
             enddo
             eg=er
          endif

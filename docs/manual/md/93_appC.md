@@ -51,6 +51,19 @@ This appendix reproduces the input instructions written as comments at the begin
              (default=0)
     ngrid    number of user energy grid points to be added.
              (default=0)
+    iyld     energies of the yield tables of file 6 and of the
+             tabulated fission-neutron multiplicities of file 1
+             (mt452, 455, 456) as nodes of the grid
+             (DLA, IAEA, 27 Dec 2026)
+               0  no (default)
+               1  yes: every energy of those tables inside the
+                  range of the cross section of its reaction,
+                  with the two sides of a repeated energy and of
+                  a histogram point.  The yields are not
+                  linearized; the values of the evaluator are
+                  then kept in the quantities that the later
+                  modules form on the grid.  For incident
+                  neutrons and incident charged particles only.
  card 4
     err      fractional reconstruction tolerance used when
              resonance-integral error criterion (see errint)
@@ -131,6 +144,17 @@ This appendix reproduces the input instructions written as comments at the begin
             temperature.  This option is faster due to the
             thinning in the previous step.  However, errors
             accumulate.
+            Besides, a tape broadened by this module is at its
+            temperature only below the upper limit (thnmax):
+            above it the data are those of the starting tape.
+            Broadening from such a tape (bootstrap, restart,
+            temp1>0) is not equivalent to broadening from the
+            unbroadened tape in the last Doppler widths below
+            the limit; a message is written.  Recommended:
+            istrap=0 from the unbroadened tape.  At any
+            temperature those last Doppler widths depend on
+            the data above the limit, which are used as they
+            are (DLA, IAEA, 27 Dec 2026).
 
  thnmax     A possible upper limit for broadening and thinning.
             Beginning with NJOY2012.75, if the default thnmax
@@ -149,7 +173,11 @@ This appendix reproduces the input instructions written as comments at the begin
 
             As before, a negative value for thnmax forces the
             Doppler broadening upper limit to be abs(thnmax)
-            irrespective of the other conditions.
+            irrespective of the other conditions.  Every reaction
+            that starts below abs(thnmax) is then broadened, also
+            above the top of the resolved range, where the tape
+            has the average (unresolved) or smooth cross sections:
+            not recommended there (DLA, IAEA, 27 Dec 2026).
 
             Caution:  The magnitude of thnmax must be chosen to
             keep the number of broadenable reactions less than or

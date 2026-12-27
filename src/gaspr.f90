@@ -2841,14 +2841,10 @@ contains
    ! externals
    real(kr)::e
    ! internals
-   real(kr),parameter::e9lo=0.1e0_kr
-   real(kr),parameter::e9hi=9.99e6_kr
 
-   if (e.gt.e9lo.and.e.lt.e9hi) then
-      eprn=sigfig(e,9,0)
-   else
-      eprn=sigfig(e,7,0)
-   endif
+   ! the shared rule of util: nine digits from 1 eV to 9.99 MeV, eight
+   ! from 0.1 to 1 eV, seven outside (DLA, IAEA, 26 Dec 2026)
+   eprn=eprt(e,0)
    return
    end function eprn
 
@@ -2863,14 +2859,9 @@ contains
    real(kr)::e
    integer::idir
    ! internals
-   real(kr),parameter::e9lo=0.1e0_kr
-   real(kr),parameter::e9hi=9.99e6_kr
 
-   if (e.gt.e9lo.and.e.lt.e9hi) then
-      eshd=sigfig(e,9,idir)
-   else
-      eshd=sigfig(e,7,idir)
-   endif
+   ! the shared rule of util (DLA, IAEA, 26 Dec 2026)
+   eshd=eprt(e,idir)
    return
    end function eshd
 

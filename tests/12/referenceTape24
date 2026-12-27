@@ -5203,6 +5203,7 @@ newpath
    198.78   683.28 lineto
    188.39   694.91 lineto
    172.42   712.80 lineto
+   172.42   712.80 lineto
 stroke
 newpath
  0.882 0.000 0.000 setrgbcolor
@@ -7651,6 +7652,7 @@ newpath
    462.12   653.76 lineto
    461.76   683.28 lineto
    461.62   694.91 lineto
+   461.41   712.80 lineto
    461.41   712.80 lineto
 stroke
 newpath

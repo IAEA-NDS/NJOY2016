@@ -9,6 +9,9 @@ module broadm
    integer::nunr,intunr,nsig0,ncyc
    real(kr)::e1,eumax
    real(kr)::alpha,tempk,tempef,errthn,errmax,errint,thnmax
+   ! energy of the first point that broadn copies with the values of
+   ! the input (0: not set).  (DLA, IAEA, 27 Dec 2026)
+   real(kr)::etop
    integer::klow,khigh,mlow,mhigh,nlow,nhigh,n2in,&
      n2out,n2left,mpage,nreac,ntx
    real(kr)::f(5),aa,x,y,oy,xx,yy ! variables for funk
@@ -17,6 +20,14 @@ module broadm
    integer,parameter::ntt=160
    integer,parameter::nbuf=1000
    real(kr),dimension(ntt)::qmtr,emtr
+   ! energies of the input grid that are always kept (bprset):
+   ! windows pwlo..pwhi, ascending, not overlapping; number of points
+   ! kept for them; first and last energy of the unresolved table
+   ! (DLA, IAEA, 27 Dec 2026)
+   integer::npw,nprk
+   real(kr),dimension(:),allocatable::pwlo,pwhi
+   real(kr)::eun1,eun2
+   real(kr),parameter::tolp=5.e-10_kr
 
 contains
 
@@ -103,6 +114,17 @@ contains
    !            temperature.  This option is faster due to the
    !            thinning in the previous step.  However, errors
    !            accumulate.
+   !            Besides, a tape broadened by this module is at its
+   !            temperature only below the upper limit (thnmax):
+   !            above it the data are those of the starting tape.
+   !            Broadening from such a tape (bootstrap, restart,
+   !            temp1>0) is not equivalent to broadening from the
+   !            unbroadened tape in the last Doppler widths below
+   !            the limit; a message is written.  Recommended:
+   !            istrap=0 from the unbroadened tape.  At any
+   !            temperature those last Doppler widths depend on
+   !            the data above the limit, which are used as they
+   !            are (DLA, IAEA, 27 Dec 2026).
    !
    ! thnmax     A possible upper limit for broadening and thinning.
    !            Beginning with NJOY2012.75, if the default thnmax
@@ -121,7 +143,11 @@ contains
    !
    !            As before, a negative value for thnmax forces the
    !            Doppler broadening upper limit to be abs(thnmax)
-   !            irrespective of the other conditions.
+   !            irrespective of the other conditions.  Every reaction
+   !            that starts below abs(thnmax) is then broadened, also
+   !            above the top of the resolved range, where the tape
+   !            has the average (unresolved) or smooth cross sections:
+   !            not recommended there (DLA, IAEA, 27 Dec 2026).
    !
    !            Caution:  The magnitude of thnmax must be chosen to
    !            keep the number of broadenable reactions less than or
@@ -147,7 +173,7 @@ contains
    real(kr)::sig,en,sun,tempin,break,enow,eone,tev,picon
    real(kr)::fint,cint,alint,etint,v1int,ssf,slf,ssc,slc
    real(kr)::elast,flast,fnul,sf,sc,ss,fnu,xnext,eresh
-   real(kr)::ftev,ctev,fnow,ee
+   real(kr)::ftev,ctev,fnow,ee,erpen
    real(kr)::tt(ntt+1)
    real(kr)::emax
    integer::mtr(ntt),mti(ntt)
@@ -253,7 +279,10 @@ contains
       if (c2h.gt.zero) emax=c2h
    endif
    if (abs(thnmx).gt.emax) then
-       thnmx=0.9999_kr*emax
+       ! the sign is kept: a forced limit (negative) stays forced.  It
+       ! was made positive, an ordinary upper bound, and the limit
+       ! used was the default one (DLA, IAEA, 27 Dec 2026)
+       thnmx=sign(0.9999_kr*emax,thnmx)
        call mess('broadr','reset thnmx to just less than input file''s emax','')
    endif
    !--jump to the end of mf1/mt451
@@ -353,6 +382,9 @@ contains
    nsc=0
    thnmax=thnmx
    eresh=thnmax
+   erpen=0
+   eun1=0
+   eun2=0
    emin=1
    if (thnmax.lt.zero) emin=-thnmax
    call repoz(nscr1)
@@ -397,6 +429,7 @@ contains
       call contio(nin,no,nscr1,scr,nb,nw)
       call contio(nin,no,nscr1,scr,nb,nw)
       eresh=c2h
+      erpen=c2h
       call tosend(nin,no,nscr1,scr)
       call contio(nin,no,nscr1,scr,nb,nw)
       if (mfh.ne.0) then
@@ -430,6 +463,24 @@ contains
       thnmax=min(thnmx,eresh)
    endif
    if (lrp.eq.1) emin=eresh
+   ! forced upper limit (thnmx<0) above the top of the resolved range:
+   ! the reactions that start below the forced limit are broadened
+   ! too, as for a material without resonance parameters.  They were
+   ! copied and left out of the total and of the other redundant
+   ! sections (mt3, mt4) below the limit (DLA, IAEA, 27 Dec 2026)
+   ! (a forced limit at the top of the resolved range itself, within
+   ! one unit of the sixth digit, is not above it)
+   if (lrp.eq.1.and.thnmx.lt.zero.and.&
+     -thnmx.gt.eresh*(1+1.e-6_kr)) then
+      emin=-thnmx
+      call mess('broadr',&
+        'forced upper limit above the resolved range:',&
+        'reactions that start below it are broadened too')
+   endif
+
+   !--energies of the input grid that are always kept
+   !  (DLA, IAEA, 27 Dec 2026)
+   call bprset(nendf,nscr1,mat1,erpen)
 
    !--copy low threshold reactions from nscr1 to
    !--scratch storage using the grid of mt1.
@@ -608,6 +659,17 @@ contains
    tempk=temp2(it)
    tempef=tempk-tempin
    if (tempef.gt.zero) alpha=awr/(bk*tempef)
+   ! broadening from data that are already broadened (temp1>0 or a
+   ! restart at the first temperature, bootstrap at the second): they
+   ! are at their temperature only below the upper limit, so the last
+   ! doppler widths below it are not what a run from the unbroadened
+   ! tape gives.  message only (DLA, IAEA, 27 Dec 2026)
+   if (tempef.gt.zero.and.tempin.gt.zero.and.(it.eq.1.or.&
+     (it.eq.2.and.istrap.ne.0.and.temp1.le.zero))) then
+      call mess('broadr',&
+        'input already broadened below the upper limit only:',&
+        'last doppler widths below it differ from a run from 0 k')
+   endif
    call timer(time)
    write(nsyso,'(69x,f8.1,''s'')') time
    break=9999
@@ -622,6 +684,8 @@ contains
      &'' to'',e12.4,'' k''/9x,''points in='',i7,&
      &''  points out='',i7/9x,''mt'',16i4,(/11x,16i4))')&
      mat1,tempin,tempk,n2in,n2out,(mtr(i),i=1,nreac)
+   write(nsyso,'(9x,''points kept at steps, thresholds, range '',&
+     &''limits and yield energies='',i7)') nprk
    nset=0
    j=0
    do while (nset.lt.nreac)
@@ -688,6 +752,11 @@ contains
    !--write out thermal quantities if t is close to 293.6 Kelvin.
    eone=tbreak
    tev=tempk*bk
+   ! nothing was broadened (material copied): there are no thermal
+   ! quantities to write; the block read the storage of broadened
+   ! points, never written, and the code stopped with an end-of-file
+   ! error (DLA, IAEA, 27 Dec 2026)
+   if (nreac.eq.0) go to 240
    if (abs(tev-therm).gt.therm/1000) go to 240
    write(nsyso,'(/''    thermal quantities at'',f6.1,'' K ='',&
      &f7.4,'' eV''/&
@@ -714,6 +783,12 @@ contains
    elast=0
    flast=0
    fnul=0
+   ! capture and fission cross sections at kt, for the g-factors: set
+   ! once here.  ctev was set to zero at every energy of the loop
+   ! below, so the thermal capture g-factor was never printed, and
+   ! ftev was not initialized (DLA, IAEA, 27 Dec 2026)
+   ctev=0
+   ftev=0
    j=0
   220 continue
    j=j+1
@@ -729,7 +804,6 @@ contains
       if (llc.gt.0) sc=tt(llc)
    endif
    ! thermal cross sections at 0.0253 eV
-   ctev=0
    if (elast.lt.therm.and.enow.ge.therm) then
       if (llf.gt.0) then
          ss=slf+(therm-elast)*(sf-slf)/(enow-elast)
@@ -752,7 +826,6 @@ contains
       endif
    endif
    ! thermal cross sections at tev
-   ctev=zero
    if (elast.lt.tev.and.enow.ge.tev) then
       if (llf.gt.0) then
          ss=slf+(tev-elast)*(sf-slf)/(enow-elast)
@@ -946,7 +1019,14 @@ contains
       call getunx(mth,scr(k-1),en,sun,unr)
       if (en.gt.zero) scr(k)=scr(k)+sun
    else
-      if (tt(1).gt.thnmax) then
+      ! the redundant sections are the sums of the parts up to the
+      ! last point written by broadn with broadened values: broadn
+      ! goes on to the first point of the input grid above thnmax
+      ! (etop), and the points it adds between thnmax and etop had
+      ! broadened parts and the redundant sections of the input
+      ! (DLA, IAEA, 27 Dec 2026)
+      if (tt(1).gt.thnmax.and.&
+        (etop.eq.zero.or.tt(1).ge.etop*(1-1.e-11_kr))) then
          call gety1(tt(1),enext,idis,scr(k),nscr1,b)
       else
          scr(k)=0
@@ -1054,6 +1134,248 @@ contains
    return
    end subroutine broadr
 
+   subroutine bprset(nendf,nscr,matd,eres)
+   !-------------------------------------------------------------------
+   ! Energies of the input grid that broadening and thinning always
+   ! keep as points of the output grid, with the cross sections that
+   ! the broadening gives there (DLA: the points that come from
+   ! discontinuities, the double points, are protected, and the
+   ! energies of the yields are kept):
+   !  - the two sides of the steps of the tables of files 3, 10, 12
+   !    (multiplicities) and 13 of the evaluation on nendf (repeated
+   !    energies, histogram intervals), which reconr made nodes one
+   !    unit of the seventh digit away;
+   !  - every energy of the tables of files 10, 12 (multiplicities)
+   !    and 13 of the evaluation: reconr puts them in the union grid,
+   !    and broadr, which copies those files, keeps them in file 3;
+   !  - the first energy of every section of file 3 of the input
+   !    pendf tape (copy on nscr) above the start of the grid: the
+   !    thresholds and the sections that start with a step, with the
+   !    node one unit above;
+   !  - the upper limit of the resolved range and the limits of the
+   !    unresolved table of the input pendf tape;
+   !  - the energies of the yield tables of file 6 and of the
+   !    tabulated fission-neutron multiplicities of the evaluation
+   !    (yldnod of endf), nodes of the grid when reconr was run with
+   !    iyld=1.
+   ! They are stored as windows (pwlo,pwhi).  Only energies that are
+   ! points of the input grid are affected: nothing is added.  Before,
+   ! inside the range that is broadened or thinned these points were
+   ! thinned like any other (same in the original code): one or both
+   ! sides of a discontinuity were lost, and a section could start
+   ! above its threshold.  (DLA, IAEA, 27 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides sigfig
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nendf,nscr,matd
+   real(kr)::eres
+   ! internals
+   integer::nb,nw,i,j,mf,nk,n,ik,lo,nyl
+   real(kr)::x1,xg,t1,t2
+   real(kr),dimension(:),allocatable::a,eyl
+   real(kr),parameter::zero=0
+
+   npw=0
+   nprk=0
+   if (allocated(pwlo)) deallocate(pwlo)
+   if (allocated(pwhi)) deallocate(pwhi)
+   allocate(pwlo(1000))
+   allocate(pwhi(1000))
+   allocate(a(npage+50))
+
+   !--steps of the tables of the evaluation
+   call findf(matd,1,451,nendf)
+   do
+      call contio(nendf,0,0,a,nb,nw)
+      if (math.ne.matd) exit
+      if (mfh.eq.0) cycle
+      if (mfh.gt.13) exit
+      mf=mfh
+      lo=l1h
+      nk=n1h
+      n=0
+      if (mf.eq.3) n=1
+      if (mf.eq.10) n=nk
+      if (mf.eq.12.and.lo.eq.1) n=nk
+      if (mf.eq.13) n=nk
+      if ((mf.eq.12.or.mf.eq.13).and.n.gt.1) n=n+1
+      if (mf.ne.3.and.mf.ne.10.and.mf.ne.12.and.mf.ne.13) then
+         call tofend(nendf,0,0,a)
+         cycle
+      endif
+      do ik=1,n
+         call bpstep(nendf,a,mf.ne.3)
+      enddo
+      call tosend(nendf,0,0,a)
+   enddo
+
+   !--first energy of the sections of file 3 of the input tape
+   call repoz(nscr)
+   call findf(matd,3,0,nscr)
+   xg=-1
+   do
+      call contio(nscr,0,0,a,nb,nw)
+      if (mfh.ne.3) exit
+      call tab1io(nscr,0,0,a,nb,nw)
+      x1=a(7+2*nint(a(5)))
+      if (xg.lt.zero) xg=x1
+      if (x1.gt.xg*(1+1.e-9_kr)) call bpadd(x1,sigfig(x1,7,1))
+      call tosend(nscr,0,0,a)
+   enddo
+
+   !--limits of the resonance ranges of the input tape
+   if (eres.gt.zero)&
+     call bpadd(sigfig(eres,7,-1),sigfig(eres,7,1))
+   if (eun1.gt.zero)&
+     call bpadd(sigfig(eun1,7,-1),sigfig(eun1,7,1))
+   if (eun2.gt.zero)&
+     call bpadd(sigfig(eun2,7,-1),sigfig(eun2,7,1))
+
+   !--energies of the yield tables and of nubar
+   call yldnod(nendf,nendf,matd,eyl,nyl)
+   do i=1,nyl
+      call bpadd(eyl(i),eyl(i))
+   enddo
+   if (allocated(eyl)) deallocate(eyl)
+   deallocate(a)
+
+   !--ascending order, overlapping windows joined
+   do i=2,npw
+      t1=pwlo(i)
+      t2=pwhi(i)
+      j=i-1
+      do while (j.ge.1)
+         if (pwlo(j).le.t1) exit
+         pwlo(j+1)=pwlo(j)
+         pwhi(j+1)=pwhi(j)
+         j=j-1
+      enddo
+      pwlo(j+1)=t1
+      pwhi(j+1)=t2
+   enddo
+   n=0
+   do i=1,npw
+      if (n.gt.0) then
+         if (pwlo(i).le.pwhi(n)*(1+tolp)) then
+            if (pwhi(i).gt.pwhi(n)) pwhi(n)=pwhi(i)
+            cycle
+         endif
+      endif
+      n=n+1
+      pwlo(n)=pwlo(i)
+      pwhi(n)=pwhi(i)
+   enddo
+   npw=n
+   return
+   end subroutine bprset
+
+   subroutine bpstep(nt,a,lall)
+   !-------------------------------------------------------------------
+   ! Read the tab1 record at the current position of nt and store a
+   ! window of one unit of the seventh digit on each side of every
+   ! repeated energy and of every point of a histogram interval.
+   ! lall: of every energy of the table (files 10, 12, 13).
+   ! (DLA, IAEA, 27 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides sigfig
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::nt
+   real(kr)::a(*)
+   logical::lall
+   ! internals
+   integer::nb,nw,nr,l,i,ip,ir,j
+   integer::nbt(50),jnt(50)
+   real(kr)::x,xl
+   logical::hist
+   real(kr),parameter::small=1.e-9_kr
+   real(kr),parameter::zero=0
+
+   call tab1io(nt,0,0,a,nb,nw)
+   nr=n1h
+   if (nr.gt.50) nr=50
+   do j=1,nr
+      nbt(j)=nint(a(5+2*j))
+      jnt(j)=nint(a(6+2*j))
+   enddo
+   l=7+2*n1h
+   ip=0
+   ir=1
+   xl=-1
+   do
+      do i=l,nw-1,2
+         ip=ip+1
+         x=a(i)
+         do while (ir.lt.nr.and.ip.gt.nbt(ir))
+            ir=ir+1
+         enddo
+         hist=jnt(ir).eq.1
+         if (ir.lt.nr.and.ip.eq.nbt(ir)) hist=hist.or.jnt(ir+1).eq.1
+         if (x.gt.zero) then
+            if (abs(x-xl).le.small*x.or.hist.or.lall)&
+              call bpadd(sigfig(x,7,-1),sigfig(x,7,1))
+         endif
+         xl=x
+      enddo
+      if (nb.eq.0) exit
+      call moreio(nt,0,0,a,nb,nw)
+      l=1
+   enddo
+   return
+   end subroutine bpstep
+
+   subroutine bpadd(elo,ehi)
+   !-------------------------------------------------------------------
+   ! Add the window elo..ehi to the list of protected energies.
+   ! (DLA, IAEA, 27 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::elo,ehi
+   ! internals
+   real(kr),dimension(:),allocatable::tmp
+
+   if (npw.ge.size(pwlo)) then
+      allocate(tmp(2*size(pwlo)))
+      tmp(1:npw)=pwlo(1:npw)
+      call move_alloc(tmp,pwlo)
+      allocate(tmp(2*size(pwhi)))
+      tmp(1:npw)=pwhi(1:npw)
+      call move_alloc(tmp,pwhi)
+   endif
+   npw=npw+1
+   pwlo(npw)=elo
+   pwhi(npw)=ehi
+   return
+   end subroutine bpadd
+
+   logical function bprot(e)
+   !-------------------------------------------------------------------
+   ! True if the energy e lies in one of the protected windows.
+   ! (DLA, IAEA, 27 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::e
+   ! internals
+   integer::lo,hi,m
+
+   bprot=.false.
+   if (npw.eq.0) return
+   ! last window that starts at or below e
+   lo=0
+   hi=npw
+   do while (lo.lt.hi)
+      m=(lo+hi+1)/2
+      if (pwlo(m).le.e*(1+tolp)) then
+         lo=m
+      else
+         hi=m-1
+      endif
+   enddo
+   if (lo.ge.1) bprot=e.le.pwhi(lo)*(1+tolp)
+   return
+   end function bprot
+
    subroutine stounx(nin,nout,nscr,unr,thnmax)
    !-------------------------------------------------------------------
    ! Store unresolved cross sections from MF2/MT152 (if present)
@@ -1118,6 +1440,8 @@ contains
    do i=1,nunr
       e=unr(l)
       if (i.eq.1) e1=abs(e)
+      if (i.eq.1) eun1=abs(e)
+      eun2=abs(e)
       if (i.eq.1.or.e.lt.zero) eumax=abs(e)
       if (e.lt.zero) unr(l)=-e
       l=l+ncyc
@@ -1194,6 +1518,8 @@ contains
    real(kr),parameter::zero=0
 
    !--set broadening indices to middle page
+   nprk=0
+   etop=0
    n2left=n2in
    nlow=mpage+1
    nhigh=2*mpage
@@ -1305,8 +1631,12 @@ contains
    integer::n,k,klast,i,is,km,ndig
    real(kr)::et,dn,test,em,xm,dx,errt,errm,f,dy,est,si,xt,stot
    real(kr)::tt1old
+   ! protected energies (bprset) (DLA, IAEA, 27 Dec 2026)
+   logical::lpr,lpt
+   real(kr)::ep,etn,dxn
    integer,parameter::nstack=12
    integer::ks(nstack),js(nstack)
+   logical::lps(nstack)
    real(kr)::es(nstack),ss(ntt,nstack)
    real(kr)::tt(ntt+1),sn(ntt),dl(ntt)
    integer::nmax=10
@@ -1323,6 +1653,7 @@ contains
    real(kr),parameter::tenth=1.e-1_kr
    real(kr),parameter::zero=0
    save ks,es,js,ss,tt,sn,dl,tt1old
+   save lps,lpt,dxn
 
    !--convert energies just loaded to velocity-like terms
    if (mhigh.ge.mlow) then
@@ -1340,11 +1671,19 @@ contains
    ! first point of a later page above the threshold of a reaction was
    ! written as zero (DLA, IAEA, 4 Dec 2026)
    if (j.eq.0) tt1old=zero
+   if (j.eq.0) then
+      lps=.false.
+      lpt=.false.
+      dxn=0
+   endif
    if (klow.eq.1) go to 110
    klast=k
    ks(2)=k
    et=e(k)**2/alpha
    es(2)=sigfig(et,7,0)
+   ! a protected energy keeps its own digits
+   lps(2)=bprot(eprt(et,0))
+   if (lps(2)) es(2)=eprt(et,0)
    xt=sqrt(alpha*es(2))
    do i=1,nreac
       dn=s(i,k+1)-s(i,k)
@@ -1365,10 +1704,19 @@ contains
    !--locate next node for stack
   120 continue
    et=e(k)**2/alpha
+   ! an energy of the input grid that must be kept (the two points of
+   ! a discontinuity, a threshold, a range limit, an energy of a yield
+   ! table: bprset) is always a node, with its own digits; the points
+   ! between the nodes are chosen as before (DLA, IAEA, 27 Dec 2026)
+   ep=eprt(et,0)
+   lpr=bprot(ep)
    if (et.ge.thnmax) go to 130
    if (k.ge.nhigh) go to 130
+   if (lpr.and.ep.gt.es(2)*(1+tolp)) go to 130
    test=sigfig(et,7,0)
    if (abs(es(2)-test).lt.small*test) go to 126
+   ! not a node if its seven digits are not above a protected node
+   if (lps(2).and.test.le.es(2)*(1+tolp)) go to 126
    if (k.gt.klast+nmax) go to 130
    if (et.gt.step*es(2)) go to 130
    test=sigfig(et,3,0)
@@ -1389,6 +1737,21 @@ contains
    go to 120
   130 continue
    es(1)=sigfig(et,7,0)
+   lps(1)=lpr
+   if (lpr) then
+      es(1)=ep
+   else
+      ! the rounding to seven digits must not put the node at or below
+      ! a protected node, nor at or above a protected energy that
+      ! follows
+      if (lps(2).and.es(1).le.es(2)*(1+tolp)) es(1)=ep
+      if (es(1).gt.et.and.k.lt.khigh) then
+         etn=eprt(e(k+1)**2/alpha,0)
+         if (etn.le.es(1)*(1+tolp)) then
+            if (bprot(etn)) es(1)=ep
+         endif
+      endif
+   endif
    xt=sqrt(alpha*es(1))
    call bsigma(k,xt,ss(1,1),e,s,nx)
    ks(1)=k
@@ -1448,9 +1811,23 @@ contains
    ! don't allow a big increase in the step size
    ! it may be a misconvergence
    est=estp*(es(is)-tt(1))
+   ! when the last point stored and the lower end of this interval
+   ! are the two points of a protected pair (one or two units of the
+   ! seventh digit apart), the measure is the step before the pair:
+   ! the pair would force a string of points after it
+   if (lpt.and.lps(is).and.dxn.gt.zero) then
+      if (es(is)-tt(1).le.3.e-6_kr*es(is)) est=estp*dxn
+   endif
    if (j.gt.3.and.dx.gt.est) go to 170
    ! converged. store top point of stack.
   150 Continue
+   ! dxn: last step stored that is not a protected pair
+   if (j.gt.0) then
+      if (.not.(lpt.and.lps(is).and.&
+        es(is)-tt(1).le.3.e-6_kr*es(is))) dxn=es(is)-tt(1)
+   endif
+   lpt=lps(is)
+   if (lpt) nprk=nprk+1
    tt(1)=es(is)
    do i=1,nreac
       if (tt(1).gt.emtr(i).and.tt1old.ge.emtr(i)) then
@@ -1468,6 +1845,7 @@ contains
    es(2)=es(1)
    ks(2)=ks(1)
    js(2)=js(1)
+   lps(2)=lps(1)
    do i=1,nreac
       ss(i,2)=ss(i,1)
       dn=s(i,k+1)-s(i,k)
@@ -1488,6 +1866,8 @@ contains
    is=is+1
    es(is)=es(is-1)
    es(is-1)=em
+   lps(is)=lps(is-1)
+   lps(is-1)=.false.
    ks(is)=ks(is-1)
    ks(is-1)=km
    js(is)=js(is-1)
@@ -1508,6 +1888,9 @@ contains
    ! copy energies above thnmax to output
    ! flag last point with minus.
   190 continue
+   ! first point copied with the values of the input
+   ! (DLA, IAEA, 27 Dec 2026)
+   if (etop.eq.zero) etop=e(k)**2/alpha
    j=j+1
    et=e(k)**2/alpha
    tt(1)=et
@@ -1752,6 +2135,14 @@ contains
    denom=e(n)-tt(1)
    if (denom.eq.zero) go to 150
    denom=1/denom
+   ! a protected point (bprset) is never thinned
+   ! (DLA, IAEA, 27 Dec 2026)
+   if (nm1.ge.ilow) then
+      if (e(nm1)*(1.+eps).lt.thnmax.and.bprot(e(nm1))) then
+         nprk=nprk+1
+         go to 140
+      endif
+   endif
    do 130 i=1,nreac
    slope=(s(i,n)-tt(1+i))*denom
    ! test allowable error at all intervening points

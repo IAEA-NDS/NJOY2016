@@ -10131,8 +10131,6 @@ contains
    real(kr),parameter::zero=0
    real(kr),parameter::half=0.5e0_kr
    real(kr),parameter::eps=3.e-9_kr
-   real(kr),parameter::e9lo=0.1e0_kr
-   real(kr),parameter::e9hi=9.99e6_kr
 
    nf=3+ntq
    npkk=npk
@@ -10349,11 +10347,7 @@ contains
          id=dstk(ntop)
          ntop=ntop-1
          em=e0+(t0+t1)/2*(e1-e0)
-         if (em.gt.e9lo.and.em.lt.e9hi) then
-            em=sigfig(em,9,0)
-         else
-            em=sigfig(em,7,0)
-         endif
+         em=eprt(em,0)
          tm=(em-e0)/(e1-e0)
          if (tm.le.t0+eps.or.tm.ge.t1-eps) cycle
          if (em.le.(e0+t0*(e1-e0))*(1+eps)) cycle
@@ -10396,11 +10390,7 @@ contains
          call hmodel(n,tmod(j),c,tt)
          rm(1:npkk)=c(1:npkk)
          em=e0+tmod(j)*(e1-e0)
-         if (em.gt.e9lo.and.em.lt.e9hi) then
-            rm(1)=sigfig(em,9,0)
-         else
-            rm(1)=sigfig(em,7,0)
-         endif
+         rm(1)=eprt(em,0)
          call addrec(rm,3)
          nmod=nmod+1
       enddo
@@ -10658,19 +10648,15 @@ contains
    integer::mt
    ! internals
    real(kr),dimension(:),allocatable::tmp
-   real(kr),parameter::eps=2.e-9_kr
+   ! same energy: below one unit of the ninth digit, which is 1e-9 to
+   ! 1e-8 of the energy (see hgrid) (DLA, IAEA, 26 Dec 2026)
+   real(kr),parameter::eps=5.e-10_kr
 
    real(kr)::x
-   real(kr),parameter::e9lo=0.1e0_kr
-   real(kr),parameter::e9hi=9.99e6_kr
 
    ! as the tape can hold it: nine digits between 0.1 eV and 10 MeV,
    ! seven outside
-   if (e.gt.e9lo.and.e.lt.e9hi) then
-      x=sigfig(e,9,0)
-   else
-      x=sigfig(e,7,0)
-   endif
+   x=eprt(e,0)
    if (x.le.elgr*(1+eps)) return
    if (x.ge.ehgr*(1-eps)) return
    if (mt.ge.1.and.mt.le.999) then
@@ -10689,21 +10675,17 @@ contains
 
    real(kr) function eshade(e)
    !-------------------------------------------------------------------
-   ! Energy just below e as the tape can hold it: nine digits between
-   ! 0.1 eV and 10 MeV, seven outside.  (DLA, IAEA, 23 Dec 2026)
+   ! Energy just below e as the tape can hold it (eprt of util: nine
+   ! digits from 1 eV to 9.99 MeV, eight from 0.1 to 1 eV, seven
+   ! outside).  (DLA, IAEA, 23 Dec 2026)
    !-------------------------------------------------------------------
    use util ! provides sigfig
    ! externals
    real(kr)::e
    ! internals
-   real(kr),parameter::e9lo=0.1e0_kr
-   real(kr),parameter::e9hi=9.99e6_kr
 
-   if (e.gt.e9lo.and.e.lt.e9hi) then
-      eshade=sigfig(e,9,-1)
-   else
-      eshade=sigfig(e,7,-1)
-   endif
+   ! the shared rule of util (DLA, IAEA, 26 Dec 2026)
+   eshade=eprt(e,-1)
    return
    end function eshade
 
@@ -10716,14 +10698,9 @@ contains
    ! externals
    real(kr)::e
    ! internals
-   real(kr),parameter::e9lo=0.1e0_kr
-   real(kr),parameter::e9hi=9.99e6_kr
 
-   if (e.gt.e9lo.and.e.lt.e9hi) then
-      eshadu=sigfig(e,9,1)
-   else
-      eshadu=sigfig(e,7,1)
-   endif
+   ! the shared rule of util (DLA, IAEA, 26 Dec 2026)
+   eshadu=eprt(e,1)
    return
    end function eshadu
 
@@ -10740,7 +10717,9 @@ contains
    real(kr)::e
    ! internals
    integer::lo,hi,mid,n
-   real(kr),parameter::eps=2.e-9_kr
+   ! same energy: below one unit of the ninth digit (see hgrid)
+   ! (DLA, IAEA, 26 Dec 2026)
+   real(kr),parameter::eps=5.e-10_kr
 
    lowsid=.false.
    if (ntp.lt.2) return
@@ -10779,8 +10758,6 @@ contains
    real(kr)::e
    ! internals
    real(kr),dimension(:),allocatable::tmp
-   real(kr),parameter::e9lo=0.1e0_kr
-   real(kr),parameter::e9hi=9.99e6_kr
 
    if (.not.allocated(edk)) allocate(edk(2000))
    if (ndk.ge.size(edk)) then
@@ -10789,11 +10766,7 @@ contains
       call move_alloc(tmp,edk)
    endif
    ndk=ndk+1
-   if (e.gt.e9lo.and.e.lt.e9hi) then
-      edk(ndk)=sigfig(e,9,0)
-   else
-      edk(ndk)=sigfig(e,7,0)
-   endif
+   edk(ndk)=eprt(e,0)
    return
    end subroutine adddk
 
@@ -10870,7 +10843,17 @@ contains
    integer::nd,nin
    real(kr),dimension(:),allocatable::em
    integer,dimension(:),allocatable::km
-   real(kr),parameter::eps=2.e-9_kr
+   ! two energies are the same node when they differ by less than eps.
+   ! It was 2e-9: with nine digits one unit of the last digit is 1e-9
+   ! to 2e-9 of the energy wherever the energy starts with 5 to 9, so
+   ! there the two sides of a step of a table (one unit apart) were
+   ! taken as one node and the step became a ramp to the next node
+   ! (FENDL-3.2d: 674 sides in 154 files, 656 of them at thresholds;
+   ! File 4 junctions of Cr-50, Cr-53, Cr-54: steps of 22 to 52 % of
+   ! the elastic heating).  5e-10 is below one unit of the ninth
+   ! digit everywhere and far above the round-off of sigfig (1e-13)
+   ! (DLA, IAEA, 26 Dec 2026)
+   real(kr),parameter::eps=5.e-10_kr
    real(kr),parameter::e7=1.e-7_kr
    real(kr),parameter::small=1.e-9_kr
    real(kr),parameter::zero=0

@@ -12,7 +12,17 @@ of the same version: GASPR: break-up levels MT600-849, yields with their interpo
 (new parameter tolgr), repeated energies, Li-10; HEATR: common grid of the output tape (new parameter tolgr), recoil table of the MT5 residuals at every node, photons lumped in MT3 (two-step distribution,
 fission, capture below the first inelastic threshold), kkerma rules independent of the partials requested, reactions
 whose charged particle is not described, speed; HEATR, GROUPR and ACER: File 6 tables that do not cover the range of the
-reaction, File 5 probabilities that do not add up to 1; ACER: heating of charged particles at the first energy.
+reaction, File 5 probabilities that do not add up to 1; ACER: heating of charged particles at the first energy. Third part of the
+same version: RECONR: unresolved range with l = 3, unresolved tables shorter than their range, competitive width with
+MLBW, last panel of histogram sections, step after the second point of a section, negative elastic cross sections
+without resonance parameters, non-linear interpolation laws in narrow panels (NJOY2016 issues). Fourth part of the same version: RECONR: new input iyld (energies of the File 6 yield tables and of nubar as
+nodes of the grid), last node of the node list, first point of a section above 1 eV, data below a threshold, energies
+closer than the precision of a text tape, small-argument form of the Reich-Moore R-function, interpolation of the
+unresolved parameters (NJOY2016 issues), message for redundant sections that are not the sum of their parts; RECONR
+and ACER: grid for incident charged particles with steps of at most 1.02; HEATR: sides of steps kept with tolgr. Fifth part of the same version: BROADR: nodes of the discontinuities, section starts, resonance-range limits and
+yield energies kept on the output grid; forced upper limit above the resolved range; thermal capture g-factor; material
+without a reaction to broaden; sign of a forced limit (NJOY2016 issues); message for temperatures broadened from
+data already broadened.
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -392,6 +402,93 @@ reaction, File 5 probabilities that do not add up to 1; ACER: heating of charged
     to +0.5 %; 21, 26 and 90 File 4 with LTT=3 and the recoil table of MT5, up to 3.7e-3).
   - Tests 37, 41, 54, 82 and 87: reference tapes updated (ACER: first value of the heating of a charged particle; 54,
     p + H-3, products of MF6/MT50 given up to the end of MF3).
+  - reconr unfac (unresolved range): there was no case for l = 3; the penetrability and the phase shift kept the values
+    of the previous sequence. Fe-58 (FENDL-3.2d, ENDF/B-VIII.1, JEFF-4.0): MT152 elastic 14 222 b at 350 keV (4.5 b).
+    l = 3 and l = 4 added (ENDF-102, Appendix D), error above 4, as in purr and unresr.
+  - reconr rdf2u2, csunr2 (energy-dependent unresolved parameters): a table shorter than its energy range was read
+    beyond its end (JENDL-5 Pr-141: table to 100 keV, range to 160 keV). Above the table the cross sections are now
+    computed with the end interval of the table and its interpolation law, as purr does, with a message; the last
+    table energy and the standard points up to the limit are nodes.
+  - reconr csmlbw: the competitive cross section (LRX = 1) lacked the factor 2 pi / k^2 (latent: no evaluation gives a
+    competitive width with MLBW).
+  - reconr lunion (histogram law): the last point of a section did not get the node just below it with the previous
+    value, so the last panel was a ramp. ENDF/B-VIII.1 Cd-110 MT28: +21.5 % at 19.5 MeV, +9.6 % in the section;
+    Mo-92, 94, 96, 97, 98 MF13/MT3: ramp to zero over the last grid interval.
+  - reconr lunion: a step right after the second point of a section was not tested when the first interpolation range
+    ends at that point (no node above the step; Co-58 of tests 37 and 82: elastic -0.29 % just above 24.9 keV).
+  - reconr emerge: the lower limit of the elastic cross section (1e-8 b, with a message) acted only in files with
+    resonance parameters. FENDL-3.2d Cl-35 (negative MF3/MT2 below 1.4e-5 eV in the evaluation): -485 b on the tape
+    and a total that was not the sum of its parts; now 1e-8 b at those nodes.
+  - reconr lunion: panels narrower than 0.1 % were never divided, whatever the interpolation law. With a non-linear
+    law they are now tested as the wide ones, down to a width of 1e-5 and where the departure from the straight line
+    is above 1e-10 b. JENDL-5 Co-59 MT2 (log-log law on a fine grid): 15 % at the midpoints; FENDL-3.2d Si-29 MT102
+    2.5 % at 1.39 MeV, Ba-130 and Ce-140 MT32 -0.11 and -0.12 %. Grid points added: FENDL-3.2d 464 in 11 of 192
+    files, ENDF/B-VIII.1 3687 in 56 of 558, JEFF-4.0 1941 in 7 of 593, JENDL-5 53 790 in 267 of 795.
+  - Tests 08, 12, 13, 36, 37, 79 and 82: reference tapes updated (RECONR: 08, 12 and 13, Ni-61, one node below the last
+    point of MF12/MT102; 36 and 79, Sn-119, non-linear laws in narrow panels, PENDF +3.0 % and +2.3 % lines; 37 and 82,
+    Co-58, one node above the step at 24.9 keV).
+  - reconr, new input: card 3 `mat ncards ngrid iyld`. With iyld = 1 the energies of the yield tables of File 6 and of
+    the tabulated fission-neutron multiplicities (MF1 MT452, 455, 456), inside the range of the cross section of their
+    reaction, are nodes of the union grid, with both sides of a repeated energy and the lower side of a histogram
+    point. The yields are not linearized and no cross-section value changes; the values of the evaluator are then kept
+    in the quantities that the later modules form on the grid. Incident neutrons and incident charged particles.
+    Default 0 (as before); existing input cards are read as before. FENDL-3.2d neutrons: 2951 nodes more (0.045 %).
+  - reconr lunion: the last node of the node list (user grid, limits of the resonance ranges, resonance energies) was
+    never used as the limit of a panel: the upper side of the top of the last resonance range, or the largest user
+    grid point, was a node only when it was an energy of the first section read. FENDL-3.2d: 65 of 192 neutron tapes
+    get one node more (values within 3.2e-5).
+  - reconr lunion: a section that starts above 1 eV with a non-zero value got its step only when its first energy was
+    not yet a node; otherwise it rose as a ramp to the next node (FENDL-3.2d F-19 MT51, File 12 multiplicities). The
+    step is now always written, with a message for a significant first value. A File 10 first value given where
+    File 3 of the same reaction is zero is taken as zero, with a message.
+  - reconr lunion: points given below the threshold of a section were moved to the threshold one after the other.
+    They are now dropped and the section starts with zero at the threshold and, one unit above, the value of the file
+    interpolated there, with a message (FENDL-3.2d Ar-36, Ar-38: total +5 % at the node above the first level
+    threshold). MT5 is not touched.
+  - reconr, heatr, gaspr: one function for the digits an energy has on a text tape (9 from 1 eV to 9.99 MeV, 8 from
+    0.1 to 1 eV, 7 elsewhere). Two table energies closer than that precision no longer give repeated energies on the
+    tape (ENDF/B-VIII.1 Li-7, F-19, Na-23, Pb-204; JEFF-4.0 B-10, F-19); a step becomes two nodes one printed unit
+    apart. Incident neutrons only.
+  - reconr csrmat: sin^2(phi) in place of phi^2 in the small-argument form of the Reich-Moore R-function (a step of
+    0.13 % in the capture of ENDF/B-VIII.1 Pb-208 at 0.02 eV).
+  - reconr csunr2: unresolved parameters between the energies of their table with the interpolation law of the table,
+    as purr and unresr (they were taken lin-lin). FENDL-3.2d Ba-137 capture 1.0 % at 85 keV; MT152 of 47 files.
+  - reconr: message when a redundant section rebuilt from its parts differs from the evaluated one by more than 1 % of
+    the total or 10 % of the section. The tape is the sum of the parts, as before.
+  - reconr and acer, incident charged particles: the grid is refined until the step is at most 1.02 at all energies
+    (1.2 below 0.99 MeV in reconr, 1.2 with energies rounded to two digits in acer before). FENDL-3.2d protons and
+    deuterons, median of the largest deviation between nodes (with iyld = 1): total and elastic 2.85 % -> 0.03 %,
+    heating 6.6 / 6.2 % -> 0.12 / 0.09 %, production of a particle or of photons 6.5 / 9.4 % -> 0.12 / 0.13 %. acer
+    keeps the grid of the tape of reconr.
+  - heatr (tolgr > 0): two candidate energies closer than 2e-9 were merged, which is one unit of the ninth digit where
+    the energy starts with 5 to 9: one side of a step was lost there (File 4 junctions of FENDL-3.2d Cr-50, Cr-53,
+    Cr-54). Now 5e-10; heatr keeps every point of its input tape.
+  - Tests 08, 12, 13, 16, 21, 26, 31, 32, 36-42, 55, 69, 70, 79, 82, 85, 87, 89 and 90 (RECONR) and 14, 50-54, 62 and 71
+    (ACER, incident charged particles): reference tapes updated. RECONR: 31, Pu-240, step at the first point of
+    MF12/MT4; 36, 38, 79 and Am-242 of 82, unresolved parameters with the law of the table; 39, MT5 keeps its first
+    energy; 21, 32, 39-42, 69, 85, 87, 89, 90, one node more at the top of the last resonance range; 16, 26, 55, 70,
+    last digits. ACER: ACE files 4 to 30 % longer (alpha + He-4: 37 -> 229 energies).
+  - broadr: the nodes of the input grid that come from the two sides of a discontinuity of the evaluation, the first
+    energy of a section, the limits of the resonance ranges, the energies of the tables of Files 10, 12 and 13 and the
+    energies of the yield tables (reconr with iyld = 1) were thinned like any other point inside the range that is
+    broadened. FENDL-3.2d with the default limit: 25 of 192 files lost the lower side of the step at the top of the
+    resolved range (Cr-50 total +3.0 % at 782 994.4 eV), 18 sections started above their first energy. They are now
+    always points of the output, with the broadened values; nothing is added to the grid, and Files 10, 12 and 13 are
+    copied as before. 121 of the 192 tapes are identical; in the other 71 the values at the common nodes are identical.
+  - broadr, forced upper limit (thnmax < 0) above the resolved range: the reactions with a threshold between the top of
+    the resolved range and the limit were not broadened and were left out of the total and of the other redundant
+    sections below the limit (FENDL-3.2d Fe-56 with -2 MeV: total 1.177 b at 1 MeV, sum of its parts 2.293 b). They
+    are now broadened, with a message; the redundant sections are sums of the parts up to the first point that is
+    copied. A forced limit above the resolved range is not recommended (unresolved averages or smooth data there).
+    The sign of a forced limit above the highest energy of the file is kept.
+  - broadr: the thermal capture g-factor is printed (the capture cross section at kT was reset at every energy); a
+    material with no reaction to broaden near 293.6 K no longer stops with an end-of-file error.
+  - broadr: message when a temperature is broadened from data already broadened (istrap = 1 after the first
+    temperature, restart, temp1 > 0): such a tape is at its temperature only below the upper limit, and the last
+    Doppler widths below it differ from a run from the unbroadened tape (istrap = 0, the default, is recommended).
+  - Tests 02, 07, 08, 10, 11, 13, 17, 19, 20, 37, 42 and 82: reference tapes updated (30 tapes): nodes kept by BROADR and
+    what the later modules compute from them; the broadened values at the common nodes do not change at the first
+    temperature.
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
