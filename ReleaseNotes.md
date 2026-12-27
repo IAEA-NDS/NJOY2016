@@ -22,7 +22,10 @@ unresolved parameters (NJOY2016 issues), message for redundant sections that are
 and ACER: grid for incident charged particles with steps of at most 1.02; HEATR: sides of steps kept with tolgr. Fifth part of the same version: BROADR: nodes of the discontinuities, section starts, resonance-range limits and
 yield energies kept on the output grid; forced upper limit above the resolved range; thermal capture g-factor; material
 without a reaction to broaden; sign of a forced limit (NJOY2016 issues); message for temperatures broadened from
-data already broadened.
+data already broadened. Sixth part of the same version: BROADR: input tapes of UNRESR or PURR, materials not on the tape and final
+temperatures below the starting one stop with an error message; resolved-unresolved overlap; LRP = 2; MT4 without levels;
+thinning only with the limit near the top energy; first point above the limit at the end of a page; small reactions in the
+convergence test (NJOY2016 issues).
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -489,6 +492,25 @@ data already broadened.
   - Tests 02, 07, 08, 10, 11, 13, 17, 19, 20, 37, 42 and 82: reference tapes updated (30 tapes): nodes kept by BROADR and
     what the later modules compute from them; the broadened values at the common nodes do not change at the first
     temperature.
+  - broadr runs on the tape of reconr (or of broadr itself). A tape already processed by unresr (MF2/MT152 with several
+    sigma-zero) made the code stop with a memory error (its table was read into the storage of the table of reconr),
+    and a tape of purr was processed with its probability tables copied with the old temperature: both now stop with
+    an error message. A material and temperature that are not on the tape, and a final temperature below the starting
+    one (the data were only thinned and labelled), stop with an error message too.
+  - broadr, resolved-unresolved overlap (materials with several isotopes; none in the present libraries): the
+    unresolved total was added back to every rebuilt redundant section (MT3 and MT19 wrong in the overlap) and the
+    unresolved table of a material stayed active for the next one. Each section now gets its own part; message.
+  - broadr: LRP = 2 is treated as LRP = 0 (the limit was 6.5 MeV and the threshold reactions below it were missing from
+    the total); inelastic scattering given as MT4 without levels is a reaction like the others (it was skipped).
+    Thinning only (temp2 = temp1) with the limit above the next-to-last energy no longer stops with a memory error.
+    With a material in several pages, the first point above the upper limit is no longer lost when a page ends on it.
+  - broadr, convergence test: a reaction below 1e-6 of the sum of the broadened reactions was not tested, so small
+    reactions were off between the output nodes (FENDL-3.2d at 293.6 K: Zn-67 (n,alpha) 27 % at 1.58 keV, V-50 (n,p)
+    20 % at 166 eV, Sm-144 capture 14 % at 7.3 keV, U-238 fission 5.9 % at 18 keV, on values of 1e-6 to 1e-5 b). The cut
+    is now 1e-10. 138 of the 192 neutron tapes of FENDL-3.2d are identical; 54 get nodes (0.18 % of all the points),
+    with identical values at the common nodes; same time.
+  - Tests 08, 13, 15, 16, 17, 20, 31, 37, 42, 82 and 89: reference tapes updated (25 tapes): nodes added by the new
+    cut of the convergence test of BROADR.
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
