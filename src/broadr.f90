@@ -101,6 +101,15 @@ contains
    ! The output tape will contain the ntemp2 final temperatures
    ! specified.  It is necessary to have temp1.le.temp2(1).
    ! if temp2.eq.temp1, the data will be thinned only.
+   ! A final temperature below temp1, or final temperatures that
+   ! decrease with bootstrap, stop the run with an error message.
+   !
+   ! The input pendf tape must be the output of reconr (or of
+   ! broadr itself, for a restart or temp1>0).  A tape already
+   ! processed by unresr (self-shielded data in mf2/mt152) or by
+   ! purr (mf2/mt153) is refused with an error message, and so is
+   ! a material that is not on the tape at temp1
+   ! (DLA, IAEA, 27 Dec 2026).
    !
    ! restart    Continue broadening an existing pendf tape.  All
    !            temperatures are copied through temp1.  Additional
@@ -162,7 +171,7 @@ contains
    integer::nwscr,nscr1,iold,inew,nendf,nin,nout,no
    integer::namax,istart,istrap,nb,nw,lnu,nwt,i,l1,iflag
    integer::mat1,ntemp2,idis,idnx,mt4br,kt,k,isave,it
-   integer::ndim,nset,j,nxc,mf,mt,jjj,nwunr,nx,ncds
+   integer::ndim,nset,j,nxc,mf,mt,jjj,nwunr,nx,ncds,lev4
    integer::mt4i,llf,llc,ir,ip,ireac,nbo,nwo,nnn,j1
    integer::mt103,mt104,mt105,mt106,mt107,mpmin,mpmax
    integer::mdmin,mdmax,mtmin,mtmax,m3min,m3max,m4min,m4max
@@ -254,6 +263,17 @@ contains
    write(nsyso,'(&
      &'' final temperatures ................... '',1p,e10.3/&
      &(40x,e10.3))') (temp2(i),i=1,ntemp2)
+   ! the data cannot be brought to a lower temperature: they were only
+   ! thinned and labelled with the new temperature, without a message
+   ! (DLA, IAEA, 27 Dec 2026)
+   do i=1,ntemp2
+      if (temp2(i).lt.temp1) call error('broadr',&
+        'final temperature below the starting temperature temp1.',' ')
+      if (i.gt.1.and.istrap.ne.0) then
+         if (temp2(i).lt.temp2(i-1)) call error('broadr',&
+           'final temperatures must not decrease with bootstrap.',' ')
+      endif
+   enddo
 
    !--allocate storage.
    allocate(scr(nwscr))
@@ -375,9 +395,15 @@ contains
    call tomend(nin,0,0,scr)
    go to 115
   120 continue
-   call mess('broadr','desired mat and temp not on tape',' ')
-   go to 400
+   ! error and stop: it was a message, the run went on with the next
+   ! material card and released the storage of the previous material
+   ! again (DLA, IAEA, 27 Dec 2026)
+   call error('broadr','desired mat and temp not on tape',' ')
   130 continue
+   ! the unresolved table of the previous material is not kept
+   ! (DLA, IAEA, 27 Dec 2026)
+   nunr=0
+   lev4=0
    no=0
    nsc=0
    thnmax=thnmx
@@ -411,6 +437,11 @@ contains
    do while (nb.ne.0)
       call moreio(nin,no,nscr1,scr,nb,nw)
    enddo
+   ! the directory must fit in the storage before it is read; a tape
+   ! with the probability tables of purr is not an input of broadr;
+   ! lev4: the tape has inelastic levels (DLA, IAEA, 27 Dec 2026)
+   if (6*nx.gt.nwscr) call error('broadr',&
+     'storage exceeded for the directory of the pendf tape.',' ')
    call dictio(nin,no,nscr1,scr,nb,nx)
    nwunr=1
    do i=1,nx,6
@@ -420,6 +451,10 @@ contains
       if (mf.eq.2.and.mt.eq.152) then
          nwunr=6*ncds
       endif
+      if (mf.eq.2.and.mt.eq.153) call error('broadr',&
+        'input tape has probability tables of purr (mf2/mt153).',&
+        'broadr must be run on the tape of reconr.')
+      if (mf.eq.3.and.mt.ge.51.and.mt.le.91) lev4=1
    enddo
    call tofend(nin,no,nscr1,scr)
    if (allocated(unr)) deallocate(unr)
@@ -433,7 +468,28 @@ contains
       call tosend(nin,no,nscr1,scr)
       call contio(nin,no,nscr1,scr,nb,nw)
       if (mfh.ne.0) then
-         if (mth.eq.152) call stounx(nin,no,nscr1,unr,thnmax)
+         if (mth.eq.153) call error('broadr',&
+           'input tape has probability tables of purr (mf2/mt153).',&
+           'broadr must be run on the tape of reconr.')
+         ! control record of the unresolved table, read before the
+         ! table: self-shielded data of unresr (several sigma zeros)
+         ! are not an input of broadr, and the storage follows the
+         ! record, not the directory, which unresr does not update
+         ! (the table of unresr was read into the storage of the
+         ! table of reconr: memory error) (DLA, IAEA, 27 Dec 2026)
+         if (mth.eq.152) then
+            call contio(nin,0,0,scr,nb,nw)
+            if (l2h.gt.1) call error('broadr',&
+              'input tape has self-shielded data of unresr (mf2/mt152).',&
+              'broadr must be run on the tape of reconr.')
+            if (6+n1h.gt.nwunr) then
+               deallocate(unr)
+               nwunr=6+n1h
+               allocate(unr(nwunr))
+            endif
+            call skiprz(nin,-1)
+            call stounx(nin,no,nscr1,unr,thnmax)
+         endif
          call tofend(nin,no,nscr1,scr)
       endif
       call contio(nin,no,nscr1,scr,nb,nw)
@@ -443,7 +499,9 @@ contains
    test=1+temp1/1000
    if (diff.gt.test) go to 115
 
-   if (lrp.eq.0) then
+   ! lrp=2 (parameters given but not used) and lrp=-1 as lrp=0
+   ! (DLA, IAEA, 27 Dec 2026)
+   if (lrp.ne.1) then
       write(nsyso,'(/'' non-resonance nuclide, input pendf limit'',5x,&
                    &''= '',1pe14.5,'' eV.'')')eresh
    elseif (lrp.eq.1.and.lru.eq.1) then
@@ -555,7 +613,11 @@ contains
       if (mth.gt.850) go to 165
    endif
    if (mth.eq.3) go to 165
-   if (mth.eq.4) go to 165
+   ! mt4 is redundant only when the tape has the levels mt51-91; given
+   ! alone it is a reaction like the others (it was skipped: not
+   ! broadened, no limit from its threshold, missing from the rebuilt
+   ! total) (DLA, IAEA, 27 Dec 2026)
+   if (mth.eq.4.and.lev4.eq.1) go to 165
    if (mth.ge.46.and.mth.le.49) go to 165
    if (mth.eq.19) go to 165
    enow=0
@@ -571,7 +633,10 @@ contains
    endif
    if (enext.le.emin) go to 170
    if (lrp.eq.1.and.enext.lt.eresh) go to 170
-   if (lrp.eq.0) then
+   ! also for lrp=2 and lrp=-1: the reactions that start above the
+   ! limit are not broadened and would be missing from the rebuilt
+   ! total (DLA, IAEA, 27 Dec 2026)
+   if (lrp.ne.1) then
       if (fact*enext.lt.thnmax) thnmax=fact*enext
    endif
   165 continue
@@ -1063,8 +1128,24 @@ contains
             endif
             if (iflag.eq.0) scr(k)=scr(k)+tt(1+i)
          enddo
-         call getunx(1,tt(1),en,sun,unr)
-         if (en.gt.zero) scr(k)=scr(k)+sun
+         ! resolved-unresolved overlap: each rebuilt section gets its
+         ! own unresolved part back (total for mt1, total minus
+         ! elastic for mt3, fission for mt19, none for the others);
+         ! the total was added to all of them (DLA, IAEA, 27 Dec 2026)
+         if (mth.eq.1) then
+            call getunx(1,tt(1),en,sun,unr)
+            if (en.gt.zero) scr(k)=scr(k)+sun
+         else if (mth.eq.3) then
+            call getunx(1,tt(1),en,sun,unr)
+            if (en.gt.zero) then
+               scr(k)=scr(k)+sun
+               call getunx(2,tt(1),en,sun,unr)
+               scr(k)=scr(k)-sun
+            endif
+         else if (mth.eq.19) then
+            call getunx(19,tt(1),en,sun,unr)
+            if (en.gt.zero) scr(k)=scr(k)+sun
+         endif
       endif
    endif
    scr(k)=sigfig(scr(k),7,0)
@@ -1388,7 +1469,7 @@ contains
    integer::nin,nout,nscr
    real(kr)::thnmax,unr(*)
    ! internals
-   integer::l,nx,k,j,np,nb,nw,i
+   integer::l,nx,nb,nw,i
    real(kr)::e
    real(kr),parameter::zero=0
 
@@ -1406,28 +1487,13 @@ contains
       call moreio(nin,0,0,unr(l),nb,nw)
    enddo
 
-   !--squeeze out sigmazero data if present
-   if (nsig0.gt.1) then
-      call mess('stounx','sigma zero data removed from unresolved',&
-        &'regenerate it if needed.')
-      l=8
-      k=l+nsig0-1
-      do i=1,nunr
-         unr(l)=unr(k)
-         l=l+1
-         k=k+nsig0
-         do j=1,nx
-            unr(l)=unr(k)
-            l=l+1
-            k=k+nsig0
-         enddo
-      enddo
-      nsig0=1
-      ncyc=1+nx*nsig0
-      np=6+nsig0+nunr*(1+nx)
-      unr(4)=nsig0
-      unr(6)=np
-   endif
+   !--self-shielded data of unresr: not an input of broadr.  The code
+   !  that removed them took the wrong column, lost the alignment from
+   !  the second energy on and wrote the new length in the wrong word
+   !  (memory error) (DLA, IAEA, 27 Dec 2026)
+   if (nsig0.gt.1) call error('broadr',&
+     'input tape has self-shielded data of unresr (mf2/mt152).',&
+     'broadr must be run on the tape of reconr.')
 
    !--write mt152 to output files
    l=1
@@ -1447,7 +1513,12 @@ contains
       l=l+ncyc
    enddo
    if (thnmax.gt.0.and.eumax.lt.thnmax) thnmax=eumax
-   if (eumax.gt.e1) return
+   if (eumax.gt.e1) then
+      call mess('broadr',&
+        'resolved-unresolved overlap: the unresolved part is taken',&
+        'out before broadening and added back after it')
+      return
+   endif
 
    !--no overlap.  unresolved not needed.
    nunr=0
@@ -1632,7 +1703,7 @@ contains
    real(kr)::et,dn,test,em,xm,dx,errt,errm,f,dy,est,si,xt,stot
    real(kr)::tt1old
    ! protected energies (bprset) (DLA, IAEA, 27 Dec 2026)
-   logical::lpr,lpt
+   logical::lpr,lpt,lpend
    real(kr)::ep,etn,dxn
    integer,parameter::nstack=12
    integer::ks(nstack),js(nstack)
@@ -1653,7 +1724,7 @@ contains
    real(kr),parameter::tenth=1.e-1_kr
    real(kr),parameter::zero=0
    save ks,es,js,ss,tt,sn,dl,tt1old
-   save lps,lpt,dxn
+   save lps,lpt,dxn,lpend
 
    !--convert energies just loaded to velocity-like terms
    if (mhigh.ge.mlow) then
@@ -1675,6 +1746,7 @@ contains
       lps=.false.
       lpt=.false.
       dxn=0
+      lpend=.false.
    endif
    if (klow.eq.1) go to 110
    klast=k
@@ -1699,7 +1771,16 @@ contains
    k=k+1
    go to 120
   110 continue
-   if (es(1).gt.thnmax) go to 190
+   ! when the last point of the previous page was the first one above
+   ! thnmax, it is the top of the last panel and has not been written
+   ! (lpend): the copy starts with it, not with the point after it.
+   ! It was lost: the upper side of the step at the top of the
+   ! resolved range when a page ended on it (DLA, IAEA, 27 Dec 2026)
+   if (es(1).gt.thnmax) then
+      if (lpend) k=nlow-1
+      lpend=.false.
+      go to 190
+   endif
 
    !--locate next node for stack
   120 continue
@@ -1884,7 +1965,10 @@ contains
    ! finished with this page.
   180 continue
    ks(2)=nlow-1
-   if (nhigh.lt.khigh) return
+   if (nhigh.lt.khigh) then
+      lpend=es(1).gt.thnmax
+      return
+   endif
    ! copy energies above thnmax to output
    ! flag last point with minus.
   190 continue
@@ -2171,6 +2255,22 @@ contains
   150 continue
 
    !--finished with this page.
+   ! last data and no point at or above thnmax was met (the limit lies
+   ! above the next-to-last energy): the last point is written here
+   ! and the end of the data flagged.  It was never written, the
+   ! paging went on without data and the code stopped with a memory
+   ! error (DLA, IAEA, 27 Dec 2026)
+   if (khigh.eq.nhigh) then
+      if (e(nhigh).gt.tt(1)) then
+         j=j+1
+         tt(1)=e(nhigh)
+         do i=1,nreac
+            tt(1+i)=s(i,nhigh)
+         enddo
+         j=-j
+         call loada(j,tt,ntx,inew,bufn,nbuf)
+      endif
+   endif
    return
 
    !--copy energies above thnmax to scratch storage.
