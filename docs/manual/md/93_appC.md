@@ -131,6 +131,15 @@ This appendix reproduces the input instructions written as comments at the begin
  The output tape will contain the ntemp2 final temperatures
  specified.  It is necessary to have temp1.le.temp2(1).
  if temp2.eq.temp1, the data will be thinned only.
+ A final temperature below temp1, or final temperatures that
+ decrease with bootstrap, stop the run with an error message.
+
+ The input pendf tape must be the output of reconr (or of
+ broadr itself, for a restart or temp1>0).  A tape already
+ processed by unresr (self-shielded data in mf2/mt152) or by
+ purr (mf2/mt153) is refused with an error message, and so is
+ a material that is not on the tape at temp1
+ (DLA, IAEA, 27 Dec 2026).
 
  restart    Continue broadening an existing pendf tape.  All
             temperatures are copied through temp1.  Additional

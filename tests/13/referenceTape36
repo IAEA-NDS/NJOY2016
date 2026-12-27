@@ -7499,6 +7499,10 @@ newpath
    232.61   620.91 lineto
    233.56   621.13 lineto
    234.04   621.24 lineto
+   234.05   621.24 lineto
+   234.07   621.24 lineto
+   234.10   621.25 lineto
+   234.13   621.26 lineto
    234.16   621.26 lineto
    234.19   621.27 lineto
    234.22   621.28 lineto
@@ -14939,6 +14943,10 @@ newpath
    404.30   620.91 lineto
    407.00   621.13 lineto
    408.42   621.24 lineto
+   408.45   621.24 lineto
+   408.49   621.24 lineto
+   408.54   621.25 lineto
+   408.55   621.26 lineto
    408.46   621.26 lineto
    408.19   621.27 lineto
    407.62   621.28 lineto
@@ -31645,6 +31653,10 @@ newpath
    489.60   124.46 moveto
    0.965 setlinewidth
    489.60   124.47 lineto
+   489.60   124.47 lineto
+   489.60   124.47 lineto
+   489.59   124.47 lineto
+   489.59   124.47 lineto
    489.57   124.47 lineto
    489.54   124.47 lineto
    489.47   124.47 lineto
@@ -51572,6 +51584,10 @@ newpath
    489.60   124.47 lineto
    489.60   124.47 lineto
    489.60   124.47 lineto
+   489.60   124.47 lineto
+   489.60   124.47 lineto
+   489.60   124.47 lineto
+   489.60   124.47 lineto
    489.60   124.54 lineto
    489.60   124.61 lineto
    489.60   124.91 lineto
@@ -58004,6 +58020,10 @@ newpath
  0.882 0.000 0.000 setrgbcolor
    489.60   124.46 moveto
    0.965 setlinewidth
+   489.60   124.47 lineto
+   489.60   124.47 lineto
+   489.60   124.47 lineto
+   489.60   124.47 lineto
    489.60   124.47 lineto
    489.60   124.47 lineto
    489.60   124.47 lineto
