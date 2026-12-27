@@ -1720,7 +1720,12 @@ contains
    real(kr),parameter::rmax=3.0e0_kr
    real(kr),parameter::errmin=1.e-15_kr
    real(kr),parameter::trange=.4999e0_kr
-   real(kr),parameter::ssmall=1.e-6_kr
+   ! a reaction below ssmall of the sum of the broadened reactions is
+   ! not tested for convergence.  It was 1.e-6: small reactions
+   ! (gas production, capture between resonances, subthreshold
+   ! fission) were off by up to tens of percent between the output
+   ! nodes (DLA, IAEA, 27 Dec 2026)
+   real(kr),parameter::ssmall=1.e-10_kr
    real(kr),parameter::tenth=1.e-1_kr
    real(kr),parameter::zero=0
    save ks,es,js,ss,tt,sn,dl,tt1old
