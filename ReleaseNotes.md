@@ -19,7 +19,10 @@ without resonance parameters, non-linear interpolation laws in narrow panels (NJ
 nodes of the grid), last node of the node list, first point of a section above 1 eV, data below a threshold, energies
 closer than the precision of a text tape, small-argument form of the Reich-Moore R-function, interpolation of the
 unresolved parameters (NJOY2016 issues), message for redundant sections that are not the sum of their parts; RECONR
-and ACER: grid for incident charged particles with steps of at most 1.02; HEATR: sides of steps kept with tolgr.
+and ACER: grid for incident charged particles with steps of at most 1.02; HEATR: sides of steps kept with tolgr. Fifth part of the same version: BROADR: nodes of the discontinuities, section starts, resonance-range limits and
+yield energies kept on the output grid; forced upper limit above the resolved range; thermal capture g-factor; material
+without a reaction to broaden; sign of a forced limit (NJOY2016 issues); message for temperatures broadened from
+data already broadened.
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -465,6 +468,27 @@ and ACER: grid for incident charged particles with steps of at most 1.02; HEATR:
     MF12/MT4; 36, 38, 79 and Am-242 of 82, unresolved parameters with the law of the table; 39, MT5 keeps its first
     energy; 21, 32, 39-42, 69, 85, 87, 89, 90, one node more at the top of the last resonance range; 16, 26, 55, 70,
     last digits. ACER: ACE files 4 to 30 % longer (alpha + He-4: 37 -> 229 energies).
+  - broadr: the nodes of the input grid that come from the two sides of a discontinuity of the evaluation, the first
+    energy of a section, the limits of the resonance ranges, the energies of the tables of Files 10, 12 and 13 and the
+    energies of the yield tables (reconr with iyld = 1) were thinned like any other point inside the range that is
+    broadened. FENDL-3.2d with the default limit: 25 of 192 files lost the lower side of the step at the top of the
+    resolved range (Cr-50 total +3.0 % at 782 994.4 eV), 18 sections started above their first energy. They are now
+    always points of the output, with the broadened values; nothing is added to the grid, and Files 10, 12 and 13 are
+    copied as before. 121 of the 192 tapes are identical; in the other 71 the values at the common nodes are identical.
+  - broadr, forced upper limit (thnmax < 0) above the resolved range: the reactions with a threshold between the top of
+    the resolved range and the limit were not broadened and were left out of the total and of the other redundant
+    sections below the limit (FENDL-3.2d Fe-56 with -2 MeV: total 1.177 b at 1 MeV, sum of its parts 2.293 b). They
+    are now broadened, with a message; the redundant sections are sums of the parts up to the first point that is
+    copied. A forced limit above the resolved range is not recommended (unresolved averages or smooth data there).
+    The sign of a forced limit above the highest energy of the file is kept.
+  - broadr: the thermal capture g-factor is printed (the capture cross section at kT was reset at every energy); a
+    material with no reaction to broaden near 293.6 K no longer stops with an end-of-file error.
+  - broadr: message when a temperature is broadened from data already broadened (istrap = 1 after the first
+    temperature, restart, temp1 > 0): such a tape is at its temperature only below the upper limit, and the last
+    Doppler widths below it differ from a run from the unbroadened tape (istrap = 0, the default, is recommended).
+  - Tests 02, 07, 08, 10, 11, 13, 17, 19, 20, 37, 42 and 82: reference tapes updated (30 tapes): nodes kept by BROADR and
+    what the later modules compute from them; the broadened values at the common nodes do not change at the first
+    temperature.
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
