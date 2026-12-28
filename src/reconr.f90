@@ -1761,10 +1761,12 @@ contains
    integer::nin,intunr
    !internals
    real(kr)::sigu(4)
-   integer::nb,nw,l,i,j,k,ix,idis,mode,mt1
+   integer::nb,nw,l,i,j,k,ix,idis,mode,mt1,nlow
    real(kr)::e,enext,abn,bkg
+   character(60)::strng
    real(kr),dimension(:),allocatable::scr
    real(kr),parameter::big=1.e10_kr
+   real(kr),parameter::slow=1.e-8_kr
    real(kr),parameter::zero=0
 
    !--reserve space for unresolved table
@@ -1853,6 +1855,36 @@ contains
          call tosend(nin,0,0,scr)
       endif
    enddo
+   !--lssf=0: an elastic, fission or capture value of the table that
+   !--is not positive (file 2 average plus a negative file 3
+   !--background) is raised to the lower limit of the tape (the one
+   !--of the elastic in emerge), and the total with it.  It stayed
+   !--negative on the tape, and resxs refined the grid without end
+   !--over the negative region (its convergence test cannot be met
+   !--with a negative value).  purr uses the same limit
+   !--(DLA, IAEA, 28 Dec 2026)
+   nlow=0
+   l=14
+   do i=1,nunr
+      if (sunr(l).ge.zero) then
+         do ix=2,4
+            if (sunr(l+ix).lt.zero.or.&
+              (sunr(l+ix).eq.zero.and.ix.ne.3)) then
+               sunr(l+1)=sigfig(sunr(l+1)+(slow-sunr(l+ix)),7,0)
+               sunr(l+5)=sigfig(sunr(l+5)+(slow-sunr(l+ix)),7,0)
+               sunr(l+ix)=slow
+               nlow=nlow+1
+            endif
+         enddo
+      endif
+      l=l+6
+   enddo
+   if (nlow.gt.0) then
+      write(strng,'(''unresolved range, lssf=0:'',i5,&
+        &'' values not positive'')') nlow
+      call mess('genunr',strng,&
+        '(file 2 + file 3 background) raised to 1e-8 b')
+   endif
    call findf(mata,3,mt1,nin)
    deallocate(scr)
    return
