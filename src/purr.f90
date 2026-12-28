@@ -485,9 +485,10 @@ contains
       call mess('purr',strng1,'raised to 1e-6 b (negative mf3 background)')
    endif
    if (ngbk0.gt.0) then
-      write(strng1,'(''capt/fiss average+background<=0 at'',i5,'' of'',&
-        &i5,'' e'')') ngbk0,nunx
-      call mess('purr',strng1,'that reaction is 1e-6 b in the tables')
+      write(strng1,'(''file 2 average+background<=0:'',i5,&
+        &'' values'')') ngbk0
+      call mess('purr',strng1,&
+        'that reaction averages 1e-8 b in the tables (as reconr)')
    endif
    if (ngbkx.gt.0) then
       write(strng1,'(''total background < sum of partials at'',i5,&
@@ -2105,6 +2106,9 @@ contains
    real(kr),parameter::rfis=1.e-3_kr
    real(kr),parameter::big=1.e6_kr
    real(kr),parameter::sigmin=1.0e-6_kr
+   ! lower limit of a dilute partial of the unresolved range, as
+   ! reconr writes it on the tape (DLA, IAEA, 28 Dec 2026)
+   real(kr),parameter::siglow=1.0e-8_kr
    real(kr),parameter::zero=0
    save navoid,binmin,elow
    rpi=sqrt(pi)
@@ -2184,12 +2188,29 @@ contains
    ! zero: the tables may be interpolated log-log, intunr=5.)
    lclip=.false.
    if (lssf.eq.0) then
-      if (sig3(3).le.zero.and.bkg(3).lt.zero) ngbk0=ngbk0+1
-      if (sig3(4).le.zero.and.bkg(4).lt.zero) ngbk0=ngbk0+1
+      ! the total background raised to the sum of the partial ones is
+      ! also that of the dilute total, to which the tables are
+      ! normalized (it was computed before the correction, so the
+      ! total of the tables stayed below the sum of the partials)
+      ! (DLA, IAEA, 28 Dec 2026)
       if (bkg(1)-bkg(2)-bkg(3)-bkg(4).lt.-sigmin) then
          bkg(1)=bkg(2)+bkg(3)+bkg(4)
          ngbkx=ngbkx+1
+         sig3(1)=sigi(2)+sigi(3)+sigi(4)+spot+bkg(1)
       endif
+      ! a partial whose file-2 average plus background is not positive
+      ! is raised to the lower limit that reconr writes on the tape,
+      ! and the dilute total with it.  The samples were raised to
+      ! 1e-6 b, but the tables were then normalized to the negative
+      ! value: all the bins negative (DLA, IAEA, 28 Dec 2026)
+      do k=2,4
+         if (sig3(k).lt.zero.or.&
+           (sig3(k).le.zero.and.(k.ne.3.or.bkg(k).lt.zero))) then
+            sig3(1)=sig3(1)+(siglow-sig3(k))
+            sig3(k)=siglow
+            ngbk0=ngbk0+1
+         endif
+      enddo
    else
       lneg=.false.
       do k=2,4
