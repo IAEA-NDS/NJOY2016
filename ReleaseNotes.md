@@ -25,7 +25,8 @@ without a reaction to broaden; sign of a forced limit (NJOY2016 issues); message
 data already broadened. Sixth part of the same version: BROADR: input tapes of UNRESR or PURR, materials not on the tape and final
 temperatures below the starting one stop with an error message; resolved-unresolved overlap; LRP = 2; MT4 without levels;
 thinning only with the limit near the top energy; first point above the limit at the end of a page; small reactions in the
-convergence test (NJOY2016 issues).
+convergence test (NJOY2016 issues). Seventh part of the same version: BROADR: depth of the bisection stack; RECONR and PURR:
+partial cross sections of the unresolved range that are not positive with LSSF = 0 (NJOY2016 issues).
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -509,6 +510,18 @@ convergence test (NJOY2016 issues).
     20 % at 166 eV, Sm-144 capture 14 % at 7.3 keV, U-238 fission 5.9 % at 18 keV, on values of 1e-6 to 1e-5 b). The cut
     is now 1e-10. 138 of the 192 neutron tapes of FENDL-3.2d are identical; 54 get nodes (0.18 % of all the points),
     with identical values at the common nodes; same time.
+  - broadr, bisection stack: an interval is accepted without a convergence test when the stack of the adaptive grid
+    is full; with 12 levels the start of a wide panel that begins right after a step of the evaluation or a narrow
+    resonance was not refined (FENDL-3.2d at 293.6 K: total of Cl-37 2.2 % low in the first 49 eV above its step at
+    1.2 MeV, elastic of Ca-46 0.9 % low just above its step at 1 keV). The stack has now 14 levels: 8 of the 192 neutron
+    tapes of FENDL-3.2d get nodes (305 in all), with identical values at the common nodes. Test 20: tape23 updated.
+  - reconr and purr, unresolved range with LSSF = 0 (File 3 is a background added to the File 2 average): a partial
+    (elastic, fission, capture) whose sum is not positive is raised to 1e-8 b in both modules, with a message, and the
+    total by the same amount. Before, reconr wrote the negative value in MF3 and halved without end every panel with a
+    negative midpoint (12.8 million points in a test file), and purr normalized its tables to the negative value (every
+    bin of that reaction negative). In purr the total background raised to the sum of the partial ones is now also used
+    in the dilute total. Latent: no file of FENDL-3.2d, ENDF/B-VIII.1, JEFF-4.0 or JENDL-5 has such a partial; no
+    reference tape changes. LSSF = 1 is not touched.
   - Tests 08, 13, 15, 16, 17, 20, 31, 37, 42, 82 and 89: reference tapes updated (25 tapes): nodes added by the new
     cut of the convergence test of BROADR.
 
