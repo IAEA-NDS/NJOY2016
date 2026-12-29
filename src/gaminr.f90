@@ -1485,8 +1485,14 @@ contains
             snow=zz
             xnext=emax
          endif
+         ! the first point of the first panel (mu=1) is not computed
+         ! below: its value is 2*s(0)/k**2, zero with the table of the
+         ! file (s(0)=0) but not when s(x)=z is used (h above 0.6 mev,
+         ! he 2.4 mev, c 22 mev, ...): it was always taken as zero, and
+         ! the in-group element was up to 1 % low, the heating of h
+         ! 0.16 % high (DLA, IAEA, 29 Dec 2026)
          do il=1,nl
-            arg(il)=0
+            arg(il)=2*snow/enow2
             lim=igp+2
             do ig=1,lim
                ff(il,ig)=0
