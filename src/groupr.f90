@@ -7154,6 +7154,7 @@ contains
    ! Remove discontinuities by moving second point up by eps.
    ! Use unresolved cross-section if needed.  Initialize if e=0.
    !-------------------------------------------------------------------
+   use physics, only:amassn,amu,clight,ev
    use endf ! provides endf routines and variables
    use util ! provides error
    ! externals
@@ -7165,7 +7166,8 @@ contains
    character(60)::strng
    real(kr),parameter::emin=1.e-5_kr
    real(kr),parameter::step=1.01e0_kr
-   real(kr),parameter::vc=1.919e8_kr
+   real(kr),parameter::rmc2=amassn*amu*clight*clight/ev !neutron, eV
+   real(kr),parameter::cms=clight/100 !m/s
    real(kr),parameter::ezero=1.e7_kr
    real(kr),parameter::step2=1.10e0_kr
    real(kr),parameter::zero=0
@@ -7267,7 +7269,9 @@ contains
       ! average reciprocal velocity
       idis=0
       enext=step*e
-      sig(1,1)=1/sqrt(vc*e)
+      ! relativistic, with the constants of phys; 1/sqrt(1.919e8*e) was
+      ! 0.15 percent low, and 1.3 percent at 14 MeV (DLA, IAEA, 29 Dec 2026)
+      sig(1,1)=(e+rmc2)/(cms*sqrt(e*(e+2*rmc2)))
    else if (mtd.eq.258) then
       ! average lethargy
       idis=0
@@ -14766,7 +14770,11 @@ contains
                if (nne.gt.ne) then
                   iout=1
                else
-                  if (nne.gt.nbt) then
+                  ! interval nne to nne+1: the law of the region that
+                  ! contains its upper point; the first interval of every
+                  ! new region took the law of the region before (Cu-63
+                  ! capture photons, 1-100 keV) (DLA, IAEA, 29 Dec 2026)
+                  if (nne+1.gt.nbt.and.nne.lt.ne) then
                      nnt=nnt+2
                      nbt=nint(sedist(mnow+nnt))
                      int=nint(sedist(mnow+nnt+1))
