@@ -4182,6 +4182,7 @@ contains
    integer::ii,it,nw2,nsave,nwscr,nwscr2,ntemp
    real(kr)::e,enxt,x,thresh,y,enext
    real(kr)::c(2)
+   logical::lmt3 ! mt3 on the pendf tape (DLA, IAEA, 29 Dec 2026)
    real(kr),dimension(:),allocatable::scr,scr2
    real(kr),dimension(:),allocatable::bufn,bufo
    integer,parameter::nbuf=1000
@@ -4229,6 +4230,21 @@ contains
    if (mf1x(1).eq.0.and.iopp.ne.0) write(nsyso,&
      '(/'' message from gamsum---file 12 not found.'')')
    if (mf1x(1).eq.0) go to 240
+   !--is mt3 on the pendf tape?  the photons of mf12/mt3 are then
+   !--multiplied by it; mt1-mt2, the difference of two numbers with 7
+   !--digits, is noisy in the resonances (0.5 percent in Mo-92).  Same
+   !--rule as heatr (DLA, IAEA, 29 Dec 2026)
+   lmt3=.false.
+   call findf(matd,mfd,0,nin)
+   mfh=mfd
+   do while (mfh.eq.mfd.and..not.lmt3)
+      call contio(nin,0,0,scr,nb,nw)
+      if (mfh.eq.mfd.and.mth.gt.0) then
+         if (mth.eq.3) lmt3=.true.
+         if (mth.gt.3) exit
+         call tosend(nin,0,0,scr)
+      endif
+   enddo
    call findf(matd,12,0,nf12c)
   150 continue
    call contio(nf12c,0,0,scr,nb,nw)
@@ -4243,7 +4259,7 @@ contains
    if (iopp.gt.0) ntrpp=ntrpp+nk
    mtd=mth
    mtx=mth
-   if (mth.eq.3) mtd=1
+   if (mth.eq.3.and..not.lmt3) mtd=1
   160 continue
    call findf(matd,mfd,mtd,nin)
   170 continue
@@ -5643,6 +5659,7 @@ contains
    integer::nwscr,nnu,nnup,kfis,mtnr,mtntr,i,nnud,nnf
    integer::nurd,idone,mta,nb,nw,lnu,n,m,jnt,j
    integer::lssf,iinel,iabso,nunr,ncyc,i1,idis
+   real(kr)::ptw(5),ptm(5),ptp ! averages of the probability tables (DLA, IAEA, 29 Dec 2026)
    integer::k,it,ic,ie,ih,next,keep3,keep4,keep,ir,iskip
    integer::nnex,keep1,keep2,l,ij,lct,lvt,ltt,ltt3,lttn
    integer::jscr,iso,ne,law,lidp,last,il,ja,jb,nure,nurb
@@ -6726,6 +6743,9 @@ contains
                      ltt,last,law,ne,ie,il,iso,newfor)
                  endif
                endif
+               !--several law=7 subsections of this particle (DLA, IAEA, 29 Dec 2026)
+               if (mf.eq.6.and.law.eq.7.and.newfor.eq.1) call acens7(matd,&
+                 mt,izai,nin,scr,ir,last,next,newfor)
             endif
          endif
       endif
@@ -6798,10 +6818,24 @@ contains
       nurb=nint(urd(5))
       nurb=(nurb/nure-1)/6
       xss(next+1)=nurb
+      !--the tables are always written as self-shielding factors (iff=1)
+      !--with int=2, for lssf=0 as for lssf=1 (DLA).  With lssf=0 purr
+      !--gives cross sections: each band is divided by the average of
+      !--its table, so that the averages between the energies of the
+      !--tables are the cross sections of the file (up to 1.2 percent
+      !--off before).  The heating is per collision, and its average
+      !--has the weight probability x total cross section, as the
+      !--factors of purr for lssf=1.  The law of mt153 is the one of the
+      !--resonance parameters of File 2, not of the bands (log-log of
+      !--the bands changes the averages by up to 4 percent and breaks
+      !--the sum of the partials) (DLA, IAEA, 29 Dec 2026)
       xss(next+2)=2
       xss(next+3)=iinel
       xss(next+4)=iabso
-      xss(next+5)=lssf
+      xss(next+5)=1
+      if (lssf.eq.0) call mess('acelod',&
+        'probability tables given as cross sections (lssf=0)',&
+        'written as self-shielding factors (iff=1)')
       next=next+6
       do ie=1,nure
          jj=7+(ie-1)*(1+6*nurb)
@@ -6814,12 +6848,36 @@ contains
             xss(ll+2*nurb+ib)=urd(jj+2*nurb+ib)
             xss(ll+3*nurb+ib)=urd(jj+3*nurb+ib)
             xss(ll+4*nurb+ib)=urd(jj+4*nurb+ib)
-            if (lssf.eq.0) then
-               xss(ll+5*nurb+ib)=urd(jj+5*nurb+ib)/emev
-            else
-               xss(ll+5*nurb+ib)=urd(jj+5*nurb+ib)
-            endif
+            xss(ll+5*nurb+ib)=urd(jj+5*nurb+ib)
          enddo
+         if (lssf.eq.0) then
+            ptw=0
+            ptm=0
+            do ib=1,nurb
+               do j=1,5
+                  ptp=urd(jj+ib)
+                  if (j.eq.5) ptp=ptp*urd(jj+nurb+ib)
+                  ptw(j)=ptw(j)+ptp
+                  ptm(j)=ptm(j)+ptp*urd(jj+j*nurb+ib)
+               enddo
+            enddo
+            do j=1,5
+               ! heating not positive on the pendf tape: purr writes the
+               ! minimum 1e-6 in all the bands, kept as the factor of
+               ! lssf=1; nothing in the column (no fission, no heating):
+               ! factor 1
+               if (j.eq.5.and.ptm(j).gt.zero.and.&
+                 ptm(j).le.1.00001e-6_kr*ptw(j)) cycle
+               do ib=1,nurb
+                  if (ptm(j).gt.zero) then
+                     xss(ll+j*nurb+ib)=sigfig(&
+                       urd(jj+j*nurb+ib)*ptw(j)/ptm(j),7,0)
+                  else
+                     xss(ll+j*nurb+ib)=1
+                  endif
+               enddo
+            enddo
+         endif
          do ib=1,nurb
             xss(ll+ib)=sigfig(xss(ll+ib),7,0)
          enddo
@@ -7432,6 +7490,204 @@ contains
    endif
    return
    end subroutine acensd
+
+   subroutine acens7(matd,mt,izai,nin,scr,ir,last,next,newfor)
+   !-------------------------------------------------------------------
+   ! Angular distribution (AND block) of a reaction whose incident-type
+   ! particle is given in several File 6 LAW=7 subsections, written as
+   ! ACE law 67.  The ACE file has one angular table per reaction, and
+   ! the one of the first subsection was used for all of them.  When
+   ! each subsection has its own energy range (its yield is zero
+   ! outside), the table is made of the distributions of each one in
+   ! its range, with both sides at the junctions.  The energy laws 67
+   ! are not changed.  Case: p+Li-7 mt5 (FENDL-3.2d and JENDL-5), mean
+   ! cosine above 10 MeV 0.14 instead of 0.42-0.65.  If the ranges
+   ! overlap, or a distribution is missing at a junction, the table of
+   ! the first subsection is kept, with a message.
+   ! (DLA, IAEA, 29 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error,mess,sigfig
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::matd,mt,izai,nin,ir,last,next,newfor
+   real(kr)::scr(*)
+   ! internals
+   integer,parameter::nsmax=20
+   real(kr),parameter::emev=1.e6_kr
+   real(kr),parameter::eps=1.e-6_kr
+   integer::nk,ik,ns,nb,nw,lf,ll,nr,np,k,j,n,nt,nx,l0,ne,ie,il,iso
+   integer::ltt,ltt3,lttn,ip,iq,lh,ld,nwd,nxt1,n7
+   integer::iks(nsmax),lb(nsmax)
+   real(kr)::e1(nsmax),e2(nsmax),x1,x2,y1,y2,e
+   logical::ok,left,right
+   real(kr),allocatable::buf(:)
+   character(66)::strng,strng2
+
+   !--subsections of this particle and range of energies of each one
+   call findf(matd,6,mt,nin)
+   call contio(nin,0,0,scr,nb,nw)
+   nk=n1h
+   ns=0
+   iks=0
+   ok=.true.
+   do ik=1,nk
+      call tab1io(nin,0,0,scr,nb,nw)
+      lf=l2h
+      ll=1+nw
+      do while (nb.ne.0)
+         call moreio(nin,0,0,scr(ll),nb,nw)
+         ll=ll+nw
+      enddo
+      if (nint(scr(1)).eq.izai) then
+         ns=ns+1
+         if (lf.ne.7.or.ns.gt.nsmax) then
+            ok=.false.
+         else
+            iks(ns)=ik
+            nr=nint(scr(5))
+            np=nint(scr(6))
+            e1(ns)=-1
+            e2(ns)=-1
+            ip=1
+            do j=1,np-1
+               do while (ip.lt.nr.and.j.ge.nint(scr(5+2*ip)))
+                  ip=ip+1
+               enddo
+               x1=scr(5+2*nr+2*j)
+               y1=scr(6+2*nr+2*j)
+               x2=scr(7+2*nr+2*j)
+               y2=scr(8+2*nr+2*j)
+               if (nint(scr(6+2*ip)).eq.1) y2=0
+               if (x2.gt.x1.and.(y1.ne.0.or.y2.ne.0)) then
+                  if (e1(ns).lt.0) e1(ns)=x1
+                  e2(ns)=x2
+               endif
+            enddo
+            if (e1(ns).lt.0) ns=ns-1
+         endif
+      endif
+      call skip6a(nin,0,0,scr,lf)
+   enddo
+   if (ns.lt.2) return
+   write(strng,'(''mf6/mt'',i3,'':'',i3,'' subsections with zap='',i6)')&
+     mt,ns,izai
+   strng2='one angular table: the one of the first is used for all'
+   if (ok) then
+      do k=2,ns
+         if (e1(k).lt.e2(k-1)*(1-eps)) ok=.false.
+      enddo
+   endif
+   if (.not.ok) then
+      call mess('acens7',strng,strng2)
+      return
+   endif
+
+   !--angular distributions of every subsection, one block after other
+   lh=nint(xss(land+ir))
+   nxt1=next
+   n7=ns
+   nx=last
+   call findf(matd,6,mt,nin)
+   call contio(nin,0,0,scr,nb,nw)
+   ns=1
+   do ik=1,nk
+      call tab1io(nin,0,0,scr,nb,nw)
+      lf=l2h
+      do while (nb.ne.0)
+         call moreio(nin,0,0,scr,nb,nw)
+      enddo
+      if (ik.eq.iks(ns)) then
+         call tab2io(nin,0,0,scr,nb,nw)
+         ne=nint(scr(6))
+         l0=nx
+         xss(l0)=ne
+         ie=l0
+         il=ie+ne
+         nx=il+ne+1
+         iso=1
+         ltt=1
+         ltt3=0
+         lttn=0
+         call acensd(ir,nx,scr,nin,ltt3,lttn,ltt,l0,lf,ne,ie,il,iso,&
+           newfor)
+         ! all the distributions isotropic: no block
+         if (iso.ne.0) ok=.false.
+         lb(ns)=l0
+         ns=ns+1
+         if (ns.gt.n7) exit
+      else
+         call skip6a(nin,0,0,scr,lf)
+      endif
+   enddo
+   ns=ns-1
+
+   !--distributions kept: those in the range of each subsection
+   nt=0
+   nwd=0
+   if (ok) then
+      do k=1,ns
+         ne=nint(xss(lb(k)))
+         left=k.eq.1
+         right=k.eq.ns
+         do j=1,ne
+            e=xss(lb(k)+j)*emev
+            if (k.gt.1.and.e.lt.e1(k)*(1-eps)) cycle
+            if (k.lt.ns.and.e.gt.e2(k)*(1+eps)) cycle
+            if (abs(e-e1(k)).le.eps*e1(k)) left=.true.
+            if (abs(e-e2(k)).le.eps*e2(k)) right=.true.
+            nt=nt+1
+            iq=abs(nint(xss(lb(k)+ne+j)))
+            if (iq.ne.0) nwd=nwd+2+3*nint(xss(and+iq))
+         enddo
+         if (.not.(left.and.right)) ok=.false.
+      enddo
+   endif
+   if (.not.ok) then
+      xss(land+ir)=lh
+      next=nxt1
+      if (lh.eq.0) next=last
+      call mess('acens7',strng,strng2)
+      return
+   endif
+
+   !--one table from all of them
+   allocate(buf(1+2*nt+nwd))
+   buf(1)=nt
+   n=0
+   ld=1+2*nt
+   do k=1,ns
+      ne=nint(xss(lb(k)))
+      do j=1,ne
+         e=xss(lb(k)+j)*emev
+         if (k.gt.1.and.e.lt.e1(k)*(1-eps)) cycle
+         if (k.lt.ns.and.e.gt.e2(k)*(1+eps)) cycle
+         n=n+1
+         buf(1+n)=xss(lb(k)+j)
+         ! lower side of the junction with the next subsection
+         if (k.lt.ns) then
+            if (abs(e-e1(k+1)).le.eps*e) buf(1+n)=sigfig(buf(1+n),7,-1)
+         endif
+         iq=abs(nint(xss(lb(k)+ne+j)))
+         buf(1+nt+n)=0
+         if (iq.ne.0) then
+            iq=and+iq-1
+            nw=2+3*nint(xss(iq+1))
+            buf(1+nt+n)=-(last+ld-and+1)
+            buf(ld+1:ld+nw)=xss(iq:iq+nw-1)
+            ld=ld+nw
+         endif
+      enddo
+   enddo
+   if (last+ld.gt.nxss) call error('acens7',&
+     'insufficient storage for angular distributions.',' ')
+   xss(last:last+ld-1)=buf(1:ld)
+   deallocate(buf)
+   next=last+ld
+   xss(land+ir)=last-and+1
+   strng2='one angular table, each one in its range of energies'
+   call mess('acens7',strng,strng2)
+   return
+   end subroutine acens7
 
    subroutine acecpe(next,scr,nin,awr,awp,spi,ne,lidp,ie,il,nes,matd)
    !-------------------------------------------------------------------
@@ -8553,6 +8809,8 @@ contains
    real(kr)::emu1,emu2,fbl,ffl,fbcm,ffcm,del,av,renorm
    real(kr)::zap,aa,test1,test2,test3,ex,fx,cx,cxx,val
    real(kr)::e1,p1,e2,p2,elimq,dlq,pprev
+   real(kr)::awrh,f2s ! two-step law=6 (DLA, IAEA, 29 Dec 2026)
+   integer::iconv6,law6n
    integer::loc(5)
    character(60)::strng
    ! acer no61: MF6 LAW=1 of the incident-type charged particle written
@@ -8583,6 +8841,9 @@ contains
    lct0=lct
    if (lct.gt.2) lct=2
    nk=nint(scr(5))
+   awrh=scr(2)
+   law6n=0
+   eemx=0
    jscr=1
    ivar=0
    ik=0
@@ -8616,6 +8877,7 @@ contains
          else
             ik=ik+1
             loc(ik)=jscr
+            if (law.eq.6) law6n=1
             if (law.ne.1.and.law.ne.6.and.law.ne.7)&
               call error('acelf6',&
               'illegal law for endf6 file6 neutrons',' ')
@@ -8638,7 +8900,7 @@ contains
                   ii=loc(ik)+5+2*m+2*j
                   if (scr(ii)-scr(ii-2).ne.zero) ivar=1
                enddo
-               eemx=scr(ii-1)
+               eemx=max(eemx,scr(ii-1))
             endif
             ii=loc(ik)+5+2*m+2
             test=1
@@ -8674,7 +8936,7 @@ contains
       if (mth.eq.18) ntyr=19
       if (mth.eq.18) lct=1 ! forces lab system for fission
       xss(tyr+i-1)=(3-2*lct)*ntyr
-      if (law.eq.6) then ! forces cm system for law6
+      if (law6n.eq.1) then ! forces cm system for law6
         xss(tyr+i-1)=-ntyr
         if (lct.eq.1) then
           write(nsyso,&
@@ -8688,6 +8950,15 @@ contains
    else
       ntyr=100+next-dlw+1
       xss(tyr+i-1)=(3-2*lct)*ntyr
+      if (law6n.eq.1) then ! forces cm system for law6
+        xss(tyr+i-1)=-ntyr
+        if (lct.eq.1) then
+          write(nsyso,&
+          & '(/'' ---warning from acelf6--- lab system found'', &
+          & '' for law6 in mf6/mt'',0p,i0,&
+          & '' - reset to cm'')') mth
+        endif
+      endif
       igyl=next
       xnext=0
       k=-1
@@ -8710,9 +8981,20 @@ contains
             if (k.ne.0) then
                yy=yy+y
                if (idis.eq.1.and.xx.lt.xn-xn/10000) xn=sigfig(xn,7,-1)
-               if (xx.lt.eemx) xnext=xn
+               ! the next point is the nearest one of all the
+               ! subsections (the one of the last subsection was
+               ! taken: p+Li-7 mt5 lost 230 energies, +35 percent at
+               ! 3.3 MeV), up to the highest end of their tables
+               ! (DLA, IAEA, 29 Dec 2026)
+               if (xx.lt.eemx.and.xn.lt.xnext) xnext=xn
             endif
          enddo
+         ! two subsections with energies that are equal to 7 digits
+         ! give one point
+         if (k.gt.1.and.ik.gt.1) then
+            if (sigfig(xx/emev,7,0).le.&
+              sigfig(xss(next+2*k-2+ishift)/emev,7,0)) k=k-1
+         endif
          if (k.gt.0) then
             if (2*k+2.ge.ishift) call error('acelf6',&
               'storage exceeded for generalized yield',&
@@ -8860,9 +9142,24 @@ contains
          call mess('acelf6',strng,&
            'npsx outside 3-5 (endf-6): result depends on the x-grid')
       endif
+      ! a two-step reaction cannot be given with law 66 (the
+      ! charged-particle products are written with law 67, acelcp)
+      ! (DLA, IAEA, 29 Dec 2026)
+      call ph6set(apsx,npsx,awrh,f2s,iconv6)
+      if (f2s.lt.one) then
+         write(strng,'(''mf6 mt'',i3,'' zap'',i6,'' law=6 apsx='',&
+           &f8.4)') mt,nint(zap),apsx
+         call mess('acelf6',strng,&
+           'two-step reaction: law 66 uses the energy of the first step')
+      endif
       xss(last+2)=next-dlw+1
       xss(next)=npsx
+      ! Ap of law 66 is the total mass in units of the mass of the
+      ! emitted particle: E'max=(Ap-1)/Ap*Ea, in File 6
+      ! (apsx-awp)/apsx*Ea; apsx itself is right for neutrons only
+      ! (DLA, IAEA, 29 Dec 2026)
       xss(next+1)=apsx
+      if (awp6.gt.zero) xss(next+1)=apsx/awp6
       xss(next+2)=2
       next=next+3
       step1=ten**(one/5)
@@ -9482,6 +9779,10 @@ contains
       do ie=1,ne
          call tab1io(nin,nout,nscr,a(1),nb,nw)
          nmu=nint(a(4))
+         ! table longer than a page (DLA, IAEA, 29 Dec 2026)
+         do while (nb.ne.0)
+            call moreio(nin,nout,nscr,a(1),nb,nw)
+         enddo
          do imu=1,nmu
             call tab1io(nin,nout,nscr,a(1),nb,nw)
             do while (nb.ne.0)
@@ -10139,6 +10440,7 @@ contains
    integer::nyp,mtl,loct,nd0,mtdold,jj,kk
    integer::jp,jpn,jpp
    integer::nlin5,nwlin
+   logical::lsame
    real(kr)::awr,eg,egamma,ei,en,ep,epu,ef,el,e1,teste,renorm,r
    real(kr),dimension(:),allocatable::scr
    real(kr),dimension(:),allocatable::slin
@@ -10681,8 +10983,8 @@ contains
                         if (r.le.eps.and.r.gt.0.9*eps)then
                           write(line1,'(a,1pe16.9)')'two discrete photon energies are &
                           &too close, difference less than ',eps
-                          write(line2,*)'photon energy corresponding to the &
-                          &second read value will be ignored'
+                          write(line2,*)'the intensity of the second one is &
+                          &added to the first one'
                           call mess('acelpp',line1,line2)
                           write(line1,'(a,i6,a,1pe16.9)')'mtd= ',mtd,' Incident energy ei= ',ei
                           write(line2,'(a,i6,a,1pe16.9,a,i6,a,1pe16.9)')'Photon energy(',ki,')= ',ep,&
@@ -10691,40 +10993,25 @@ contains
                         endif
                         if (r.le.eps) go to 111
                      enddo
-                     !--found a new discrete energy.  insert it into
-                     !--the existing dise array, making sure to
-                     !--maintain a highest to lowest energy order.
-                     if (abs(ep).gt.abs(dise(1))) then
-                        do m=nd0,1,-1
-                           dise(m+1)=dise(m)
-                        enddo
-                        dise(1)=ep
-                        nd0=nd0+1
-                     elseif (abs(ep).lt.abs(dise(nd0))) then
-                        dise(nd0+1)=ep
-                        nd0=nd0+1
-                     else
-                        do m=1,nd0-1
-                           if (abs(ep).lt.abs(dise(m)).and.&
-                               abs(ep).gt.abs(dise(m+1))) then
-                              do j=nd0,m+1,-1
-                                 dise(j+1)=dise(j)
-                              enddo
-                              dise(m+1)=ep
-                              go to 110
-                           endif
-                        enddo
-                        write(strng,'(''mtd='',i3,''  mt='',i6,&
-                          &''  ie='',i4,i5,''  nd='',3i4,'' ed='',&
-                          &1p,e12.5)')&
-                          mtd,int(xss(mtrp-1+i)),ie,ne,nd,nd0,ki,&
-                          scr(5+2*ki)
+                     !--found a new discrete energy.  insert it before
+                     !--the first one with a lower magnitude (any order
+                     !--of the lines in the file is accepted)
+                     !--(DLA, IAEA, 29 Dec 2026)
+                     m=1
+                     do while (m.le.nd0)
+                        if (abs(dise(m)).lt.abs(ep)) exit
+                        m=m+1
+                     enddo
+                     if (nd0.ge.ndise) then
+                        write(strng,'(''ndise is'',i6)') ndise
                         call error('acelpp',&
-                          'a discrete energy was not consistent.',&
-                          strng)
-  110                   continue
-                        nd0=nd0+1
+                          'too many discrete photons found',strng)
                      endif
+                     do j=nd0,m,-1
+                        dise(j+1)=dise(j)
+                     enddo
+                     dise(m)=ep
+                     nd0=nd0+1
   111                continue
                   enddo
                endif
@@ -10808,6 +11095,8 @@ contains
                   if (law.eq.1.and.scr(5+2*nn).lt.zero.and.&
                       nlib.eq.0.and.nver.eq.8.and.lrel.eq.1)&
                     tdise(2*(nn-1)+1)=scr(5+2*nn)+ei*awr/(awr+1)
+                  if (law.eq.2) tdise(2*(nn-1)+1)=scr(5+2*nn)-&
+                    awr*ei/(awr+1)
                   if (nn.gt.1) then
                      if (tdise(2*(nn-1)+1).eq.tdise(2*(nn-2)+1))&
                         tdise(2*(nn-1)+1)=tdise(2*(nn-1)+1)*(1._kr+2*eps)
@@ -10821,7 +11110,13 @@ contains
             !--photons for the current incident energy.  when nd=nd0,
             !--only need to check law and whether this is a primary
             !--photon.
-            if (nd0.ne.0.and.nd.eq.nd0) then
+            !--the lines can be used as they are only when they come in
+            !--the order of the union list (DLA, IAEA, 29 Dec 2026)
+            lsame=nd.eq.nd0
+            do nn=1,min(nd,nd0)
+               if (abs(tdise(2*nn-1)/dise(nn)-1).gt.eps) lsame=.false.
+            enddo
+            if (nd0.ne.0.and.lsame) then
                do nn=1,nd
                   if (law.eq.1.and.scr(5+2*nn).lt.zero) then
                      !-- if ENDF8.1, don't need to convert to gamma energy
@@ -10833,7 +11128,7 @@ contains
                      endif
                   endif
                enddo
-            elseif (nd0.ne.0.and.nd.ne.nd0) then
+            elseif (nd0.ne.0) then
                !--if nd=0 then must insert all discrete photons
                !--with zero probability
                if (nd.eq.0) then
@@ -10877,17 +11172,23 @@ contains
                      if (law.eq.2)ep=ep+ei*awr/(awr+1)
                      scr(5+2*m)=ep
                      scr(6+2*m)=zero
-                     nn=nd+1
-                     do while (nn.gt.1)
-                        nn=nn-1
-                        r=(abs(tdise(2*(nn-1)+1))/abs(dise(m)))-1
-                        if (abs(r).lt.0.001*eps) then
-                           scr(6+2*m)=tdise(2*nn)
-                           nn=-1
-                        elseif (r.gt.zero) then
-                           nn=-1
-                        endif
+                  enddo
+                  !--intensities: every line goes to the nearest entry of
+                  !--the union list (the search stopped at the first line of higher
+                  !--energy: JENDL-5 O-17 kept 1 of 78 lines; and used
+                  !--a tolerance 1000 times smaller: JEFF-4.0 Hf-178
+                  !--lost 4 percent of the intensity).  Lines closer
+                  !--than eps are added (DLA, IAEA, 29 Dec 2026)
+                  do nn=1,nd
+                     m=1
+                     do jj=2,nd0
+                        if (abs(tdise(2*nn-1)/dise(jj)-1).lt.&
+                          abs(tdise(2*nn-1)/dise(m)-1)) m=jj
                      enddo
+                     if (abs(tdise(2*nn-1)/dise(m)-1).gt.3*eps) call error(&
+                       'acelpp','a discrete photon is not in the union list.',&
+                       ' ')
+                     scr(6+2*m)=scr(6+2*m)+tdise(2*nn)
                   enddo
                   !--update length of list record
                   if (nd.gt.nd0) then
@@ -12287,6 +12588,16 @@ contains
                            enddo
                            next=next+2+3*nm6
                         enddo
+                     else
+                        ! law 66 is given in the centre of mass for any
+                        ! lct, as in acelf6 (DLA, IAEA, 29 Dec 2026)
+                        if (xss(tyrh+jp-1).gt.zero) then
+                           write(strng,'(''mf6 mt'',i3,'' zap'',i6,&
+                             &'' law=6: lab system (lct=1) found'')')&
+                             mt,izap
+                           call mess('acelcp',strng,'law 66 written in cm')
+                        endif
+                        xss(tyrh+jp-1)=-abs(xss(tyrh+jp-1))
                      endif
 
                   !--law 7 angle-energy distribution
@@ -13079,7 +13390,11 @@ contains
                      next=next+2+2*2
                      xss(last+2)=next-dlwh+1
                      xss(next)=npsx
+                     ! total mass in units of the emitted particle, as
+                     ! in acelf6 (p+He-3 mt111: deuterons with 1.5 times
+                     ! their maximum energy) (DLA, IAEA, 29 Dec 2026)
                      xss(next+1)=apsx
+                     if (awp.gt.zero) xss(next+1)=apsx/awp
                      xss(next+2)=2
                      next=next+3
                      step1=ten**(one/5)
@@ -17907,6 +18222,8 @@ contains
                      clast=c
                   enddo
                   if (n2big.gt.0) then
+                     call cutept(xss(loci+1),nn,ndd,intt,&
+                       sigfig(epmax,7,-1),n2big)
                      ishift=n2big-1
                      if (ishift.eq.zero) then
                         write(nsyso,'(''   consis:'',&
@@ -18042,6 +18359,8 @@ contains
                      endif
                   enddo
                   if (n2big.gt.0) then
+                     call cutept(xss(loci+1),nn,ndd,intt,&
+                       sigfig(epmax,7,-1),n2big)
                      ishift=n2big-1
                      if (ishift.eq.zero) then
                         write(nsyso,'(''   consis:'',&
@@ -18750,6 +19069,34 @@ contains
 
    return
    end subroutine consis
+
+   subroutine cutept(ep,nn,ndd,intt,elast,n2big)
+   !-------------------------------------------------------------------
+   ! Number of points at the end of a secondary-energy table that
+   ! consis replaces by one point at elast, one unit below the
+   ! kinematic limit.  A point equal to the limit was kept below the
+   ! new last one (decreasing energies, p+Gd-160 mt5 at 120 and
+   ! 200 MeV: pdf -133 per MeV); a linear table whose last pdf would
+   ! be negative loses one more point (DLA, IAEA, 29 Dec 2026).
+   !   ep(1:nn), ep(nn+1:2*nn), ep(2*nn+1:3*nn)  energies, pdf, cdf
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nn,ndd,intt,n2big
+   real(kr)::ep(*),elast
+   ! internals
+   integer::j
+   real(kr)::p
+   do while (nn-n2big.gt.ndd+1)
+      j=nn-n2big
+      if (ep(j).lt.elast) then
+         if (intt.eq.1) return
+         p=2*(1-ep(2*nn+j))/(elast-ep(j))-ep(nn+j)
+         if (p.ge.0) return
+      endif
+      n2big=n2big+1
+   enddo
+   return
+   end subroutine cutept
 
    subroutine terpc(x,y,a)
    !-------------------------------------------------------------------
