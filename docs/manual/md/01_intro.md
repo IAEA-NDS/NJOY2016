@@ -24,7 +24,7 @@ The modules not listed (DTFR, CCCCR, RESXSR, POWR, MIXR) are identical to NJOY20
 |:--|:--|:----------|:------|
 | 2 | RECONR | Neutron vs charged-particle and photonuclear sublibraries; union grid; buffer reads; unresolved range; steps, thresholds and precision of the energies; grid of incident charged particles | card 3: `iyld` |
 | 3 | BROADR | Panel search (broadened values within about 10^−6^ of the Doppler integral); MT4 of isomeric targets; thinning across pages; nodes of discontinuities, section starts, range limits and yield energies always kept; forced upper limit above the resolved range; message for temperatures broadened from data already broadened; tapes of UNRESR or PURR refused; resolved-unresolved overlap; small reactions in the convergence test; depth of the bisection stack | – |
-| 4 | UNRESR | Laplace method for the self-shielded cross sections (no sampling, GOE level statistics), floor of the total and probability tables (MT153) as PURR; l=3 and l=4 sequences; INT law of the parameters; validity messages | card 2: `iurm`, `smin`, `nbnd`, `itab` |
+| 4 | UNRESR | Laplace method for the self-shielded cross sections (no sampling, GOE level statistics), floor of the total and probability tables (MT153) as PURR; l=3 and l=4 sequences; INT law of the parameters; total as the sum of its reactions; temperatures searched on the tape; validity messages | card 2: `iurm`, `smin`, `nbnd`, `itab` |
 | 5 | HEATR | KERMA and damage energy of capture, fission, multi-particle, File 6 and MT5-residual reactions; MF12 LO=2 cascades; kinematic KERMA; unit base between incident energies; one 8-point Gauss rule for the damage integrals; residuals that break up | `kkerma`, `mtrec`, up to 10 partial KERMAs |
 | 6 | THERMR | User grid of inelastic incident energies; coherent elastic temperature | `mgrid`, card 5 |
 | 7 | GROUPR | Weighting flux at the quadrature points; angular distributions; MF6 and coherent elastic data; unit base between incident energies and threshold tables | – |
@@ -33,7 +33,7 @@ The modules not listed (DTFR, CCCCR, RESXSR, POWR, MIXR) are identical to NJOY20
 | 10 | COVR | New ERRORR sections; eigenvalue checks | – |
 | 11 | MATXSR, WIMSR | MATXS format, up to 9999 groups; WIMS-D conventions | – |
 | 12 | ACER | Incident charged particles, photonuclear and photo-atomic data, MF6 laws 6 and 7, thresholds and threshold tables, spectra with several interpolation laws, multi-temperature tapes | card 6: `no7`, `icpel`, `no61` |
-| 13 | PURR | No negative values in the probability tables, also with LSSF = 0; floor of the sampled total | card 2: `smin` |
+| 13 | PURR | No negative values in the probability tables, also with LSSF = 0; floor of the sampled total; total as the sum of its reactions; temperatures searched on the tape; several materials; bands that add up to the total; chi-squared widths; wings of the resonances; limits of the bands | card 2: `smin`, `iband` |
 | 14 | GASPR | Breakup and decay of residuals; MF6/MT5 balance; LR=1 levels | card 1: `idec`, `mt5opt` |
 | 15 | MODER | ERRORR tapes with several blocks; MF40 layouts | – |
 | 16 | Others | PLOTR, VIEWR, LEAPR, SAMM, MATHM, UTIL, ENDF, MAINIO: array sizes, precision, portability | – |

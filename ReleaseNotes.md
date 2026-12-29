@@ -26,7 +26,11 @@ data already broadened. Sixth part of the same version: BROADR: input tapes of U
 temperatures below the starting one stop with an error message; resolved-unresolved overlap; LRP = 2; MT4 without levels;
 thinning only with the limit near the top energy; first point above the limit at the end of a page; small reactions in the
 convergence test (NJOY2016 issues). Seventh part of the same version: BROADR: depth of the bisection stack; RECONR and PURR:
-partial cross sections of the unresolved range that are not positive with LSSF = 0 (NJOY2016 issues).
+partial cross sections of the unresolved range that are not positive with LSSF = 0 (NJOY2016 issues). Eighth part of the
+same version: RECONR, PURR and UNRESR: total of the unresolved range as the sum of its reactions, competitive widths
+below the inelastic threshold; PURR and UNRESR: temperatures of the input, several materials, reduced energy grid,
+directory; PURR: total of each band of the probability tables, chi-squared widths, wings of the
+resonances (NJOY2016 issues), option iband.
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -522,6 +526,41 @@ partial cross sections of the unresolved range that are not positive with LSSF =
     bin of that reaction negative). In purr the total background raised to the sum of the partial ones is now also used
     in the dilute total. Latent: no file of FENDL-3.2d, ENDF/B-VIII.1, JEFF-4.0 or JENDL-5 has such a partial; no
     reference tape changes. LSSF = 1 is not touched.
+  - reconr (MF2/MT152), purr and unresr, total of the unresolved range: it was MF3/MT1 of the evaluation, and the competitive
+    reactions its difference with elastic, fission and capture. An evaluated MT1 is not always the sum of its reactions;
+    the difference was then taken as a reaction that does not exist (infinitely-dilute total of the purr tables off by up
+    to 87 % in JEFF-4.0 Cs-134 and 7.5 % in ENDF/B-VIII.1 Na-22). Every other reaction of File 3 is now added with its own
+    interpolation law. MF3 of the pendf tape does not change. Where MT1 is the sum of its reactions only its rounding
+    changes. FENDL-3.2d: 18 of the 67 files with LSSF = 1 change by more than 0.01 % (shielded total up to 1.4 %, Gd-157).
+    purr and unresr print a message when the evaluated MT1 is not the sum of its reactions, and (LSSF = 0) when the total
+    differs from MF3/MT1 of the pendf tape.
+  - reconr, purr and unresr, energy-dependent unresolved parameters: a competitive width that opens from zero is now zero up to
+    the threshold of the first inelastic level and linear from there to the first value of the table. Before, reconr
+    interpolated from the previous energy of the table and purr and unresr had no competition in that interval. With LSSF = 0
+    the capture in MF3 changes (ENDF/B-VIII.1 Eu-156 up to 13 % below the threshold); no MF3 section of FENDL-3.2d changes.
+  - purr and unresr: the temperatures of card 3 are searched on the pendf tape, as groupr does (the materials were taken one
+    after the other and labelled with the requested temperatures); the run stops when one is not there. The number of
+    cards of MF2/MT152 and MT153 in the directory is right.
+  - purr: several materials in one run (it stopped at the second one); nunx > 0 gives nunx energies over the whole range (the
+    tables ended below its top).
+  - purr, probability tables: the total of a band is now the sum of its elastic, fission and capture plus the competitive
+    reactions, the same in all the bands; so are the shielded values of MF2/MT152. Every column, the total too, was scaled
+    with its own factor to its exact average, and the sum was lost (0.5 % of the bands off by more than 1 %, up to 15 % in
+    ENDF/B-VIII.1 Na-22). The elastic is scaled only above the potential scattering. The averages stay exact.
+  - purr: the resonance widths are drawn from the continuous chi-squared distribution (20 fixed values were used; the sampled
+    elastic was 1 to 2 % low at the bottom of the unresolved range). The probability tables of every material change; the
+    infinitely-dilute values do not.
+  - purr: the mean contribution of the resonances outside their sampling window is added to every sample (the window left out
+    0.5 % of the area; the shielded capture was low, up to 10 % in Nb-94 at 10 b and the lowest energies, 0.7 % in Mo-95).
+  - purr: a sample at the edge of the asymptotic zone is no longer skipped; the type of heating is that of each temperature.
+  - purr, new input iband (card 2, ninth value, default 0 = unchanged): 1 places the limits of the probability bands at equal
+    steps of the half sum of the probability and of ln(total). With 20 bands the error of the shielded capture of the tables
+    at 10 b falls from 0.57 to 0.14 % (163 files), that of the fission from 0.33 to 0.07 %. Not tested in transport calculations yet:
+    the default is kept for library production.
+  - purr: several unresolved ranges in one material: radius options of each range, consecutive ranges, error for a gap or for
+    different LSSF; storage checked before it is used (20000 words, 300 energies); nbin and nladr are required.
+  - purr and unresr: the table of an energy-dependent radius of a resolved range is skipped.
+  - Tests 02, 10, 19, 21, 31, 35 to 42, 47, 63, 79, 83, 87 and 90: reference tapes updated.
   - Tests 08, 13, 15, 16, 17, 20, 31, 37, 42, 82 and 89: reference tapes updated (25 tapes): nodes added by the new
     cut of the convergence test of BROADR.
 
