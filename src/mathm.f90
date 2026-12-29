@@ -9,6 +9,7 @@ module mathm
    public eigsym  ! (DLA, IAEA, dlopezaldama@gmail.com, 1 Dec 2026)
    public eigsyv,ncmcor  ! (DLA, IAEA, 8 Dec 2026)
    public legpos,legfit,legtlt,legnod  ! (DLA, IAEA, 20 Dec 2026)
+   public legzer,legpan  ! (DLA, IAEA, 29 Dec 2026)
 
 contains
 
@@ -285,6 +286,146 @@ contains
    enddo
    return
    end subroutine legnod
+
+   subroutine legzer(fl,nl,b,nzmax,nz,xz)
+   !--------------------------------------------------------------------
+   ! Zeros xz(1:nz) in (-1,1), increasing, of the Legendre expansion
+   ! fl(1:nl) corrected by legfit, and exact norm of the corrected
+   ! distribution: b(1) is changed so that its integral, divided at
+   ! the zeros (where it has kinks), is fl(1).  For the codes that
+   ! integrate it with a rule other than that of legfit.
+   ! (DLA, IAEA, 29 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::nl,nzmax,nz
+   real(kr)::fl(*),b(5),xz(nzmax)
+   ! internals
+   integer,parameter::nt=400
+   integer,parameter::nq=20
+   integer,parameter::nbmax=200
+   integer::i,j,k,npan
+   real(kr)::x1,x2,f1,f2,x,f,z,h,c,xb(nbmax)
+   real(kr),save::xq(nq),wq(nq)
+   logical,save::first=.true.
+   real(kr),parameter::pi=3.141592653589793238e0_kr
+   real(kr),parameter::dw=0.1_kr
+   real(kr),parameter::zero=0
+
+   if (first) then
+      first=.false.
+      call legnod(nq,xq,wq)
+   endif
+
+   !--zeros: equal steps of the angle, then bisection
+   nz=0
+   x1=-1
+   f1=expan(x1)
+   do i=1,nt
+      x2=-cos(pi*i/nt)
+      if (i.eq.nt) x2=1
+      f2=expan(x2)
+      if ((f1.lt.zero).neqv.(f2.lt.zero)) then
+         if (nz.lt.nzmax) then
+            z=x2
+            do k=1,50
+               x=(x1+z)/2
+               f=expan(x)
+               if ((f.lt.zero).eqv.(f1.lt.zero)) then
+                  x1=x
+               else
+                  z=x
+               endif
+            enddo
+            nz=nz+1
+            xz(nz)=(x1+z)/2
+         endif
+      endif
+      x1=x2
+      f1=f2
+   enddo
+
+   !--norm
+   x1=-1
+   x2=1
+   call legpan(x1,x2,nz,xz,dw,nbmax,npan,xb)
+   z=0
+   do j=1,npan
+      h=(xb(j+1)-xb(j))/2
+      c=(xb(j+1)+xb(j))/2
+      if (npan.eq.1) then
+         h=1
+         c=0
+      endif
+      do i=1,nq
+         x=c+h*xq(i)
+         z=z+h*wq(i)*legtlt(expan(x),x,b)
+      enddo
+   enddo
+   if (z.gt.zero) b(1)=b(1)*fl(1)/z
+   return
+
+   contains
+
+      real(kr) function expan(u)
+      ! value of the expansion at the cosine u
+      real(kr)::u,p1,p2,p3
+      integer::l
+      p1=1
+      p2=u
+      expan=fl(1)/2
+      if (nl.ge.2) expan=expan+3*fl(2)*u/2
+      do l=2,nl-1
+         p3=((2*l-1)*u*p2-(l-1)*p1)/l
+         expan=expan+(2*l+1)*fl(l+1)*p3/2
+         p1=p2
+         p2=p3
+      enddo
+      return
+      end function expan
+
+   end subroutine legzer
+
+   subroutine legpan(a,b,nz,xz,h,nbmax,npan,xb)
+   !--------------------------------------------------------------------
+   ! Limits xb(1:npan+1) of the pieces of (a,b): the points xz(1:nz)
+   ! (increasing) inside, and pieces of at most h.  If they do not fit
+   ! in nbmax the pieces are not divided further.
+   ! (DLA, IAEA, 29 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::nz,nbmax,npan
+   real(kr)::a,b,h,xz(*),xb(nbmax)
+   ! internals
+   integer::i,k,n
+   real(kr)::x1,x2
+
+   xb(1)=a
+   npan=0
+   x1=a
+   do i=1,nz+1
+      if (i.le.nz) then
+         x2=xz(i)
+         if (x2.le.a) cycle
+         if (x2.gt.b) x2=b
+      else
+         x2=b
+      endif
+      if (x2.le.x1) cycle
+      n=1+int((x2-x1)/h)
+      if (npan+n+nz+2.gt.nbmax) n=1
+      do k=1,n
+         npan=npan+1
+         xb(npan+1)=x1+k*(x2-x1)/n
+      enddo
+      xb(npan+1)=x2
+      x1=x2
+   enddo
+   if (npan.eq.0) then
+      npan=1
+      xb(2)=b
+   endif
+   return
+   end subroutine legpan
 
    real(kr) function legtlt(f,x,b)
    !--------------------------------------------------------------------

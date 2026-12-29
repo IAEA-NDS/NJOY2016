@@ -12077,7 +12077,7 @@ contains
    ! nuclear part can be negative.  (DLA, IAEA, 20 Dec 2026)
    !-------------------------------------------------------------------
    use util    ! provides error,mess
-   use mathm   ! provides legndr,legfit,legtlt
+   use mathm   ! provides legndr,legfit,legtlt,legzer,legpan
    use physics ! provides amassn,amu,hbar,ev,clight
    ! externals
    integer::idisc,nl,ng,iglo,nq,nin,nlg
@@ -12159,6 +12159,12 @@ contains
    real(kr),parameter::dwneg=0.1_kr
    real(kr),parameter::aneg=1.e-3_kr
    save mtneg
+   ! zeros of the expansion and limits of the pieces (DLA, IAEA, 29
+   ! Dec 2026)
+   integer::nz,iz
+   integer,parameter::nzmax=64
+   integer,parameter::nbmax=200
+   real(kr)::xz(nzmax),xb(nbmax)
 
    nld=21
    ngn1=ngn+1
@@ -12197,6 +12203,22 @@ contains
          else
             call mess('getdis',&
               'negative probs removed, mean cosine not possible',strng)
+         endif
+      endif
+      ! the corrected distribution has a kink at every zero of the
+      ! expansion: its norm came from a 200-point rule that does not
+      ! see them, and the p0 rows of the elastic matrices of heavy
+      ! nuclides above 25 mev were up to 8.e-4 off the cross section
+      ! (since 20 dec).  the norm and the integrals are now divided at
+      ! the zeros (DLA, IAEA, 29 Dec 2026)
+      nz=0
+      if (kept.ge.0) then
+         call legzer(fle,nld,tl,nzmax,nz,xz)
+         if (law.eq.4) then
+            do iz=1,nz
+               xb(iz)=-xz(nz+1-iz)
+            enddo
+            xz(1:nz)=xb(1:nz)
          endif
       endif
    endif
@@ -12278,12 +12300,12 @@ contains
    npan=1
    if (kept.ge.0) then
       nqp=20
-      npan=1+int((whi-wlo)/dwneg)
+      call legpan(wlo,whi,nz,xz,dwneg,nbmax,npan,xb)
    endif
    do ipan=1,npan
    if (npan.gt.1) then
-      wl=wlo+(ipan-1)*(whi-wlo)/npan
-      wh=wlo+ipan*(whi-wlo)/npan
+      wl=xb(ipan)
+      wh=xb(ipan+1)
       aa=(wh+wl)/2
       b=(wh-wl)/2
    endif
