@@ -30,7 +30,10 @@ partial cross sections of the unresolved range that are not positive with LSSF =
 same version: RECONR, PURR and UNRESR: total of the unresolved range as the sum of its reactions, competitive widths
 below the inelastic threshold; PURR and UNRESR: temperatures of the input, several materials, reduced energy grid,
 directory; PURR: total of each band of the probability tables, chi-squared widths, wings of the
-resonances (NJOY2016 issues), option iband.
+resonances (NJOY2016 issues), option iband. Ninth part of the same version: ACER: phase-space law 66, total photon
+production, discrete photon lines, L-shell fluorescence of the photo-atomic files, probability tables as factors, reactions with several subsections of the
+emitted particle; GROUPR: interpolation law after a change of region, relativistic 1/v; HEATR: photon spectra of
+File 15 between incident energies (NJOY2016 issues).
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -563,6 +566,24 @@ resonances (NJOY2016 issues), option iband.
   - Tests 02, 10, 19, 21, 31, 35 to 42, 47, 63, 79, 83, 87 and 90: reference tapes updated.
   - Tests 08, 13, 15, 16, 17, 20, 31, 37, 42, 82 and 89: reference tapes updated (25 tapes): nodes added by the new
     cut of the convergence test of BROADR.
+  - acer, File 6 LAW=6 written as law 66: always in the centre of mass, whatever LCT (products and tabulated yields followed LCT:
+    in the H-2 files, with LCT = 1, the mean laboratory energy of the products was 35 to 43 % low), and with the mass ratio Ap of
+    the emitted particle (it was right for neutrons only: He-3(p,2p) deuterons up to 28 % and Li-6(n,np) alphas up to 57 %
+    high). Two-step reactions are still written as law 67 in the laboratory.
+  - acer, incident-type particle given in several subsections of File 6 (p + Li-7 MT5): the yield uses the energies of all of them,
+    and the angular table the distributions of each one in its range of energies (that of the first one was used for all).
+  - acer: total photon production with MT3 of the pendf tape for photons lumped in MT3 (Mo-92 0.54 %); discrete photon lines
+    given in any order or very close to each other keep their intensity (JENDL-5 O-17 and C-13, JEFF-4.0 Hf-177, Hf-178, Co-59);
+    spectra above the available energy cut by interpolation in the check run.
+  - acer, photo-atomic files: fractions of the L1, L2 and L3 subshells in the fluorescence (yields were 8 to 13 % high).
+  - acer, probability tables: always written as self-shielding factors (IFF = 1), for LSSF = 0 as for LSSF = 1. The averages between
+    the energies of the tables are now the cross sections of the file (capture up to 1.2 % off in Cd-106 before).
+  - groupr: interpolation law of File 5 and File 15 tables after a change of region (capture photons of Cu-63 and Cu-65);
+    the inverse velocity (MT259) is relativistic (4.5 % at 55 MeV).
+  - heatr, photon spectra of File 15: histogram law respected and unit base between the tables, as groupr and the transport codes.
+    The heating changes only between the energies of the tables (FENDL-3.2d Cd-106 -22 % at 3.6 MeV, Co-59 -10 % at 7 MeV; below 1 %
+    in the integral from 1 to 20 MeV).
+  - Tests 02, 07, 08, 10, 13, 19, 30, 35 to 38, 48, 51, 59 and 63: reference tapes updated.
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
