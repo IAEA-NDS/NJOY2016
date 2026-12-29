@@ -33,7 +33,9 @@ directory; PURR: total of each band of the probability tables, chi-squared width
 resonances (NJOY2016 issues), option iband. Ninth part of the same version: ACER: phase-space law 66, total photon
 production, discrete photon lines, L-shell fluorescence of the photo-atomic files, probability tables as factors, reactions with several subsections of the
 emitted particle; GROUPR: interpolation law after a change of region, relativistic 1/v; HEATR: photon spectra of
-File 15 between incident energies (NJOY2016 issues).
+File 15 between incident energies (NJOY2016 issues). Tenth part of the same version: ACER: energy grid of incident charged
+particles, neutrons per fission, equal light products, check run; GROUPR: spectra of File 6 near thresholds, end of the data, recoil matrices,
+flux read from tape (NJOY2016 issues).
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -584,6 +586,18 @@ File 15 between incident energies (NJOY2016 issues).
     The heating changes only between the energies of the tables (FENDL-3.2d Cd-106 -22 % at 3.6 MeV, Co-59 -10 % at 7 MeV; below 1 %
     in the integral from 1 to 20 MeV).
   - Tests 02, 07, 08, 10, 13, 19, 30, 35 to 38, 48, 51, 59 and 63: reference tapes updated.
+  - groupr, spectra of File 6 given in the centre of mass: tables are added near the thresholds, where the interpolation between the
+    converted tables is not accurate in the laboratory. The mean energy of the neutrons in the first interval was up to 20 % low
+    in Sm-147 and Ti-46 inelastic scattering, 45 % high in C-13 and 59 % low in H-2 (n,2n); now within 2 %.
+  - groupr: the group that contains the last energy of an evaluation is no longer zero, and every material of a tape uses its own last
+    energy; no point of a flux tape (iwt=0) is skipped; recoil matrices above P0 from File 4 use the cosine of the recoil;
+    messages or error stops for input options that did not work.
+  - acer, incident charged particles: every energy of the pendf tape is kept, with a message when the elastic data end below the other
+    reactions (the ACE file ends there).
+  - acer: polynomials and other interpolation laws of the neutrons per fission; two neutrons for MT30; two equal light products of a
+    reaction of File 4 (Be-7 (n,a)); the check run checks the tabulated angular distributions; dosimetry and thermal files take the
+    material asked for.
+  - Tests 47, 50 and 54: reference tapes updated.
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
