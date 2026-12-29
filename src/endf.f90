@@ -20,6 +20,13 @@ module endf
    public mrkchn
    public regr3
    public yldnod
+   public fndtmp,skipmt
+   public thrinl,terpgx
+   public sumbkg,pndtot
+   ! lowest energy of an unresolved table with a competitive width above
+   ! zero below the inelastic threshold (terpgx); zero: none
+   ! (DLA, IAEA, 28 Dec 2026)
+   real(kr),public::egxlow=0
 
    !--Public variables
    integer,public::npage=306
@@ -2452,6 +2459,316 @@ contains
    lch=i2.gt.i1.or.en(i1).lt.es*(1-tol)
    return
    end subroutine mrkchn
+
+   subroutine sumbkg(matd,ntape,n,e,bkg,a)
+   !--------------------------------------------------------------------
+   ! File 3 of an evaluation (neutrons) at the n energies e, in
+   ! increasing order, of its unresolved range:
+   !   bkg(1,i)  sum of the other reactions (competitive: inelastic
+   !             levels, (n,p), (n,alpha) ...)
+   !   bkg(2,i)  elastic,  bkg(3,i)  fission,  bkg(4,i)  capture
+   !   bkg(5,i)  mt1 as given (only for comparison)
+   ! Each reaction is interpolated with its own law.  The reactions are
+   ! those that reconr adds in the total of the pendf tape: a sum is
+   ! left out when its parts are given (mt4 with mt51-91, mt103-107
+   ! with their levels, mt18 with mt19).
+   ! For the total of the unresolved range in reconr, purr and unresr:
+   ! mt1 of the evaluation may not be the sum of its reactions
+   ! (DLA, IAEA, 28 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::matd,ntape,n
+   real(kr)::e(n),bkg(5,n),a(*)
+   ! internals
+   integer::nb,nw,idis,i,k,ix
+   integer::mlo(5),mhi(5)
+   real(kr)::ee,enext,y
+   logical::l4,l18,lp(5)
+   integer,dimension(5),parameter::mlo6=(/600,650,700,750,800/)
+   integer,dimension(5),parameter::mhi6=(/649,699,749,799,849/)
+   integer,dimension(5),parameter::mlo5=(/700,720,740,760,780/)
+   integer,dimension(5),parameter::mhi5=(/718,738,758,768,798/)
+
+   mlo=mlo5
+   mhi=mhi5
+   if (iverf.ge.6) then
+      mlo=mlo6
+      mhi=mhi6
+   endif
+   bkg(1:5,1:n)=0
+
+   !--sums whose parts are given.  (findf with mt=0 stays where the tape
+   !--is when it is already in file 3: file 1 first)
+   l4=.false.
+   l18=.false.
+   lp(1:5)=.false.
+   call findf(matd,1,451,ntape)
+   call findf(matd,3,0,ntape)
+   mfh=3
+   do while (mfh.ne.0)
+      call contio(ntape,0,0,a,nb,nw)
+      if (mfh.eq.0) exit
+      if (mth.eq.19) l18=.true.
+      if (mth.ge.51.and.mth.le.91) l4=.true.
+      do k=1,5
+         if (mth.ge.mlo(k).and.mth.le.mhi(k)) lp(k)=.true.
+      enddo
+      call tosend(ntape,0,0,a)
+   enddo
+
+   !--sums of the reactions
+   call findf(matd,1,451,ntape)
+   call findf(matd,3,0,ntape)
+   mfh=3
+   do while (mfh.ne.0)
+      call contio(ntape,0,0,a,nb,nw)
+      if (mfh.eq.0) exit
+      ix=1
+      if (mth.eq.1) ix=5
+      if (mth.eq.2) ix=2
+      if (mth.ge.18.and.mth.le.21) ix=3
+      if (mth.eq.38) ix=3
+      if (mth.eq.102) ix=4
+      if (mth.eq.18.and.l18) ix=0
+      if (mth.eq.4.and.l4) ix=0
+      do k=1,5
+         if (mth.eq.102+k.and.lp(k)) ix=0
+      enddo
+      if (mth.eq.3.or.mth.eq.10.or.mth.eq.101.or.mth.eq.120.or.&
+        mth.eq.151.or.(mth.ge.46.and.mth.le.49).or.&
+        (mth.gt.200.and.mth.lt.mlo(1))) ix=0
+      if (iverf.ge.6) then
+         if ((mth.gt.850.and.mth.le.870).or.mth.gt.891) ix=0
+      else
+         if (mth.ge.800) ix=0
+      endif
+      if (ix.gt.0) then
+         ee=0
+         call gety1(ee,enext,idis,y,ntape,a)
+         do i=1,n
+            ee=e(i)
+            call gety1(ee,enext,idis,y,ntape,a)
+            bkg(ix,i)=bkg(ix,i)+y
+         enddo
+      endif
+      call tosend(ntape,0,0,a)
+   enddo
+   return
+   end subroutine sumbkg
+
+   subroutine pndtot(matd,nskip,ntape,n,e,t,a)
+   !--------------------------------------------------------------------
+   ! Total cross section (mf3/mt1) of a pendf tape at the n energies e
+   ! (increasing), first temperature after nskip materials.  Zero
+   ! without that section.  Only to check the total of the unresolved
+   ! tables with lssf=0.  The tape is left rewound
+   ! (DLA, IAEA, 28 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides repoz
+   ! externals
+   integer::matd,nskip,ntape,n
+   real(kr)::e(n),t(n),a(*)
+   ! internals
+   integer::nb,nw,idis,i
+   real(kr)::ee,enext,y
+
+   t(1:n)=0
+   call repoz(ntape)
+   call tpidio(ntape,0,0,a,nb,nw)
+   call findf(matd,1,451,ntape)
+   call skipmt(nskip,ntape,a)
+   call findf(matd,3,0,ntape)
+   call contio(ntape,0,0,a,nb,nw)
+   if (mfh.eq.3.and.mth.eq.1) then
+      ee=0
+      call gety1(ee,enext,idis,y,ntape,a)
+      do i=1,n
+         ee=e(i)
+         call gety1(ee,enext,idis,y,ntape,a)
+         t(i)=y
+      enddo
+   endif
+   call repoz(ntape)
+   return
+   end subroutine pndtot
+
+   real(kr) function thrinl(matd,ntape,a)
+   !--------------------------------------------------------------------
+   ! Threshold of the inelastic scattering of material matd in file 3
+   ! of an endf tape: last energy with a zero value of the first level
+   ! (mt51; mt4 can start before with a negligible value).  Without
+   ! mt51, of mt4 or the lowest of the other levels.  Zero without any.
+   ! For the competitive widths of the unresolved range (terpgx)
+   ! (DLA, IAEA, 28 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::matd,ntape
+   real(kr)::a(*)
+   ! internals
+   integer::nb,nw,idis
+   real(kr)::e,enext,y,e4
+   real(kr),parameter::zero=0
+
+   thrinl=0
+   egxlow=0
+   e4=0
+   call findf(matd,3,0,ntape)
+   mfh=3
+   do while (mfh.ne.0)
+      call contio(ntape,0,0,a,nb,nw)
+      if (mfh.eq.0.or.mth.gt.91) exit
+      if (mth.eq.4.or.mth.ge.50) then
+         e=0
+         call gety1(e,enext,idis,y,ntape,a)
+         if (mth.eq.4) then
+            e4=enext
+         else if (mth.eq.51) then
+            thrinl=enext
+            return
+         else if (thrinl.eq.zero.or.enext.lt.thrinl) then
+            thrinl=enext
+         endif
+      endif
+      call tosend(ntape,0,0,a)
+   enddo
+   if (e4.gt.zero) thrinl=e4
+   return
+   end function thrinl
+
+   subroutine terpgx(e1,g1,e2,g2,e,g,int,ethr)
+   !--------------------------------------------------------------------
+   ! Competitive width g(e) between the energies e1 and e2 of an
+   ! unresolved table with the law int.  With g1=0 the width is zero
+   ! below the threshold ethr of the inelastic scattering (no
+   ! competition there) and linear from it, or from e1 when it is
+   ! lower, to g2, whatever the law of the table (a logarithmic law
+   ! cannot start from zero).  The same rule for reconr, purr and
+   ! unresr.  Before, reconr was linear in all the interval, and purr
+   ! and unresr took 1e-12 at e1 with the law of the table.  A width
+   ! that the evaluation gives above zero below the threshold is used
+   ! as given (egxlow: lowest energy, for a message)
+   ! (DLA, IAEA, 28 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::int
+   real(kr)::e1,g1,e2,g2,e,g,ethr
+   ! internals
+   real(kr)::e0
+   real(kr),parameter::dn=0.99999e0_kr
+   real(kr),parameter::zero=0
+
+   if (g1.gt.zero.and.e1.lt.dn*ethr) then
+      if (egxlow.le.zero.or.e1.lt.egxlow) egxlow=e1
+   endif
+   if (g2.gt.zero.and.e2.lt.dn*ethr) then
+      if (egxlow.le.zero.or.e2.lt.egxlow) egxlow=e2
+   endif
+   if (int.ne.1.and.g1.le.zero.and.g2.gt.zero) then
+      e0=max(e1,ethr)
+      g=0
+      if (e.ge.e2.and.e0.ge.e2) then
+         g=g2
+      else if (e.gt.e0) then
+         g=g2*(e-e0)/(e2-e0)
+      endif
+   else
+      call terp1(e1,g1,e2,g2,e,g,int)
+   endif
+   return
+   end subroutine terpgx
+
+   subroutine fndtmp(who,matd,temp,ntemp,nskip,ntape,a)
+   !--------------------------------------------------------------------
+   ! Find the requested temperatures of a material on a pendf tape
+   ! with several of them (one material per temperature), as groupr:
+   ! searched forward, accepted within 1 K + t/10000 (message with the
+   ! difference); error stop when one is not on the tape or not in its
+   ! order.  nskip(i) is the number of materials to skip before the one
+   ! of temp(i).  The temperatures of the tape that are not requested
+   ! are counted in a message.  The tape is left at the first material.
+   ! For purr and unresr, which took the materials one after the other
+   ! and gave them the requested temperatures without any check
+   ! (DLA, IAEA, 28 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides error,mess,repoz
+   ! externals
+   character(*)::who
+   integer::matd,ntemp,nskip(ntemp),ntape
+   real(kr)::temp(ntemp),a(*)
+   ! internals
+   integer::it,n,nleft,nb,nw
+   real(kr)::t
+   character(60)::strng
+   real(kr),parameter::small=1.e-3_kr
+
+   call repoz(ntape)
+   call tpidio(ntape,0,0,a,nb,nw)
+   call findf(matd,1,451,ntape)
+   it=1
+   n=0
+   nleft=0
+   call contio(ntape,0,0,a,nb,nw)
+   do while (math.eq.matd)
+      ! temperature: first word of the record before the comments (the
+      ! second one in endf-4, third in endf-5, fourth in endf-6)
+      call contio(ntape,0,0,a,nb,nw)
+      if (n1h.eq.0) then
+         if (n2h.ne.0) call contio(ntape,0,0,a,nb,nw)
+         call contio(ntape,0,0,a,nb,nw)
+      endif
+      t=c1h
+      if (it.gt.ntemp) then
+         nleft=nleft+1
+      else if (abs(t-temp(it)).gt.1+temp(it)/10000) then
+         n=n+1
+         nleft=nleft+1
+      else
+         if (abs(t-temp(it)).gt.small) then
+            write(strng,'(''t='',1p,e11.4,'' requested,'',e11.4,&
+              &'' on the tape'')') temp(it),t
+            call mess(who,strng,' ')
+         endif
+         nskip(it)=n
+         n=0
+         it=it+1
+      endif
+      call tomend(ntape,0,0,a)
+      call contio(ntape,0,0,a,nb,nw)
+   enddo
+   if (it.le.ntemp) then
+      write(strng,'(''unable to find mat='',i4,'' t='',1p,e12.4)')&
+        matd,temp(it)
+      call error(who,strng,&
+        'not on the pendf tape or not in the order of the tape')
+   endif
+   if (nleft.gt.0) then
+      write(strng,'(i4,'' temperatures of the pendf tape not'',&
+        &'' requested'')') nleft
+      call mess(who,strng,'they are not on the output tape')
+   endif
+   call repoz(ntape)
+   call tpidio(ntape,0,0,a,nb,nw)
+   call findf(matd,1,451,ntape)
+   return
+   end subroutine fndtmp
+
+   subroutine skipmt(n,ntape,a)
+   !--------------------------------------------------------------------
+   ! Skip n materials of a tape positioned at the head card of one
+   ! (DLA, IAEA, 28 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   integer::n,ntape
+   real(kr)::a(*)
+   ! internals
+   integer::i,nb,nw
+
+   do i=1,n
+      call contio(ntape,0,0,a,nb,nw)
+      call tomend(ntape,0,0,a)
+   enddo
+   return
+   end subroutine skipmt
 
    subroutine yldnod(n3,n6,matd,en,nen)
    !--------------------------------------------------------------------
