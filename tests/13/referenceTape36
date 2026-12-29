@@ -19650,7 +19650,7 @@ newpath
    412.22   316.84 lineto
    413.44   319.04 lineto
    414.56   321.02 lineto
-   415.58   322.84 lineto
+   415.57   322.84 lineto
    416.52   324.50 lineto
    417.38   326.05 lineto
    418.97   328.83 lineto
@@ -19661,7 +19661,7 @@ newpath
    424.34   338.14 lineto
    425.73   340.50 lineto
    426.98   342.62 lineto
-   428.11   344.54 lineto
+   428.10   344.54 lineto
    430.11   347.93 lineto
    432.88   352.58 lineto
    435.16   356.38 lineto
@@ -19672,47 +19672,47 @@ newpath
    445.88   374.05 lineto
    447.58   376.83 lineto
    451.64   383.47 lineto
-   454.71   388.49 lineto
+   454.70   388.49 lineto
    457.17   392.54 lineto
-   459.23   395.93 lineto
-   462.03   400.58 lineto
+   459.22   395.93 lineto
+   462.02   400.58 lineto
    464.29   404.38 lineto
    466.18   407.59 lineto
-   467.80   410.38 lineto
-   470.43   415.03 lineto
-   472.51   418.83 lineto
-   474.20   422.04 lineto
-   475.59   424.82 lineto
-   478.61   431.46 lineto
-   480.49   436.49 lineto
-   481.68   440.54 lineto
-   482.40   443.92 lineto
-   482.92   448.58 lineto
-   482.87   452.38 lineto
-   482.48   455.59 lineto
-   481.85   458.37 lineto
-   480.21   463.02 lineto
-   478.33   466.82 lineto
-   476.37   470.04 lineto
-   474.42   472.82 lineto
-   471.60   476.40 lineto
-   468.94   479.46 lineto
-   464.14   484.49 lineto
-   459.95   488.53 lineto
-   456.27   491.92 lineto
-   451.02   496.57 lineto
-   446.58   500.37 lineto
-   442.75   503.59 lineto
-   439.39   506.37 lineto
-   433.70   511.02 lineto
-   429.00   514.82 lineto
-   425.00   518.03 lineto
-   421.51   520.82 lineto
-   417.01   524.40 lineto
-   413.15   527.46 lineto
-   409.77   530.12 lineto
-   406.77   532.48 lineto
-   403.23   535.27 lineto
+   467.79   410.38 lineto
+   470.42   415.03 lineto
+   472.50   418.83 lineto
+   474.18   422.04 lineto
+   475.58   424.82 lineto
+   478.58   431.46 lineto
+   480.46   436.49 lineto
+   481.65   440.54 lineto
+   482.37   443.92 lineto
+   482.88   448.58 lineto
+   482.83   452.38 lineto
+   482.43   455.59 lineto
+   481.81   458.37 lineto
+   480.17   463.02 lineto
+   478.28   466.82 lineto
+   476.32   470.04 lineto
+   474.38   472.82 lineto
+   471.55   476.40 lineto
+   468.90   479.46 lineto
+   464.10   484.49 lineto
+   459.91   488.53 lineto
+   456.24   491.92 lineto
+   450.98   496.57 lineto
+   446.55   500.37 lineto
+   442.72   503.59 lineto
+   439.37   506.37 lineto
+   433.68   511.02 lineto
+   428.98   514.82 lineto
+   424.98   518.03 lineto
+   421.49   520.82 lineto
+   416.98   524.40 lineto
+   413.13   527.46 lineto
+   409.75   530.12 lineto
+   406.75   532.48 lineto
+   403.20   535.27 lineto
    402.95   535.46 lineto
    402.75   535.62 lineto
    402.36   535.93 lineto
@@ -19763,7 +19763,7 @@ newpath
    383.12   551.01 lineto
    382.81   551.18 lineto
    382.14   551.35 lineto
-   371.63   551.51 lineto
+   371.64   551.51 lineto
    380.89   551.66 lineto
    381.93   551.82 lineto
    381.88   552.00 lineto
@@ -19792,7 +19792,7 @@ newpath
    373.09   558.50 lineto
    371.15   558.71 lineto
    363.00   558.86 lineto
-   367.98   559.01 lineto
+   367.99   559.01 lineto
    371.64   559.16 lineto
    372.19   559.31 lineto
    372.23   559.47 lineto
@@ -19832,7 +19832,7 @@ newpath
    364.56   565.70 lineto
    364.30   565.88 lineto
    364.00   566.06 lineto
-   363.18   566.21 lineto
+   363.19   566.21 lineto
    363.48   566.36 lineto
    363.49   566.52 lineto
    363.33   566.67 lineto
@@ -19892,7 +19892,7 @@ newpath
    348.99   577.96 lineto
    348.74   578.17 lineto
    348.53   578.33 lineto
-   348.21   578.48 lineto
+   348.22   578.48 lineto
    348.12   578.66 lineto
    347.92   578.81 lineto
    347.68   578.96 lineto
@@ -19922,7 +19922,7 @@ newpath
    342.03   583.45 lineto
    341.83   583.61 lineto
    341.63   583.77 lineto
-   341.42   583.92 lineto
+   341.43   583.92 lineto
    341.25   584.07 lineto
    341.01   584.25 lineto
    340.78   584.43 lineto
@@ -20144,7 +20144,7 @@ newpath
    255.88   655.11 lineto
    255.48   655.26 lineto
    255.28   655.42 lineto
-   255.10   655.58 lineto
+   255.09   655.58 lineto
    254.77   655.73 lineto
    254.91   655.89 lineto
    254.72   656.05 lineto
@@ -20156,7 +20156,7 @@ newpath
    253.42   656.99 lineto
    253.27   657.14 lineto
    253.33   657.29 lineto
-   253.19   657.45 lineto
+   253.18   657.45 lineto
    252.95   657.62 lineto
    252.56   657.77 lineto
    252.53   657.94 lineto
@@ -21579,52 +21579,52 @@ newpath
    362.51   356.38 lineto
    364.98   359.60 lineto
    367.12   362.38 lineto
-   370.68   367.03 lineto
+   370.67   367.03 lineto
    373.58   370.83 lineto
    376.05   374.05 lineto
    378.18   376.83 lineto
    383.27   383.47 lineto
    387.12   388.49 lineto
    390.22   392.54 lineto
-   392.83   395.93 lineto
-   396.40   400.58 lineto
-   399.32   404.38 lineto
-   401.79   407.59 lineto
-   403.93   410.38 lineto
-   407.51   415.03 lineto
-   410.44   418.83 lineto
-   412.93   422.04 lineto
-   415.08   424.82 lineto
-   420.22   431.46 lineto
-   424.14   436.49 lineto
-   427.30   440.54 lineto
-   429.96   443.92 lineto
-   433.63   448.58 lineto
-   436.65   452.38 lineto
-   439.21   455.59 lineto
-   441.45   458.37 lineto
-   445.23   463.02 lineto
-   448.35   466.82 lineto
-   451.02   470.04 lineto
-   453.36   472.82 lineto
-   456.41   476.40 lineto
-   459.05   479.46 lineto
-   463.49   484.49 lineto
-   467.17   488.53 lineto
-   470.32   491.92 lineto
-   473.57   496.57 lineto
-   414.66   500.37 lineto
-   397.73   503.59 lineto
-   388.01   506.37 lineto
-   376.29   511.02 lineto
-   368.97   514.82 lineto
-   363.77   518.03 lineto
-   359.81   520.82 lineto
-   355.34   524.40 lineto
-   352.04   527.46 lineto
-   349.62   530.12 lineto
-   347.90   532.48 lineto
-   346.58   535.27 lineto
+   392.82   395.93 lineto
+   396.39   400.58 lineto
+   399.31   404.38 lineto
+   401.78   407.59 lineto
+   403.92   410.38 lineto
+   407.50   415.03 lineto
+   410.43   418.83 lineto
+   412.91   422.04 lineto
+   415.06   424.82 lineto
+   420.20   431.46 lineto
+   424.10   436.49 lineto
+   427.25   440.54 lineto
+   429.91   443.92 lineto
+   433.56   448.58 lineto
+   436.57   452.38 lineto
+   439.12   455.59 lineto
+   441.35   458.37 lineto
+   445.09   463.02 lineto
+   448.19   466.82 lineto
+   450.83   470.04 lineto
+   453.14   472.82 lineto
+   456.16   476.40 lineto
+   458.76   479.46 lineto
+   463.12   484.49 lineto
+   466.71   488.53 lineto
+   469.79   491.92 lineto
+   472.93   496.57 lineto
+   414.55   500.37 lineto
+   397.67   503.59 lineto
+   387.96   506.37 lineto
+   376.25   511.02 lineto
+   368.94   514.82 lineto
+   363.74   518.03 lineto
+   359.78   520.82 lineto
+   355.31   524.40 lineto
+   352.01   527.46 lineto
+   349.60   530.12 lineto
+   347.87   532.48 lineto
+   346.55   535.27 lineto
    346.50   535.46 lineto
    346.46   535.62 lineto
    346.39   535.93 lineto
@@ -21662,7 +21662,7 @@ newpath
    218.11   548.30 lineto
    198.52   548.49 lineto
    205.34   548.66 lineto
-   221.35   548.83 lineto
+   221.36   548.83 lineto
    235.28   549.00 lineto
    246.61   549.18 lineto
    257.10   549.40 lineto
@@ -21703,7 +21703,7 @@ newpath
    336.76   558.29 lineto
    347.51   558.50 lineto
    368.70   558.71 lineto
-   393.02   558.86 lineto
+   393.03   558.86 lineto
    346.07   559.01 lineto
    252.67   559.16 lineto
    214.69   559.31 lineto
@@ -21774,7 +21774,7 @@ newpath
    290.17   572.60 lineto
    293.55   572.81 lineto
    290.81   572.96 lineto
-   225.36   573.12 lineto
+   225.37   573.12 lineto
    246.84   573.28 lineto
    265.51   573.45 lineto
    272.36   573.60 lineto
@@ -21783,13 +21783,13 @@ newpath
    283.20   574.29 lineto
    284.88   574.46 lineto
    287.89   574.79 lineto
-   289.44   574.95 lineto
+   289.45   574.95 lineto
    291.07   575.11 lineto
    292.79   575.27 lineto
    294.62   575.42 lineto
    296.57   575.58 lineto
    298.72   575.73 lineto
-   302.91   575.89 lineto
+   302.92   575.89 lineto
    287.07   576.04 lineto
    284.77   576.23 lineto
    263.44   576.40 lineto
@@ -22104,7 +22104,7 @@ newpath
    169.97   662.69 lineto
    183.77   662.86 lineto
    182.40   663.02 lineto
-   178.53   663.17 lineto
+   178.52   663.17 lineto
    176.00   663.32 lineto
    182.59   663.47 lineto
    174.04   663.63 lineto
@@ -22179,7 +22179,7 @@ newpath
    164.53   674.84 lineto
    163.49   675.04 lineto
    162.91   675.25 lineto
-   161.12   675.44 lineto
+   161.13   675.44 lineto
    164.62   675.61 lineto
    163.67   675.77 lineto
    164.68   675.95 lineto
@@ -27930,7 +27930,7 @@ newpath
    485.62   151.15 lineto
    485.58   151.30 lineto
    485.54   151.45 lineto
-   485.51   151.61 lineto
+   485.50   151.61 lineto
    485.47   151.77 lineto
    485.41   151.92 lineto
    485.42   152.07 lineto
@@ -28025,7 +28025,7 @@ newpath
    483.95   166.94 lineto
    483.94   167.11 lineto
    483.93   167.28 lineto
-   483.92   167.46 lineto
+   483.91   167.46 lineto
    483.91   167.62 lineto
    483.90   167.77 lineto
    483.88   167.96 lineto
@@ -28233,7 +28233,7 @@ newpath
    480.47   205.05 lineto
    480.80   205.35 lineto
    480.78   205.54 lineto
-   480.48   205.89 lineto
+   480.49   205.89 lineto
    480.33   206.06 lineto
    480.30   206.21 lineto
    480.28   206.47 lineto
@@ -29202,9 +29202,9 @@ newpath
    447.64   155.54 lineto
    451.28   155.69 lineto
    426.80   155.85 lineto
-   449.03   156.03 lineto
+   449.02   156.03 lineto
    408.79   156.18 lineto
-   413.67   156.33 lineto
+   413.66   156.33 lineto
    393.95   156.50 lineto
    430.53   156.68 lineto
    377.70   156.83 lineto
@@ -29239,7 +29239,7 @@ newpath
    383.53   161.58 lineto
    365.60   161.73 lineto
    407.98   161.93 lineto
-   384.61   162.09 lineto
+   384.60   162.09 lineto
    359.83   162.25 lineto
    376.59   162.41 lineto
    423.81   162.56 lineto
@@ -29251,7 +29251,7 @@ newpath
    405.54   163.53 lineto
    415.63   163.75 lineto
    433.07   163.92 lineto
-   395.70   164.10 lineto
+   395.69   164.10 lineto
    398.97   164.29 lineto
    392.06   164.45 lineto
    407.67   164.62 lineto
@@ -29266,7 +29266,7 @@ newpath
    409.78   166.24 lineto
    406.97   166.42 lineto
    391.72   166.59 lineto
-   371.78   166.75 lineto
+   371.77   166.75 lineto
    410.29   166.94 lineto
    416.53   167.11 lineto
    389.91   167.28 lineto
@@ -29323,7 +29323,7 @@ newpath
    385.59   176.05 lineto
    411.88   176.21 lineto
    411.30   176.40 lineto
-   409.64   176.58 lineto
+   409.63   176.58 lineto
    399.22   176.76 lineto
    375.66   176.92 lineto
    390.05   177.09 lineto
@@ -29493,7 +29493,7 @@ newpath
    344.99   208.61 lineto
    353.36   208.77 lineto
    364.24   208.95 lineto
-   349.36   209.18 lineto
+   349.37   209.18 lineto
    368.61   209.46 lineto
    364.73   209.62 lineto
    359.58   209.83 lineto
@@ -29514,7 +29514,7 @@ newpath
    356.89   213.12 lineto
    360.90   213.39 lineto
    355.77   213.61 lineto
-   364.38   213.83 lineto
+   364.39   213.83 lineto
    368.01   214.03 lineto
    352.11   214.21 lineto
    357.01   214.36 lineto
@@ -29593,7 +29593,7 @@ newpath
    327.11   242.58 lineto
    328.48   242.96 lineto
    327.97   243.77 lineto
-   323.71   244.15 lineto
+   323.72   244.15 lineto
    323.07   244.60 lineto
    329.26   245.05 lineto
    329.90   245.37 lineto
@@ -29655,7 +29655,7 @@ newpath
    272.65   357.08 lineto
    271.31   358.56 lineto
    271.04   358.91 lineto
-   271.62   373.32 lineto
+   271.61   373.32 lineto
    261.49   381.07 lineto
    250.75   388.08 lineto
    244.89   401.14 lineto
@@ -100193,7 +100193,7 @@ newpath
    478.39   133.17 lineto
    478.12   133.47 lineto
    477.87   133.77 lineto
-   477.64   134.06 lineto
+   477.65   134.06 lineto
    477.52   134.21 lineto
    477.40   134.36 lineto
    477.06   134.65 lineto
@@ -100321,7 +100321,7 @@ newpath
    456.27   157.31 lineto
    456.10   157.49 lineto
    456.04   157.64 lineto
-   456.04   157.79 lineto
+   456.03   157.79 lineto
    455.71   157.94 lineto
    455.70   158.12 lineto
    455.31   158.27 lineto
@@ -100650,7 +100650,7 @@ newpath
    425.10   220.97 lineto
    425.53   221.25 lineto
    424.57   221.41 lineto
-   425.19   221.69 lineto
+   425.20   221.69 lineto
    424.83   222.29 lineto
    425.79   222.71 lineto
    424.81   222.88 lineto
@@ -100702,7 +100702,7 @@ newpath
    417.29   242.96 lineto
    417.37   243.77 lineto
    418.08   244.15 lineto
-   418.17   244.60 lineto
+   418.18   244.60 lineto
    417.06   245.05 lineto
    416.91   245.37 lineto
    417.99   245.89 lineto

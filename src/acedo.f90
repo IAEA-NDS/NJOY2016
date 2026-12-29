@@ -82,11 +82,17 @@ contains
    !--find desired temperature on endf tape
    call repoz(nin)
    call tpidio(nin,0,0,scr,nb,nw)
-   temp=0
+   temp=-1.e10_kr
    do while (abs(temp-tempd).ge.tempd/100+1)
       call contio(nin,0,0,scr,nb,nw)
       if (math.lt.0)&
         call error('acedos','desired mat and temp not found.',' ')
+      ! only the material asked for: the first one of the tape was
+      ! taken with the label of matd (DLA, IAEA, 29 Dec 2026)
+      if (math.ne.matd) then
+         call tomend(nin,0,0,scr)
+         cycle
+      endif
       za=nint(scr(1))
       awr=scr(2)
       if (iverf.ge.5) call contio(nin,0,0,scr,nb,nw)
@@ -385,7 +391,9 @@ contains
        endif
    endif
    if (suff.ge.zero.and.ht(1:1).ne.'t') then
-      iza=nint(zaid)
+      ! the suffix is not rounded into the za (4009.70 -> 4010)
+      ! (DLA, IAEA, 29 Dec 2026)
+      iza=int(zaid+0.001)
       zaid=iza+suff
       if (mcnpx.gt.0) then
           write(hz,'(f10.3,a3)') zaid,ht
@@ -398,8 +406,10 @@ contains
    if (len_trim(hk).eq.0) then
       hk=hko
    endif
-   if (nxtra.ne.0) then
-      do i=1,nxtra
+   ! nxtra=0: the old list is kept (it was the opposite)
+   ! (DLA, IAEA, 29 Dec 2026)
+   if (nxtra.eq.0) then
+      do i=1,16
          izn(i)=izo(i)
          awn(i)=awo(i)
       enddo

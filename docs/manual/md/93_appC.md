@@ -273,7 +273,9 @@ This appendix reproduces the input instructions written as comments at the begin
        card 2 is read as one line: the values after matd are
        optional also without a closing slash
  card 3
-   temp    temperatures in Kelvin (including zero)
+   temp    temperatures in Kelvin (including zero): those of the
+           pendf tape, in its order, all or some of them (within
+           1 K + t/10000); the others are not copied to nout
  card 4
    sigz    sigma zero values (including infinity)
        cards 2, 3, 4 must be input for each material desired
@@ -583,14 +585,13 @@ This appendix reproduces the input instructions written as comments at the begin
     ngout2  unit for output gout tape (default=0)
  card2
     matb    material to be processed
-             if ngout=0, matb<0 is an option to automatically
-              process all the mats on the endf input tape.
-             otherwise, matb<0 is a flag to add mts to and/or
-              replace individual mts on gout1.
+             matb<0 is a flag to add mts to and/or
+              replace individual mts on gout1 (with ngout1=0 it
+              was to process all the mats: not available).
     ign     neutron group structure option
     igg     gamma group structure option
     iwt     weight function option
-    lord    legendre order
+    lord    legendre order (0 to 18)
     ntemp   number of temperatures (default=1)
     nsigz   number of sigma zeroes (default=1)
     iprint  long print option (0/1=minimum/maximum)
@@ -1662,7 +1663,7 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
                4   photo-atomic data
                5   photo-nuclear data
                7   read type 1 ace files to print or edit
-               8   read type 2 ace files to print or edit
+               8   not available (type 2 ace files: use type 1)
                 set iopt negative for mcnpx format
     iprint   print control (0 min, 1 max, default=1)
     itype    ace output type (1 or 2, default=1)
@@ -1778,12 +1779,11 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
    --- print or edit existing files (iopt=7-8) ---
 
     No additional input cards are required.  Mount the old
-    ace tape on "npend".  The code can modify zaid, hk,
-    the (iz,aw) list, and the type of the file.  Use suff<0
+    ace tape on "npend".  The code can modify zaid, hk and
+    the (iz,aw) list; the file is written as type 1.  Use suff<0
     to leave the old zaid unchanged.  Use just "/" on
     card 3 to leave the comment field hk unchanged.  Use
-    nxtra=0 to leave the old iz,aw list unchanged.  The
-    code can modify zaid, hk, and type of file.
+    nxtra=0 to leave the old iz,aw list unchanged.
 
     Exhaustive consistency checks are automatically made on
     the input file.  If ngend.ne.0, a set of standard ACE plots
@@ -2712,10 +2712,12 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
            matd=0 terminates purr
    ntemp   no. of temperatures (default=1)
    nsigz   no of sigma zeros (default=1)
-   nbin    no. of probability bins (15 or more)
-   nladr   no. of resonance ladders
+   nbin    no. of probability bins (15 or more, no default)
+   nladr   no. of resonance ladders (no default)
    iprint  print option (0=min, 1=max, def=1)
-   nunx    no. of energy points desired (def=0=all)
+   nunx    no. of energy points desired (def=0=all, recommended).
+           nunx > 1: nunx energies spread evenly in the grid of
+           the evaluation, with the first and the last one
    smin    minimum total cross section of the sampled points
            (default 0 = none): the sampled total is not allowed
            below smin, the difference is added to the elastic;
@@ -2728,9 +2730,17 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
                      if larger
            when more than 0.1% of the samples are floored, the
            first probability bin is reserved for them.
-       card 2 is read as one line: the values after matd are
-       optional also without a closing slash (DLA, IAEA,
-       10 Dec 2026)
+   iband   limits of the probability bins (default 0)
+           0: as LANL, equal probability in the middle, narrower
+              bins at both ends;
+           1: equal steps of the half sum of the probability and
+              of ln(total): more bins where the total changes
+              fast; same number of bins and size of the tables,
+              smaller error of the shielded cross sections
+              (DLA, IAEA, 28 Dec 2026)
+       card 2 is read as one line: ntemp, nsigz and the values
+       after nladr are optional also without a closing slash
+       (DLA, IAEA, 10 Dec 2026)
  protection against inconsistent evaluations (no input; DLA, IAEA,
  14 Oct 2026): capture/fission samples made negative by a negative
  file-3 background (lssf=0) are raised to 1e-6 b (as the LANL
@@ -2747,7 +2757,10 @@ d                nelas, nfis, and ng at temp(2), and so on.           -
  than 5% (total, capture, fission).
  card 3
    temp    temperatures in kelvin (including zero; 0 K is
-           computed with 1e-6 K, DLA, IAEA, 10 Dec 2026)
+           computed with 1e-6 K, DLA, IAEA, 10 Dec 2026).
+           Temperatures of the pendf tape, in its order, all or
+           some of them (within 1 K + t/10000); the others are
+           not copied to the output tape
  card 4
    sigz    sigma zero values (including infinity; 0 b is
            computed with 1e-3 b, DLA, IAEA, 10 Dec 2026)

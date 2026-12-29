@@ -11120,6 +11120,7 @@ contains
    ! internals
    integer::nb,nw,mf,mt,lvt,ltt,lnu,ldg,nk,ik,ne,ie,lf,law,lo
    integer::l1,l2,n2,nmu,imu,ipart
+   integer::nr5,j5,lw5,nb5(20),il5(20)
    real(kr)::c2,e,el,qi
    real(kr),dimension(:),allocatable::a
    integer,parameter::nwa=200000
@@ -11189,10 +11190,29 @@ contains
             if (lf.eq.1) then
                call tab2io(ntape,0,0,a,nb,nw)
                ne=nint(a(6))
+               nr5=min(nint(a(5)),20)
+               do j5=1,nr5
+                  nb5(j5)=nint(a(5+2*j5))
+                  il5(j5)=nint(a(6+2*j5))
+               enddo
                el=-1
                do ie=1,ne
                   call tab1x(ntape,a,mt,.false.,e,l1,l2,n2)
                   if (e.eq.el) call addce(eshade(e),mt)
+                  ! histogram between incident energies: the spectrum
+                  ! steps at the end of the interval (DLA, IAEA, 29 Dec 2026)
+                  lw5=2
+                  do j5=1,nr5
+                     if (nb5(j5).ge.ie) then
+                        lw5=il5(j5)
+                        exit
+                     endif
+                  enddo
+                  if (lw5.eq.1.and.ie.gt.1) then
+                     call addce(eshade(e),mt)
+                     call adddk(eshade(e))
+                     call adddk(e)
+                  endif
                   call addce(e,mt)
                   el=e
                enddo
@@ -18010,6 +18030,7 @@ contains
    integer::nb,nw,mfd,l,iz,lf,iend,j,il
    integer::jstart,jend,istart,ilo,ihi,nnt,ne,nne,inn,nbt
    real(kr)::z,awr,elo,ehi,flo,fhi,glo,ghi,hlo,hhi,sen
+   real(kr)::al,bl,ah,bh,w,ul,uh,vl,vh,ax,dx,esq
    real(kr),parameter::small=1.e-10_kr
    real(kr),parameter::up=1.000001e0_kr
    real(kr),parameter::zero=0
@@ -18042,8 +18063,12 @@ contains
    ne=nint(a(l+5))
    nnt=l+6
    nbt=nint(a(nnt))
+   ! the law of the file is used, as groupr and acer; it was replaced by
+   ! 2 (Ni-61, Ni-62, Ni-64, histogram: photon energy 10 percent above
+   ! or 6 percent below E+Q between the table energies)
+   ! (DLA, IAEA, 29 Dec 2026)
    inn=nint(a(nnt+1))
-   inn=2
+   if (inn.ne.1) inn=2
    istart=l+nw
    l=istart
    call tab1io(nin,0,0,a(l),nb,nw)
@@ -18123,7 +18148,7 @@ contains
       nnt=nnt+2
       nbt=nint(a(nnt))
       inn=nint(a(nnt+1))
-      inn=2
+      if (inn.ne.1) inn=2
    endif
    if (elo.eq.ehi) then
        elo=sigfig(elo,7,-1)
@@ -18139,6 +18164,43 @@ contains
      esqd=0
    endif
    ebar=sen
+   ! unit base between the two tables, as groupr and the Monte Carlo
+   ! codes: means of the reduced energy u=(E'-a)/(b-a) and of u**2 of
+   ! each table, range of E' interpolated to e.  A table narrower than
+   ! 1e-3 of the next one (threshold placeholder) takes the shape of
+   ! the next one.  The straight line between the mean energies was
+   ! used (DLA, IAEA, 29 Dec 2026)
+   if (inn.ne.1.and.ehi.gt.elo) then
+      il=istart+6+2*nint(a(istart+4))
+      al=a(il)
+      bl=a(il+2*nint(a(istart+5))-2)
+      il=jstart+6+2*nint(a(jstart+4))
+      ah=a(il)
+      bh=a(il+2*nint(a(jstart+5))-2)
+      if (bh.gt.ah.and.flo.gt.zero.and.fhi.gt.zero) then
+         w=(e-elo)/(ehi-elo)
+         uh=(fhi-ah)/(bh-ah)
+         ul=uh
+         if (bl-al.ge.1.e-3_kr*(bh-ah)) ul=(flo-al)/(bl-al)
+         ax=(1-w)*al+w*ah
+         dx=(1-w)*bl+w*bh-ax
+         if (ul.ge.zero.and.ul.le.1.and.uh.ge.zero.and.uh.le.1) then
+            ebar=ax+dx*((1-w)*ul+w*uh)
+            if ((mtd.eq.102.or.mtd.eq.3).and.esqb.gt.zero) then
+               vh=(2*tm*ghi-2*ah*fhi+ah*ah)/(bh-ah)**2
+               vl=vh
+               if (bl-al.ge.1.e-3_kr*(bh-ah))&
+                 vl=(2*tm*glo-2*al*flo+al*al)/(bl-al)**2
+               esq=(ax*ax+2*ax*dx*((1-w)*ul+w*uh)&
+                 +dx*dx*((1-w)*vl+w*vh))/(2*tm)
+               if (esq.gt.zero) then
+                  esqd=esqd*esq/esqb
+                  esqb=esq
+               endif
+            endif
+         endif
+      endif
+   endif
    return
 
    !--return zero below threshold.

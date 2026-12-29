@@ -352,7 +352,9 @@ contains
        endif
    endif
    if (suff.ge.zero.and.ht(1:1).ne.'t') then
-      iza=nint(zaid)
+      ! the suffix is not rounded into the za (4009.70 -> 4010)
+      ! (DLA, IAEA, 29 Dec 2026)
+      iza=int(zaid+0.001)
       zaid=iza+suff
       if (mcnpx.gt.0) then
           write(hz,'(f10.3,a3)') zaid,ht
@@ -365,8 +367,10 @@ contains
    if (len_trim(hk).eq.0) then
       hk=hko
    endif
-   if (nxtra.ne.0) then
-      do i=1,nxtra
+   ! nxtra=0: the old list is kept (it was the opposite)
+   ! (DLA, IAEA, 29 Dec 2026)
+   if (nxtra.eq.0) then
+      do i=1,16
          izn(i)=izo(i)
          awn(i)=awo(i)
       enddo
@@ -767,13 +771,14 @@ contains
    else
       rholt=rhol(1)*rhol(2)*rhol(3)
       elav=(enl(1)+enl(2)+enl(3))/3
-      wtl(1)=1/rhol(1)
-      wtl(2)=wtl(1)/rhol(2)
-      wtl(3)=wtl(2)/rhol(3)
-      denom=wtl(3)-1
-      wtl(3)=(wtl(3)-wtl(2))/denom
-      wtl(2)=(wtl(2)-wtl(1))/denom
-      wtl(1)=(wtl(1)-1)/denom
+      ! shares of the subshells above the l1 edge from the jumps:
+      ! 1, 2, 3 = l1 (highest edge), l2, l3; the formulas used took them
+      ! in the reverse order (Au: 0.05, 0.14, 0.81; cross sections of the
+      ! subshells 0.18, 0.33, 0.50) (DLA, IAEA, 29 Dec 2026)
+      denom=1-rholt
+      wtl(1)=(1-rhol(1))/denom
+      wtl(2)=rhol(1)*(1-rhol(2))/denom
+      wtl(3)=rhol(1)*rhol(2)*(1-rhol(3))/denom
 
       !--compute the average yield and energy for l fluorescence
       sum1=0

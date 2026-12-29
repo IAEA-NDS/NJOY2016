@@ -25,7 +25,17 @@ without a reaction to broaden; sign of a forced limit (NJOY2016 issues); message
 data already broadened. Sixth part of the same version: BROADR: input tapes of UNRESR or PURR, materials not on the tape and final
 temperatures below the starting one stop with an error message; resolved-unresolved overlap; LRP = 2; MT4 without levels;
 thinning only with the limit near the top energy; first point above the limit at the end of a page; small reactions in the
-convergence test (NJOY2016 issues).
+convergence test (NJOY2016 issues). Seventh part of the same version: BROADR: depth of the bisection stack; RECONR and PURR:
+partial cross sections of the unresolved range that are not positive with LSSF = 0 (NJOY2016 issues). Eighth part of the
+same version: RECONR, PURR and UNRESR: total of the unresolved range as the sum of its reactions, competitive widths
+below the inelastic threshold; PURR and UNRESR: temperatures of the input, several materials, reduced energy grid,
+directory; PURR: total of each band of the probability tables, chi-squared widths, wings of the
+resonances (NJOY2016 issues), option iband. Ninth part of the same version: ACER: phase-space law 66, total photon
+production, discrete photon lines, L-shell fluorescence of the photo-atomic files, probability tables as factors, reactions with several subsections of the
+emitted particle; GROUPR: interpolation law after a change of region, relativistic 1/v; HEATR: photon spectra of
+File 15 between incident energies (NJOY2016 issues). Tenth part of the same version: ACER: energy grid of incident charged
+particles, neutrons per fission, equal light products, check run; GROUPR: spectra of File 6 near thresholds, end of the data, recoil matrices,
+flux read from tape (NJOY2016 issues).
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -509,8 +519,85 @@ convergence test (NJOY2016 issues).
     20 % at 166 eV, Sm-144 capture 14 % at 7.3 keV, U-238 fission 5.9 % at 18 keV, on values of 1e-6 to 1e-5 b). The cut
     is now 1e-10. 138 of the 192 neutron tapes of FENDL-3.2d are identical; 54 get nodes (0.18 % of all the points),
     with identical values at the common nodes; same time.
+  - broadr, bisection stack: an interval is accepted without a convergence test when the stack of the adaptive grid
+    is full; with 12 levels the start of a wide panel that begins right after a step of the evaluation or a narrow
+    resonance was not refined (FENDL-3.2d at 293.6 K: total of Cl-37 2.2 % low in the first 49 eV above its step at
+    1.2 MeV, elastic of Ca-46 0.9 % low just above its step at 1 keV). The stack has now 14 levels: 8 of the 192 neutron
+    tapes of FENDL-3.2d get nodes (305 in all), with identical values at the common nodes. Test 20: tape23 updated.
+  - reconr and purr, unresolved range with LSSF = 0 (File 3 is a background added to the File 2 average): a partial
+    (elastic, fission, capture) whose sum is not positive is raised to 1e-8 b in both modules, with a message, and the
+    total by the same amount. Before, reconr wrote the negative value in MF3 and halved without end every panel with a
+    negative midpoint (12.8 million points in a test file), and purr normalized its tables to the negative value (every
+    bin of that reaction negative). In purr the total background raised to the sum of the partial ones is now also used
+    in the dilute total. Latent: no file of FENDL-3.2d, ENDF/B-VIII.1, JEFF-4.0 or JENDL-5 has such a partial; no
+    reference tape changes. LSSF = 1 is not touched.
+  - reconr (MF2/MT152), purr and unresr, total of the unresolved range: it was MF3/MT1 of the evaluation, and the competitive
+    reactions its difference with elastic, fission and capture. An evaluated MT1 is not always the sum of its reactions;
+    the difference was then taken as a reaction that does not exist (infinitely-dilute total of the purr tables off by up
+    to 87 % in JEFF-4.0 Cs-134 and 7.5 % in ENDF/B-VIII.1 Na-22). Every other reaction of File 3 is now added with its own
+    interpolation law. MF3 of the pendf tape does not change. Where MT1 is the sum of its reactions only its rounding
+    changes. FENDL-3.2d: 18 of the 67 files with LSSF = 1 change by more than 0.01 % (shielded total up to 1.4 %, Gd-157).
+    purr and unresr print a message when the evaluated MT1 is not the sum of its reactions, and (LSSF = 0) when the total
+    differs from MF3/MT1 of the pendf tape.
+  - reconr, purr and unresr, energy-dependent unresolved parameters: a competitive width that opens from zero is now zero up to
+    the threshold of the first inelastic level and linear from there to the first value of the table. Before, reconr
+    interpolated from the previous energy of the table and purr and unresr had no competition in that interval. With LSSF = 0
+    the capture in MF3 changes (ENDF/B-VIII.1 Eu-156 up to 13 % below the threshold); no MF3 section of FENDL-3.2d changes.
+  - purr and unresr: the temperatures of card 3 are searched on the pendf tape, as groupr does (the materials were taken one
+    after the other and labelled with the requested temperatures); the run stops when one is not there. The number of
+    cards of MF2/MT152 and MT153 in the directory is right.
+  - purr: several materials in one run (it stopped at the second one); nunx > 0 gives nunx energies over the whole range (the
+    tables ended below its top).
+  - purr, probability tables: the total of a band is now the sum of its elastic, fission and capture plus the competitive
+    reactions, the same in all the bands; so are the shielded values of MF2/MT152. Every column, the total too, was scaled
+    with its own factor to its exact average, and the sum was lost (0.5 % of the bands off by more than 1 %, up to 15 % in
+    ENDF/B-VIII.1 Na-22). The elastic is scaled only above the potential scattering. The averages stay exact.
+  - purr: the resonance widths are drawn from the continuous chi-squared distribution (20 fixed values were used; the sampled
+    elastic was 1 to 2 % low at the bottom of the unresolved range). The probability tables of every material change; the
+    infinitely-dilute values do not.
+  - purr: the mean contribution of the resonances outside their sampling window is added to every sample (the window left out
+    0.5 % of the area; the shielded capture was low, up to 10 % in Nb-94 at 10 b and the lowest energies, 0.7 % in Mo-95).
+  - purr: a sample at the edge of the asymptotic zone is no longer skipped; the type of heating is that of each temperature.
+  - purr, new input iband (card 2, ninth value, default 0 = unchanged): 1 places the limits of the probability bands at equal
+    steps of the half sum of the probability and of ln(total). With 20 bands the error of the shielded capture of the tables
+    at 10 b falls from 0.57 to 0.14 % (163 files), that of the fission from 0.33 to 0.07 %. Not tested in transport calculations yet:
+    the default is kept for library production.
+  - purr: several unresolved ranges in one material: radius options of each range, consecutive ranges, error for a gap or for
+    different LSSF; storage checked before it is used (20000 words, 300 energies); nbin and nladr are required.
+  - purr and unresr: the table of an energy-dependent radius of a resolved range is skipped.
+  - Tests 02, 10, 19, 21, 31, 35 to 42, 47, 63, 79, 83, 87 and 90: reference tapes updated.
   - Tests 08, 13, 15, 16, 17, 20, 31, 37, 42, 82 and 89: reference tapes updated (25 tapes): nodes added by the new
     cut of the convergence test of BROADR.
+  - acer, File 6 LAW=6 written as law 66: always in the centre of mass, whatever LCT (products and tabulated yields followed LCT:
+    in the H-2 files, with LCT = 1, the mean laboratory energy of the products was 35 to 43 % low), and with the mass ratio Ap of
+    the emitted particle (it was right for neutrons only: He-3(p,2p) deuterons up to 28 % and Li-6(n,np) alphas up to 57 %
+    high). Two-step reactions are still written as law 67 in the laboratory.
+  - acer, incident-type particle given in several subsections of File 6 (p + Li-7 MT5): the yield uses the energies of all of them,
+    and the angular table the distributions of each one in its range of energies (that of the first one was used for all).
+  - acer: total photon production with MT3 of the pendf tape for photons lumped in MT3 (Mo-92 0.54 %); discrete photon lines
+    given in any order or very close to each other keep their intensity (JENDL-5 O-17 and C-13, JEFF-4.0 Hf-177, Hf-178, Co-59);
+    spectra above the available energy cut by interpolation in the check run.
+  - acer, photo-atomic files: fractions of the L1, L2 and L3 subshells in the fluorescence (yields were 8 to 13 % high).
+  - acer, probability tables: always written as self-shielding factors (IFF = 1), for LSSF = 0 as for LSSF = 1. The averages between
+    the energies of the tables are now the cross sections of the file (capture up to 1.2 % off in Cd-106 before).
+  - groupr: interpolation law of File 5 and File 15 tables after a change of region (capture photons of Cu-63 and Cu-65);
+    the inverse velocity (MT259) is relativistic (4.5 % at 55 MeV).
+  - heatr, photon spectra of File 15: histogram law respected and unit base between the tables, as groupr and the transport codes.
+    The heating changes only between the energies of the tables (FENDL-3.2d Cd-106 -22 % at 3.6 MeV, Co-59 -10 % at 7 MeV; below 1 %
+    in the integral from 1 to 20 MeV).
+  - Tests 02, 07, 08, 10, 13, 19, 30, 35 to 38, 48, 51, 59 and 63: reference tapes updated.
+  - groupr, spectra of File 6 given in the centre of mass: tables are added near the thresholds, where the interpolation between the
+    converted tables is not accurate in the laboratory. The mean energy of the neutrons in the first interval was up to 20 % low
+    in Sm-147 and Ti-46 inelastic scattering, 45 % high in C-13 and 59 % low in H-2 (n,2n); now within 2 %.
+  - groupr: the group that contains the last energy of an evaluation is no longer zero, and every material of a tape uses its own last
+    energy; no point of a flux tape (iwt=0) is skipped; recoil matrices above P0 from File 4 use the cosine of the recoil;
+    messages or error stops for input options that did not work.
+  - acer, incident charged particles: every energy of the pendf tape is kept, with a message when the elastic data end below the other
+    reactions (the ACE file ends there).
+  - acer: polynomials and other interpolation laws of the neutrons per fission; two neutrons for MT30; two equal light products of a
+    reaction of File 4 (Be-7 (n,a)); the check run checks the tabulated angular distributions; dosimetry and thermal files take the
+    material asked for.
+  - Tests 47, 50 and 54: reference tapes updated.
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:

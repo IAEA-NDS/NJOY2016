@@ -133,7 +133,7 @@ contains
    !               4   photo-atomic data
    !               5   photo-nuclear data
    !               7   read type 1 ace files to print or edit
-   !               8   read type 2 ace files to print or edit
+   !               8   not available (type 2 ace files: use type 1)
    !                set iopt negative for mcnpx format
    !    iprint   print control (0 min, 1 max, default=1)
    !    itype    ace output type (1 or 2, default=1)
@@ -249,12 +249,11 @@ contains
    !   --- print or edit existing files (iopt=7-8) ---
    !
    !    No additional input cards are required.  Mount the old
-   !    ace tape on "npend".  The code can modify zaid, hk,
-   !    the (iz,aw) list, and the type of the file.  Use suff<0
+   !    ace tape on "npend".  The code can modify zaid, hk and
+   !    the (iz,aw) list; the file is written as type 1.  Use suff<0
    !    to leave the old zaid unchanged.  Use just "/" on
    !    card 3 to leave the comment field hk unchanged.  Use
-   !    nxtra=0 to leave the old iz,aw list unchanged.  The
-   !    code can modify zaid, hk, and type of file.
+   !    nxtra=0 to leave the old iz,aw list unchanged.
    !
    !    Exhaustive consistency checks are automatically made on
    !    the input file.  If ngend.ne.0, a set of standard ACE plots
@@ -329,6 +328,8 @@ contains
       izn(i)=0
       awn(i)=0
    enddo
+   if (nxtra.gt.16) call error('acer','nxtra: at most 16 iz,aw pairs',&
+     ' ')
    if (nxtra.gt.0) then
       read(nsysi,*) (izn(i),awn(i),i=1,nxtra)
    endif
@@ -544,6 +545,14 @@ contains
 
    !--print or edit ace files
    else if (iopt.ge.7.and.iopt.le.8) then
+      ! type 2 files cannot be read back, and the file is written with
+      ! the type it had (DLA, IAEA, 29 Dec 2026)
+      if (iopt.eq.8) call error('acer',&
+        'iopt=8: type 2 ace files cannot be read',&
+        'use the type 1 file (iopt=7)')
+      if (itype.ne.iopt-6) call mess('acer',&
+        'the type of an ace file cannot be changed with iopt=7',&
+        'type 1 file written')
       itype=iopt-6
 
       ! read zaid to figure out file type
@@ -569,6 +578,11 @@ contains
          endif
       else
          read(hz,'(f10.0,a3)') zaid,ht
+         ! two letters: the class of the data as in the other format
+         ! ('nc ', 'dc ' ... -> c; 'nt ' -> t; 'ny ' -> y; 'pu ' -> u;
+         ! 'pp ' -> p); nothing was done for 'nc ' (DLA, IAEA,
+         ! 29 Dec 2026)
+         if (ht(2:2).ne.' ') ht(1:1)=ht(2:2)
       endif
 
       !--call the appropriate fix routine for this file type
@@ -591,6 +605,8 @@ contains
       else if (ht(1:1).eq.'y') then
          call dosfix(itype,npend,nace,ndir,iprint,ngend,mcnpx,&
            suff,nxtra,hk,izn,awn)
+      else
+         call error('acer','unknown class of ace file',ht)
       endif
    endif
 

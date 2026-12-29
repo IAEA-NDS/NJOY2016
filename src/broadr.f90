@@ -1705,7 +1705,12 @@ contains
    ! protected energies (bprset) (DLA, IAEA, 27 Dec 2026)
    logical::lpr,lpt,lpend
    real(kr)::ep,etn,dxn
-   integer,parameter::nstack=12
+   ! depth of the bisection stack: an interval is accepted without a
+   ! convergence test when the stack is full.  It was 12 (a panel
+   ! halved ten times at most at its lower end): not enough at the
+   ! start of a wide panel that begins right after a step of the
+   ! evaluation or a narrow resonance (DLA, IAEA, 27 Dec 2026)
+   integer,parameter::nstack=14
    integer::ks(nstack),js(nstack)
    logical::lps(nstack)
    real(kr)::es(nstack),ss(ntt,nstack)

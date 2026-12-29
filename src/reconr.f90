@@ -15,6 +15,9 @@ module reconm
    ! modified (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com)
    integer::lis,lis0,nfor,lrel,nver,nsub
    integer::lfw,mata,itype,lrp,lfi,lssf,lrx
+   ! threshold of the inelastic scattering, for the competitive widths
+   ! of the unresolved range (DLA, IAEA, 28 Dec 2026)
+   real(kr)::ethinl
    integer,parameter::nmtmax=10
    integer::mtr3,mtr4,mtr18,mtr(nmtmax),mtrt(nmtmax),nmtr
    integer::mt103,mt104,mt105,mt106,mt107
@@ -1761,10 +1764,14 @@ contains
    integer::nin,intunr
    !internals
    real(kr)::sigu(4)
-   integer::nb,nw,l,i,j,k,ix,idis,mode,mt1
-   real(kr)::e,enext,abn,bkg
+   integer::nw,l,i,j,k,ix,mode,nlow
+   real(kr)::e,abn,tbkg
+   real(kr),dimension(:),allocatable::eb
+   real(kr),dimension(:,:),allocatable::bkg
+   character(60)::strng
    real(kr),dimension(:),allocatable::scr
    real(kr),parameter::big=1.e10_kr
+   real(kr),parameter::slow=1.e-8_kr
    real(kr),parameter::zero=0
 
    !--reserve space for unresolved table
@@ -1785,6 +1792,13 @@ contains
    sunr(11)=1+6*nunr
    sunr(12)=nunr
    sunr(13)=big
+
+   !--threshold of the inelastic scattering for the competitive widths;
+   !--the tape is left at the start of file 3 (DLA, IAEA, 28 Dec 2026)
+   allocate(scr(npage+50))
+   ethinl=thrinl(mata,nin,scr)
+   call findf(mata,3,0,nin)
+   deallocate(scr)
 
    !--compute and store unresolved part of cross sections
    e=0
@@ -1814,46 +1828,77 @@ contains
       sunr(l+5)=sunr(l+1)
       l=l+6
    enddo
+   !--competitive width above zero below the inelastic threshold: used
+   !--as given (DLA, IAEA, 28 Dec 2026)
+   if (egxlow.gt.zero) then
+      write(strng,'(''from e='',1p,e11.4,'' (threshold'',e11.4,&
+        &''): used as given'')') egxlow,ethinl
+      call mess('genunr',&
+        'competitive width > 0 below the inelastic threshold',strng)
+   endif
    if (lssf.ne.0) return
 
    !--add on unresolved background from mf3 on endf tape
    !--any mf3 background in a range of resolved-unresolved
    !--overlap is omitted.
+   ! the background of the total is the sum of the reactions of file 3,
+   ! as in mf3/mt1 of the pendf tape.  It was mt1 of the evaluation, not
+   ! always that sum (ENDF/B-VIII.1 Na-22: total of this table 7.5 %
+   ! below mt1 of the tape at 20 keV) (DLA, IAEA, 28 Dec 2026)
    allocate(scr(npage+50))
-   mt1=0
-   call findf(mata,3,0,nin)
-   mfh=3
-   do while (mfh.ne.0)
-      call contio(nin,0,0,scr,nb,nw)
-      if (mfh.ne.0) then
-         if (mt1.eq.0) mt1=mth
-         ix=0
-         if (mth.eq.1) ix=1
-         if (mth.eq.2) ix=2
-         if (mth.eq.18) ix=3
-         if (mth.eq.102) ix=4
-         if (ix.ne.0) then
-            e=0
-            call gety1(e,enext,idis,bkg,nin,scr)
-            l=14
-            do i=1,nunr
-               e=sunr(l)
-               if (e.ge.zero) then
-                  call gety1(e,enext,idis,bkg,nin,scr)
-                  sunr(l+ix)=sunr(l+ix)+bkg
-                  sunr(l+ix)=sigfig(sunr(l+ix),7,0)
-                  if (ix.eq.1) then
-                     sunr(l+5)=sunr(l+5)+bkg
-                     sunr(l+5)=sigfig(sunr(l+5),7,0)
-                  endif
-               endif
-               l=l+6
-            enddo
-         endif
-         call tosend(nin,0,0,scr)
-      endif
+   allocate(eb(nunr))
+   allocate(bkg(5,nunr))
+   l=14
+   do i=1,nunr
+      eb(i)=abs(sunr(l))
+      l=l+6
    enddo
-   call findf(mata,3,mt1,nin)
+   call sumbkg(mata,nin,nunr,eb,bkg,scr)
+   l=14
+   do i=1,nunr
+      if (sunr(l).ge.zero) then
+         tbkg=bkg(1,i)+bkg(2,i)+bkg(3,i)+bkg(4,i)
+         sunr(l+1)=sigfig(sunr(l+1)+tbkg,7,0)
+         do ix=2,4
+            sunr(l+ix)=sigfig(sunr(l+ix)+bkg(ix,i),7,0)
+         enddo
+         sunr(l+5)=sigfig(sunr(l+5)+tbkg,7,0)
+      endif
+      l=l+6
+   enddo
+   deallocate(eb)
+   deallocate(bkg)
+   !--lssf=0: an elastic, fission or capture value of the table that
+   !--is not positive (file 2 average plus a negative file 3
+   !--background) is raised to the lower limit of the tape (the one
+   !--of the elastic in emerge), and the total with it.  It stayed
+   !--negative on the tape, and resxs refined the grid without end
+   !--over the negative region (its convergence test cannot be met
+   !--with a negative value).  purr uses the same limit
+   !--(DLA, IAEA, 28 Dec 2026)
+   nlow=0
+   l=14
+   do i=1,nunr
+      if (sunr(l).ge.zero) then
+         do ix=2,4
+            if (sunr(l+ix).lt.zero.or.&
+              (sunr(l+ix).eq.zero.and.ix.ne.3)) then
+               sunr(l+1)=sigfig(sunr(l+1)+(slow-sunr(l+ix)),7,0)
+               sunr(l+5)=sigfig(sunr(l+5)+(slow-sunr(l+ix)),7,0)
+               sunr(l+ix)=slow
+               nlow=nlow+1
+            endif
+         enddo
+      endif
+      l=l+6
+   enddo
+   if (nlow.gt.0) then
+      write(strng,'(''unresolved range, lssf=0:'',i5,&
+        &'' values not positive'')') nlow
+      call mess('genunr',strng,&
+        '(file 2 + file 3 background) raised to 1e-8 b')
+   endif
+   call findf(mata,3,0,nin)
    deallocate(scr)
    return
    end subroutine genunr
@@ -4731,7 +4776,10 @@ contains
          ! the table, as purr and unresr (DLA, IAEA, 26 Dec 2026)
          intp=int
          call terp1(res(i1),res(i1+1),res(i2),res(i2+1),e,dx,intp)
-         call terp1(res(i1),res(i1+2),res(i2),res(i2+2),e,gxx,intp)
+         ! a competitive width that opens from zero: threshold rule
+         ! (DLA, IAEA, 28 Dec 2026)
+         call terpgx(res(i1),res(i1+2),res(i2),res(i2+2),e,gxx,intp,&
+           ethinl)
          call terp1(res(i1),res(i1+3),res(i2),res(i2+3),e,gnox,intp)
          call terp1(res(i1),res(i1+4),res(i2),res(i2+4),e,ggx,intp)
          call terp1(res(i1),res(i1+5),res(i2),res(i2+5),e,gfx,intp)
