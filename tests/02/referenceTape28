@@ -6,7 +6,7 @@ processed by the njoy nuclear data processing system              1050 1451    4
 see original endf/b-iv tape for details of evaluation             1050 1451    5
                                 1        451         25          01050 1451    6
                                 2        151          4          01050 1451    7
-                                2        152         27          01050 1451    8
+                                2        152        142          01050 1451    8
                                 3          1        979          01050 1451    9
                                 3          2        979          01050 1451   10
                                 3          4        107          01050 1451   11
@@ -5007,7 +5007,7 @@ processed by the njoy nuclear data processing system              1050 1451    4
 see original endf/b-iv tape for details of evaluation             1050 1451    5
                                 1        451         25          01050 1451    6
                                 2        151          4          01050 1451    7
-                                2        152         27          01050 1451    8
+                                2        152        142          01050 1451    8
                                 3          1        868          01050 1451    9
                                 3          2        868          01050 1451   10
                                 3          4        107          01050 1451   11
@@ -9564,7 +9564,7 @@ processed by the njoy nuclear data processing system              1050 1451    4
 see original endf/b-iv tape for details of evaluation             1050 1451    5
                                 1        451         25          01050 1451    6
                                 2        151          4          01050 1451    7
-                                2        152         27          01050 1451    8
+                                2        152        142          01050 1451    8
                                 3          1        810          01050 1451    9
                                 3          2        810          01050 1451   10
                                 3          4        107          01050 1451   11

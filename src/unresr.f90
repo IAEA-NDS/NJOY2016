@@ -7,8 +7,17 @@ module unresm
 
    !global variables for unresr
    integer::nendf,nin,nout,nscr
-   integer,parameter::nmtx=5
-   integer::nunr,matd,nsigz,mtx(nmtx),npnts(nmtx)
+   ! threshold of the inelastic scattering, for the competitive widths
+   ! (DLA, IAEA, 28 Dec 2026)
+   real(kr)::ethinl
+   ! mt1 of the evaluation and mt1 of the pendf tape at the energies of
+   ! the unresolved table, and largest differences with the total of
+   ! the reactions (DLA, IAEA, 28 Dec 2026)
+   real(kr),dimension(:),allocatable::tevl,tpnd,eunb
+   integer::nevt,npdt
+   real(kr)::devt,eevt,dpdt,epdt
+   real(kr),parameter::tolevt=1.e-3_kr
+   integer::nunr,matd,nsigz
    integer::intunr,lssf,nro,naps
    integer::isot(20),modet(20),ibaset(20),nsect
    real(kr)::abnt(20),elt(20),eht(20)
@@ -99,7 +108,7 @@ module unresm
    ! probability of the floor above which the material has one band
    ! more (iurm+1) for it (DLA, IAEA, 13 Dec 2026)
    real(kr),parameter::fmore=1.e-2_kr
-   integer::iinel,iabso,ncomp
+   integer::iinel,iabso
    real(kr)::ecomp
    integer::nbred,nbsp,nbneg,nbchk,nb2
    real(kr)::ebred(2),ebsp(2),ebneg(2),ebchk(2),dbchk,eb2(2)
@@ -232,7 +241,9 @@ contains
    !       card 2 is read as one line: the values after matd are
    !       optional also without a closing slash
    ! card 3
-   !   temp    temperatures in Kelvin (including zero)
+   !   temp    temperatures in Kelvin (including zero): those of the
+   !           pendf tape, in its order, all or some of them (within
+   !           1 K + t/10000); the others are not copied to nout
    ! card 4
    !   sigz    sigma zero values (including infinity)
    !       cards 2, 3, 4 must be input for each material desired
@@ -263,7 +274,7 @@ contains
    integer::i,it,nb,nw,iprint,ntemp,lrp,l,ie
    integer::ix,is,j,new,nx,nc,nd,newmat,ncds,mfd,mtd
    integer::k,nwd,lstart,nwds
-   real(kr)::time,temz,za,awr,ez
+   real(kr)::time,temz,za,awr,ez,dtot
    real(kr)::bkgz(4)
    character(60)::strng1,strng2
    character(160)::card2
@@ -282,6 +293,9 @@ contains
    real(kr),dimension(:),allocatable::t153
    real(kr),dimension(:,:,:),allocatable::uheat
    integer::nbin,nw153,new153,ihave,k0,nc153,nf1,nf2
+   ! materials of the pendf tape to skip before each temperature
+   ! (DLA, IAEA, 28 Dec 2026)
+   integer,dimension(:),allocatable::nskip
    real(kr)::pfmx,efmx,s0all(40)
    logical::lw153
    integer,parameter::maxscr=1000
@@ -290,11 +304,6 @@ contains
    !--initialize
    nscr=10
    nsh=0
-   mtx(1)=1
-   mtx(2)=2
-   mtx(3)=18
-   mtx(4)=19
-   mtx(5)=102
    call timer(time)
    read(nsysi,*) nendf,nin,nout
    if (nin.lt.0.and.nout.gt.0) call error('unresr',&
@@ -480,6 +489,13 @@ contains
         &''   (limit of many application codes).'')')
    endif
 
+   !--find the requested temperatures on the pendf tape
+   ! (DLA, IAEA, 28 Dec 2026)
+   if (allocated(nskip)) deallocate(nskip)
+   allocate(nskip(ntemp))
+   nskip=0
+   if (nin.ne.0) call fndtmp('unresr',matd,temp,ntemp,nskip,nin,scr)
+
    !--loop over requested temperatures
    do 320 it=1,ntemp
    temz=temp(it)
@@ -490,9 +506,6 @@ contains
 
    !--read resonance parameters from file 2 on endf tape.
    !--read background cross sections from file 3
-   do i=1,nmtx
-      npnts(i)=0
-   enddo
    if (it.gt.1) go to 130
    nunr=0
    call findf(matd,1,451,nendf)
@@ -521,15 +534,20 @@ contains
    ! took no background at all with lssf=1, leaving out of the total the
    ! other reactions (e.g. inelastic), which it keeps with lssf=0
    ! (DLA, IAEA, 12 Dec 2026)
-   call findf(matd,3,1,nendf)
+   ! threshold for the competitive widths (DLA, IAEA, 28 Dec 2026)
+   ethinl=thrinl(matd,nendf,scr)
    allocate(sb(nunr,4))
    call rdunf3(eunr,sb,nunr,scr)
-   ! lssf=1: file 3 total against its components, as purr, for both
-   ! methods (DLA, IAEA, 12 Dec 2026)
+   ! mt1 of the pendf tape, to check the total (lssf=0)
+   ! (DLA, IAEA, 28 Dec 2026)
+   if (allocated(tpnd)) deallocate(tpnd)
+   allocate(tpnd(nunr))
+   tpnd=0
+   if (lssf.eq.0.and.nin.ne.0)&
+     call pndtot(matd,nskip(1),nin,nunr,eunb,tpnd,scr)
    ! competitive reactions and flags of mt153, as purr (DLA, IAEA,
    ! 12 Dec 2026)
    call ucomp(eunr,sb,nunr,scr)
-   if (lssf.gt.0) call ulssf1(eunr,sb,nunr,scr)
   130 continue
    nb=12+nsigz+nunr*(1+5*nsigz)
    allocate(b(nb))
@@ -564,7 +582,7 @@ contains
          if (allocated(uheat)) deallocate(uheat)
          allocate(uheat(4,nunr,ntemp))
          uheat=0
-         call urdheat(scr,uheat,eunr,ntemp,nunr,ihave)
+         call urdheat(scr,uheat,eunr,nskip,ntemp,nunr,ihave)
          if (ihave.eq.0) call mess('unresr',&
            'no heating found on pendf','ur heating set to zero')
          if (ihave.eq.1) call mess('unresr',&
@@ -585,6 +603,14 @@ contains
 
    !--compute unresolved resonance cross-sections
    !--for all grid points and values of sigma zero.
+   if (it.eq.1) then
+      nevt=0
+      devt=0
+      eevt=0
+      npdt=0
+      dpdt=0
+      epdt=0
+   endif
    nsgm=0
    nyjk=0
    nneg=0
@@ -624,6 +650,25 @@ contains
       ieu=0
       if (lw153) ieu=ie
       call unresl(ez,temz,sigz,nsigz,bkgz,sigu,arry)
+      !--mt1 of the evaluation against its reactions, and total of the
+      !--tables against mt1 of the pendf tape, at the first temperature
+      !--and with an infinite first sigma0 (DLA, IAEA, 28 Dec 2026)
+      if (it.eq.1.and.sigz(1).ge.1.e8_kr.and.sigu(1,1).gt.0) then
+         dtot=(tevl(ie)-sb(ie,1))/sigu(1,1)
+         if (abs(dtot).gt.tolevt) nevt=nevt+1
+         if (abs(dtot).gt.abs(devt)) then
+            devt=dtot
+            eevt=abs(ez)
+         endif
+         if (tpnd(ie).gt.0.and.ez.gt.0) then
+            dtot=sigu(1,1)/tpnd(ie)-1
+            if (abs(dtot).gt.tolevt) npdt=npdt+1
+            if (abs(dtot).gt.abs(dpdt)) then
+               dpdt=dtot
+               epdt=ez
+            endif
+         endif
+      endif
       do ix=1,5
          do is=1,nsigz
             l=l+1
@@ -635,6 +680,31 @@ contains
            (sigu(ix,j),j=1,nsigz)
       enddo
    enddo
+   !--mt1 of the evaluation that is not the sum of its reactions (0.1 %
+   !--of the dilute total); lssf=0: dilute total of the tables against
+   !--mt1 of the pendf tape (check only) (DLA, IAEA, 28 Dec 2026)
+   if (nevt.gt.0.and.it.eq.1) then
+      write(strng1,'(''mt1 of file 3 is not the sum of its reactions at'',&
+        &i5,'' e'')') nevt
+      write(strng2,'(''up to'',f8.2,'' % of the total at e='',1p,e10.3,&
+        &'': sum used'')') 100*devt,eevt
+      call mess('unresr',strng1,strng2)
+   endif
+   if (npdt.gt.0.and.it.eq.1) then
+      write(strng1,'(''lssf=0: total differs from mt1 of the pendf at'',&
+        &i5,'' e'')') npdt
+      write(strng2,'(''up to'',f8.2,'' % at e='',1p,e10.3,&
+        &'': check the pendf tape'')') 100*dpdt,epdt
+      call mess('unresr',strng1,strng2)
+   endif
+   !--competitive width above zero below the inelastic threshold: used
+   !--as given (DLA, IAEA, 28 Dec 2026)
+   if (egxlow.gt.0.and.it.eq.1) then
+      write(strng2,'(''from e='',1p,e11.4,'' (threshold'',e11.4,&
+        &''): used as given'')') egxlow,ethinl
+      call mess('unresr',&
+        'competitive width > 0 below the inelastic threshold',strng2)
+   endif
    ! probability tables (cross sections; heating and factors with
    ! lssf=1 at output): one band more for the whole material (at most
    ! mxbnd) where the floor has a band of its own at some energy, as
@@ -702,6 +772,9 @@ contains
    !--mt153 (DLA, IAEA, 12 Dec 2026)
    new=1
    new153=1
+   ! material of this temperature (DLA, IAEA, 28 Dec 2026)
+   if (it.eq.1) call findf(matd,1,451,nin)
+   call skipmt(nskip(it),nin,scr)
    call findf(matd,2,151,nin)
    call tosend(nin,0,0,scr)
    call contio(nin,0,0,scr,nb,nw)
@@ -744,7 +817,11 @@ contains
       call dictio(nin,0,0,d,nb,nw)
       j=0
       newmat=0
-      ncds=2+(nint(b(11))-1)/6
+      ! cards of the new sections: head, list header and data (the
+      ! head was not counted) (DLA, IAEA, 28 Dec 2026)
+      ncds=3+(nint(b(11))-1)/6
+      nc153=0
+      if (lw153) nc153=3+((1+6*nbin)*nunr-1)/6
       ix=1
       do i=1,nw,6
          mfd=nint(d(i+2))
@@ -764,12 +841,15 @@ contains
          do k=1,6
             c(k+j)=d(k+i-1)
          enddo
+         ! entries of the sections that are replaced: new count (the
+         ! one of reconr or of a previous run was kept)
+         ! (DLA, IAEA, 28 Dec 2026)
+         if (mfd.eq.2.and.mtd.eq.152) c(j+5)=ncds
+         if (mfd.eq.2.and.mtd.eq.153.and.lw153) c(j+5)=nc153
          j=j+6
       enddo
       ! new mt153 after mt152 (DLA, IAEA, 12 Dec 2026)
       if (new153.gt.0) then
-         nc153=(1+6*nbin)*nunr
-         nc153=2+(nc153-1)/6
          do i=1,j,6
             if (nint(c(i+2)).eq.2.and.nint(c(i+3)).eq.152) then
                do k=j,i+6,-1
@@ -852,6 +932,7 @@ contains
    call findf(matd,1,451,nin)
     it=0
   360 continue
+   call skipmt(nskip(it+1),nin,scr)
    call contio(nin,0,0,scr,nb,nw)
    if (math.ne.matd) go to 110
    call contio(0,nout,0,scr,nb,nw)
@@ -962,6 +1043,14 @@ contains
    if (eh.gt.elr) elr=eh
 
    !--read through this sub-section
+   ! energy-dependent scattering radius of a resolved range: the table
+   ! was not skipped (DLA, IAEA, 28 Dec 2026)
+   if (nro.ne.0) then
+      call tab1io(nendf,0,0,scr,nb,nw)
+      do while (nb.ne.0)
+         call moreio(nendf,0,0,scr,nb,nw)
+      enddo
+   endif
    call contio(nendf,0,0,scr,nb,nw)
    nls=n1h
    if (lrf.eq.4.or.lrf.eq.7) then
@@ -1178,7 +1267,12 @@ contains
          ! store parameters
          do n=1,ne
             do k=1,6
-               if (scr(jnow+k).le.zero) scr(jnow+k)=small
+               ! a zero competitive (k=3) or fission width stays zero
+               ! (terpgx, terp1); 1e-12 before (DLA, IAEA, 28 Dec 2026)
+               if (scr(jnow+k).le.zero) then
+                  scr(jnow+k)=small
+                  if (k.eq.3.or.k.eq.6) scr(jnow+k)=0
+               endif
                arry(inow+k-1)=scr(jnow+k)
             enddo
             inow=inow+6
@@ -1301,72 +1395,49 @@ contains
    ! Read unresolved region background cross sections from file 3.
    ! Compute the background cross sections on the unresolved
    ! energy grid and store for use in unresl.
+   ! The total is the sum of the reactions of file 3, as in mf3/mt1 of
+   ! the pendf tape (sumbkg, the same for reconr and purr).  It was mt1
+   ! of the evaluation, and the competitive reactions its difference
+   ! with the elastic, fission and capture (DLA, IAEA, 28 Dec 2026)
    !--------------------------------------------------------------------
-   use endf ! provides contio,gety1
+   use endf ! provides sumbkg
 
    ! external
    integer::nunr
    real(kr)::eunr(nunr),sb(nunr,4),scr(*)
    ! internals
-   integer::nb,nw,ix,kx,ie,idis,np
-   real(kr)::sig,e,enext,bkg
+   integer::ie
+   real(kr),dimension(:,:),allocatable::bk5
    real(kr),parameter::up=1.00001e0_kr
    real(kr),parameter::dn=0.99999e0_kr
 
-   ix=1
-  100 continue
-   call contio(nendf,0,0,scr,nb,nw)
-  105 continue
-   kx=ix
-   if (mtx(ix).gt.18) kx=ix-1
-   if (mth.lt.mtx(ix)) go to 120
-   if (mth.eq.mtx(ix)) go to 130
-   ! reaction absent: zero background; not for mt19, which shares the
-   ! fission slot with mt18: when mt19 was absent (mt18 only, e.g.
-   ! ENDF/B-VIII.1 Pu-241, U-235) the mt18 values were erased
-   ! (DLA, IAEA, 11 Dec 2026)
-   if (mtx(ix).ne.19) then
-      do ie=1,nunr
-         sb(ie,kx)=0
-      enddo
-   endif
-   go to 160
-  120 continue
-   call tosend(nendf,0,0,scr)
-   go to 100
-  130 continue
-   if (mtx(ix).eq.19) go to 150
-   e=0
-   call gety1(e,enext,idis,bkg,nendf,scr)
-   np=nint(scr(6))
-   npnts(ix)=np
+   if (allocated(eunb)) deallocate(eunb,tevl)
+   allocate(eunb(nunr))
+   allocate(tevl(nunr))
+   allocate(bk5(5,nunr))
    do ie=1,nunr
-      e=abs(eunr(ie))
-      if (ie.eq.1) e=up*e
-      if (ie.eq.nunr) e=dn*e
-      call gety1(e,enext,idis,sig,nendf,scr)
-      sb(ie,kx)=sig
+      eunb(ie)=abs(eunr(ie))
    enddo
-   call tosend(nendf,0,0,scr)
-   go to 160
-  150 continue
-   npnts(ix)=npnts(ix-1)
-  160 continue
-   ix=ix+1
-   if (ix.gt.nmtx) go to 170
-   if (mtx(ix).eq.mth) go to 105
-   if (mtx(ix).gt.mth) go to 100
-   go to 160
-  170 continue
+   eunb(1)=up*eunb(1)
+   eunb(nunr)=dn*eunb(nunr)
+   call sumbkg(matd,nendf,nunr,eunb,bk5,scr)
+   do ie=1,nunr
+      sb(ie,1)=bk5(1,ie)+bk5(2,ie)+bk5(3,ie)+bk5(4,ie)
+      sb(ie,2)=bk5(2,ie)
+      sb(ie,3)=bk5(3,ie)
+      sb(ie,4)=bk5(4,ie)
+      tevl(ie)=bk5(5,ie)
+   enddo
+   deallocate(bk5)
    return
    end subroutine rdunf3
 
    subroutine ucomp(eunr,sb,nunr,scr)
    !--------------------------------------------------------------------
    ! Competitive reactions in the unresolved range, as purr (rdf3un)
-   ! (DLA, IAEA, 12 Dec 2026; from ulssf1): number of reactions of
-   ! file 3 other than 1, 2, 3, 18, 19, 102 (not the redundant sums)
-   ! with threshold below the top of the unresolved range (ncomp),
+   ! (DLA, IAEA, 12 Dec 2026), from the reactions of file 3 other than
+   ! 1, 2, 3, 18, 19, 102 (not the redundant sums) with threshold below
+   ! the top of the unresolved range:
    ! first energy where the other reactions of file 3 are positive
    ! (ecomp), and the competition flags of mt153 (iinel, iabso): -1 no
    ! competition, the mt if only one reaction, 4 (inelastic) or 0
@@ -1388,7 +1459,6 @@ contains
 
    !--competitive reactions: thresholds of file 3 (same reactions as
    !--purr: not the redundant sums, not 18, 19, 102)
-   ncomp=0
    nthr=0
    call findf(matd,3,1,nendf)
    call contio(nendf,0,0,scr,nb,nw)
@@ -1403,7 +1473,6 @@ contains
          e=0
          call gety1(e,enext,idis,y,nendf,scr)
          if (up*enext.lt.eunr(nunr)) then
-            ncomp=ncomp+1
             if (nthr.lt.mxthr) then
                nthr=nthr+1
                mthr(nthr)=mth
@@ -1452,63 +1521,6 @@ contains
    return
    end subroutine ucomp
 
-   subroutine ulssf1(eunr,sb,nunr,scr)
-   !--------------------------------------------------------------------
-   ! LSSF=1, both methods: check of the file-3 total against its
-   ! components on the unresolved grid, as purr (rdf3un) (DLA, IAEA,
-   ! 12 Dec 2026).  The other reactions (total - elastic - fission -
-   ! capture) are a background of the total only where a competitive
-   ! reaction is open (ucomp): a reaction of file 3 other than 1, 2, 3,
-   ! 18, 19, 102 with threshold below the top of the unresolved range,
-   ! and from the first energy where the other reactions are positive.
-   ! Elsewhere the total is set to the sum of its components (as the
-   ! total reconstructed by reconr in the pendf tape, to whose file 3
-   ! the self-shielding factors are applied) and a message is given
-   ! (evaluation issue: e.g. ENDF/B-VIII.1 Pu-240 at 30-40 keV, below
-   ! the inelastic threshold, total above its components by 0.4 b).
-   ! A total below its components is also reported.
-   !--------------------------------------------------------------------
-   use util ! provides mess
-   ! externals
-   integer::nunr
-   real(kr)::eunr(nunr),sb(nunr,4),scr(*)
-   ! internals
-   integer::ie
-   real(kr)::sigx,total
-   character(60)::strng1,strng2
-   real(kr),parameter::tol=1.e-6_kr
-
-   !--total against its components
-   do ie=1,nunr
-      total=sb(ie,1)
-      sigx=sb(ie,1)-sb(ie,2)-sb(ie,3)-sb(ie,4)
-      if (sigx.gt.tol*total) then
-         if (ncomp.eq.0) then
-            write(strng1,'(''total xs greater than its components at e=''&
-              &,1p,e12.4)') eunr(ie)
-            write(strng2,'(''check evaluation file'')')
-            call mess('unresr',strng1,strng2)
-            sb(ie,1)=total-sigx
-         else if (eunr(ie).lt.ecomp) then
-            write(strng1,'(''total xs greater than its components at e=''&
-              &,1p,e12.4)') eunr(ie)
-            write(strng2,'(''check evaluation file below competition'')')
-            call mess('unresr',strng1,strng2)
-            sb(ie,1)=total-sigx
-         endif
-      else
-         if (sigx.lt.-tol*total) then
-            write(strng1,'(''total xs less than its components at e=''&
-              &,1p,e12.4)') eunr(ie)
-            write(strng2,'(''check evaluation file'')')
-            call mess('unresr',strng1,strng2)
-         endif
-         sb(ie,1)=total-sigx
-      endif
-   enddo
-   return
-   end subroutine ulssf1
-
    subroutine unresl(ee,tt,sig0,nsig0,sigbkg,sigu,arry)
    !--------------------------------------------------------------------
    ! Computes effective cross-sections in the
@@ -1527,7 +1539,7 @@ contains
    real(kr)::rks(mxks),sks(mxks)
    ! parameters of each sequence for the Laplace method
    real(kr)::sqp(12,mxks)
-   integer::ntempu,ispot,is,ks,i,isect,mode,inow,nls,lfw
+   integer::ntempu,ispot,is,ks,i,isect,mode,inow,nls,lfw,nsq
    integer::ne,iest,itp,l,njs,ll,j,ifst,intl,int,is0,kx
    integer::mu,nu,lu,nqf,nqn,nqx,kf,kn,kl,iro,ip,ir,idx
    integer::kkx,ns,knm1,ksp,ix,im
@@ -1861,6 +1873,7 @@ contains
    if (ispot.eq.0) go to 110
 
    !--Laplace method (DLA, IAEA, 10 Dec 2026)
+   nsq=ks
    if (iurm.ge.1) then
       call ulapl(e,ks,sqp,sigbkg,spot,sig0,nsig0,sigu)
       ! probability table (DLA, IAEA, 12 Dec 2026)
@@ -1960,9 +1973,10 @@ contains
    if (lneg) call uflag(nsgr,esgr,e)
    ! overlapping resonances: largest indicator of the sequences with
    ! at least 5% of the largest strength (DLA, IAEA, 10 Dec 2026)
-   smx=maxval(sks(1:ks))
+   ! (nsq: number of sequences; ks is one more after the etox loop)
+   smx=maxval(sks(1:nsq))
    rovmx=0
-   do i=1,ks
+   do i=1,nsq
       if (sks(i).ge.0.05e0_kr*smx) rovmx=max(rovmx,rks(i))
    enddo
    if (rovmx.gt.trov) call uflag(nrov,erov,e)
@@ -2361,7 +2375,7 @@ contains
    return
    end subroutine ulapl
 
-   subroutine urdheat(a,heat,eunr,ntemp,nunr,ihave)
+   subroutine urdheat(a,heat,eunr,nskip,ntemp,nunr,ihave)
    !-------------------------------------------------------------------
    ! Total (mt301) and partial heating of elastic (302), fission (318)
    ! and capture (402) of the pendf tape on the unresolved grid, for
@@ -2371,7 +2385,7 @@ contains
    use util ! provides repoz
    use endf ! provides endf routines and variables
    ! externals
-   integer::ntemp,nunr,ihave
+   integer::ntemp,nunr,ihave,nskip(ntemp)
    real(kr)::a(*),heat(4,nunr,ntemp),eunr(nunr)
    ! internals
    integer::nb,nw,itemp,idis,ix,ie
@@ -2379,10 +2393,12 @@ contains
 
    call repoz(nin)
    call tpidio(nin,0,0,a,nb,nw)
+   call findf(matd,1,451,nin)
    itemp=0
    ihave=0
    do while (itemp.lt.ntemp)
       itemp=itemp+1
+      call skipmt(nskip(itemp),nin,a)
       call findf(matd,3,1,nin)
       mth=1
       do while (mth.ne.0)
@@ -4730,7 +4746,9 @@ contains
       endif
    enddo
    call terp1(a(i1),a(i1+1),a(i2),a(i2+1),e,dx,int)
-   call terp1(a(i1),a(i1+2),a(i2),a(i2+2),e,gxx,int)
+   ! a competitive width that opens from zero: threshold rule
+   ! (DLA, IAEA, 28 Dec 2026)
+   call terpgx(a(i1),a(i1+2),a(i2),a(i2+2),e,gxx,int,ethinl)
    call terp1(a(i1),a(i1+3),a(i2),a(i2+3),e,gnox,int)
    call terp1(a(i1),a(i1+4),a(i2),a(i2+4),e,ggx,int)
    call terp1(a(i1),a(i1+5),a(i2),a(i2+5),e,gfx,int)
