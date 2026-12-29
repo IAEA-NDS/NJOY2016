@@ -118,6 +118,13 @@ contains
    delta=ttol
    do while (delta.ge.ttol)
       call contio(nin,0,0,xs,nb,nw)
+      ! only the material asked for (DLA, IAEA, 29 Dec 2026)
+      if (math.lt.0) call error('acesix',&
+        'desired mat and temp not found.',' ')
+      if (math.ne.matd) then
+         call tomend(nin,0,0,xs)
+         cycle
+      endif
       aw0=xs(2)
       if (iverf.ge.5) call contio(nin,0,0,xs,nb,nw)
       if (iverf.ge.6) call contio(nin,0,0,xs,nb,nw)

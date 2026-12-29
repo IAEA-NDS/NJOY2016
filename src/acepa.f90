@@ -352,7 +352,9 @@ contains
        endif
    endif
    if (suff.ge.zero.and.ht(1:1).ne.'t') then
-      iza=nint(zaid)
+      ! the suffix is not rounded into the za (4009.70 -> 4010)
+      ! (DLA, IAEA, 29 Dec 2026)
+      iza=int(zaid+0.001)
       zaid=iza+suff
       if (mcnpx.gt.0) then
           write(hz,'(f10.3,a3)') zaid,ht
@@ -365,8 +367,10 @@ contains
    if (len_trim(hk).eq.0) then
       hk=hko
    endif
-   if (nxtra.ne.0) then
-      do i=1,nxtra
+   ! nxtra=0: the old list is kept (it was the opposite)
+   ! (DLA, IAEA, 29 Dec 2026)
+   if (nxtra.eq.0) then
+      do i=1,16
          izn(i)=izo(i)
          awn(i)=awo(i)
       enddo

@@ -1001,8 +1001,8 @@ contains
    integer,parameter::nbuf=1000
    integer,parameter::ndim=100
    integer,parameter::maxscr=2000
-   real(kr),parameter::xmax=2.e7_kr
    real(kr),parameter::errlim=1.e-5_kr
+   real(kr),parameter::errnu=1.e-3_kr
 
    !--initialize
    if (allocated(scr)) deallocate(scr)
@@ -1146,7 +1146,9 @@ contains
                dy=abs(yy-ym)
             endif
             if (i.eq.ndim) dy=0
-            test=err*ym
+            ! nubar within 0.1 percent (it was err, 1 percent)
+            ! (DLA, IAEA, 29 Dec 2026)
+            test=min(err,errnu)*ym
             if (test.lt.errlim) test=errlim
             if (dy.gt.test) then
             ! not converged.
@@ -1154,8 +1156,11 @@ contains
                i=i+1
                x(i)=x(i-1)
                y(i)=y(i-1)
+               ! with the value of the law of the table: the one of the
+               ! straight line was stored, and nothing was linearized
+               ! (DLA, IAEA, 29 Dec 2026)
                x(i-1)=xm
-               y(i-1)=ym
+               y(i-1)=yy
             else
                ! converged.
                ! use the top point off the stack.
@@ -1166,7 +1171,6 @@ contains
                i=i-1
             endif
          enddo
-         if (x(1).eq.xmax) idone=1
          x(2)=x(1)
          y(2)=y(1)
       endif
@@ -1246,6 +1250,8 @@ contains
    integer::nb,nw,iinel,iedis,jethr,lt,lr
    integer::i,jt,ne,isave,iter,idone,nsave,ilast,inext
    integer::limit,ii,k,nc,nen,ll,nee,iee,mtn,itest
+   character(60)::strng1,strng2
+   real(kr),parameter::epse=1.e-10_kr
    integer::kbase,np,ifrst,it,ibase,idis,nold,nxcs
    integer::nins
    integer::nt103,nt104,nt105,nt106,nt107
@@ -1788,31 +1794,50 @@ contains
       eg=c(1)
       do iee=1,nee
          call listio(nin,0,0,scr,nb,nw)
-         ll=1+nb
+         ll=1+nw
          do while (nb.ne.0)
             call moreio(nin,0,0,scr(ll),nb,nw)
             ll=ll+nw
          enddo
          ee=scr(2)
-         do while (eg.lt.ee)
+         !--every energy of the grid is kept: the one that follows an
+         !--elastic energy was replaced by a copy of that elastic
+         !--energy (DLA, IAEA, 29 Dec 2026)
+         do while (eg.lt.ee*(1-epse).and.k.le.nold)
             j=j+1
+            c(1)=eg
+            c(2)=0
             call loada(j,c,2,inew,buf,nbuf)
             k=k+1
-            call finda(k,c,2,iold,bufn,nbuf)
-            eg=c(1)
+            if (k.le.nold) then
+               call finda(k,c,2,iold,bufn,nbuf)
+               eg=c(1)
+            endif
          enddo
+         !--same energy as a point of the grid: that point is written
+         !--with the next ones
+         if (iee.lt.nee.and.k.le.nold.and.eg.le.ee*(1+epse)) cycle
          j=j+1
          jt=j
          if (iee.eq.nee) jt=-jt
          c(1)=ee
          c(2)=0
          call loada(jt,c,2,inew,buf,nbuf)
-         if (eg.eq.ee.and.jt.gt.0) then
-            k=k+1
-            call finda(k,c,2,iold,bufn,nbuf)
-            eg=c(1)
-         endif
       enddo
+      !--the grid ends with the elastic data: say it when other
+      !--reactions go on (DLA, IAEA, 29 Dec 2026)
+      do while (k.lt.nold)
+         k=k+1
+         call finda(k,c,2,iold,bufn,nbuf)
+         eg=c(1)
+      enddo
+      if (eg.gt.ee*(1+1.e-6_kr)) then
+         write(strng1,'(''elastic data (mf6/mt2) end at'',1p,e11.4,&
+           &'' ev'')') ee
+         write(strng2,'(''other reactions given up to'',1p,e11.4,&
+           &'' ev are cut there'')') eg
+         call mess('unionx',strng1,strng2)
+      endif
       isave=iold
       iold=inew
       inew=isave
@@ -5660,6 +5685,10 @@ contains
    integer::nurd,idone,mta,nb,nw,lnu,n,m,jnt,j
    integer::lssf,iinel,iabso,nunr,ncyc,i1,idis
    real(kr)::ptw(5),ptm(5),ptp ! averages of the probability tables (DLA, IAEA, 29 Dec 2026)
+   logical::lnrm(0:999) ! reactions of the particle block (DLA, IAEA, 29 Dec 2026)
+   character(60)::messn
+   integer::i6,ik6,nk6,iz6,ll6,law6
+   real(kr)::val6
    integer::k,it,ic,ie,ih,next,keep3,keep4,keep,ir,iskip
    integer::nnex,keep1,keep2,l,ij,lct,lvt,ltt,ltt3,lttn
    integer::jscr,iso,ne,law,lidp,last,il,ja,jb,nure,nurb
@@ -5758,6 +5787,7 @@ contains
    nnup=0
    ntr=0
    nr=0
+   lnrm=.false.
    kfis=0
    mtnr=0
    mtntr=0
@@ -5772,7 +5802,11 @@ contains
                ntr=ntr+1
                if ((mt.eq.5.and.mt5n.eq.0).or.&
                    (mt.gt.5.and.mt.lt.16.and.mt.ne.10).or.&
-                   (mt.eq.16.and.mt16.eq.0).or.&
+                   ! mt16 is -1 when File 3 gives mt16 without
+                   ! distributions: it is a neutron reaction as well;
+                   ! one reaction less was counted and the last one
+                   ! lost its distributions (DLA, IAEA, 29 Dec 2026)
+                   (mt.eq.16.and.mt16.le.0).or.&
                    (mt.gt.16.and.mt.le.91.and.mt.ne.27).or.&
                    (mt.ge.152.and.mt.le.154).or.&
                    (mt.ge.156.and.mt.le.181).or.&
@@ -5781,6 +5815,7 @@ contains
                    (mt.ge.198.and.mt.le.200).or.&
                    (mt.ge.875.and.mt.le.891.and.mt16.gt.0)) then
                   nr=nr+1
+                  lnrm(mt)=.true.
                   mtnr=mt
                endif
             endif
@@ -5802,6 +5837,7 @@ contains
                  mt.eq.198.or.mt.eq.199.or.mt.eq.200.or.&
                  (mt.ge.mpmin.and.mt.le.mpmax.and.mt103.gt.0)) then
                  nr=nr+1
+                 lnrm(mt)=.true.
                  mtnr=mt
                endif
             endif
@@ -5820,6 +5856,7 @@ contains
                  mt.eq.192.or.&
                  (mt.ge.mdmin.and.mt.le.mdmax.and.mt104.gt.0)) then
                   nr=nr+1
+                  lnrm(mt)=.true.
                   mtnr=mt
                endif
             endif
@@ -5837,6 +5874,7 @@ contains
                  mt.eq.188.or.mt.eq.189.or.&
                  (mt.ge.mtmin.and.mt.le.mtmax.and.mt105.gt.0)) then
                  nr=nr+1
+                 lnrm(mt)=.true.
                  mtnr=mt
                endif
             endif
@@ -5853,6 +5891,7 @@ contains
                   mt.eq.191.or.mt.eq.192.or.mt.eq.193.or.&
                   (mt.ge.m3min.and.mt.le.m3max.and.mt106.gt.0)) then
                   nr=nr+1
+                  lnrm(mt)=.true.
                   mtnr=mt
                endif
             endif
@@ -5881,6 +5920,7 @@ contains
                   mt.eq.196.or.mt.eq.199.or.&
                  (mt.ge.m4min.and.mt.le.m4max.and.mt107.gt.0)) then
                  nr=nr+1
+                 lnrm(mt)=.true.
                  mtnr=mt
                endif
             endif
@@ -5891,6 +5931,42 @@ contains
    nurd=0
    iurpt=0
    urhi=0
+
+   !--reactions of File 6 that give the incident particle and are not in
+   !--the lists above: their particles are not transported, say it
+   !--(FENDL-3.2d p + U-235 mt18, ENDF/B-VIII.1 a + Li-6 mt650)
+   !--(DLA, IAEA, 29 Dec 2026)
+   do i6=1,nxc
+      if (mfs(i6).ne.6) cycle
+      if (mts(i6).eq.2.or.lnrm(mts(i6))) cycle
+      call findf(matd,6,mts(i6),nin)
+      call contio(nin,0,0,scr,nb,nw)
+      nk6=n1h
+      do ik6=1,nk6
+         call tab1io(nin,0,0,scr,nb,nw)
+         iz6=nint(c1h)
+         law6=l2h
+         ll6=7+2*n1h
+         val6=0
+         do while (ll6.lt.nw)
+            if (scr(ll6+1).gt.val6) val6=scr(ll6+1)
+            ll6=ll6+2
+         enddo
+         do while (nb.ne.0)
+            call moreio(nin,0,0,scr,nb,nw)
+            do ll6=1,nw-1,2
+               if (scr(ll6+1).gt.val6) val6=scr(ll6+1)
+            enddo
+         enddo
+         if (iz6.eq.izai.and.val6.gt.zero) then
+            write(messn,'(''mt'',i3,'': incident-type particle, yield up'',&
+              &'' to'',1p,e10.3)') mts(i6),val6
+            call mess('acelod',messn,&
+              'not transported (reaction not in the list of acer)')
+         endif
+         call skip6a(nin,0,0,scr,law6)
+      enddo
+   enddo
 
    !--process file 1 fission nu data
    if (kfis.ne.0) then
@@ -5911,7 +5987,8 @@ contains
                nut(2)=n
                do i=1,n
                   nut(i+2)=scr(i+6)
-                  if (i.gt.1) nut(i+2)=nut(i+2)*emev*(i-1)
+                  ! power of the energy, in mev (DLA, IAEA, 29 Dec 2026)
+                  if (i.gt.1) nut(i+2)=nut(i+2)*emev**(i-1)
                enddo
                nnu=nw
             endif
@@ -5921,7 +5998,7 @@ contains
                nup(2)=n
                do i=1,n
                   nup(i+2)=scr(i+6)
-                  if (i.gt.1) nup(i+2)=nup(i+2)*emev*(i-1)
+                  if (i.gt.1) nup(i+2)=nup(i+2)*emev**(i-1)
                enddo
                nnup=nw
             endif
@@ -6705,7 +6782,7 @@ contains
             xss(land+ir)=next-and+1
             n=1
             if (mth.ge.6.and.mth.le.9) n=2
-            if (mth.eq.16.or.mth.eq.24.or.mth.eq.26.or.mth.eq.0) n=2
+            if (mth.eq.16.or.mth.eq.24.or.mth.eq.26.or.mth.eq.30) n=2
             if (mth.ge.46.and.mth.le.49) n=2
             if (mth.eq.11.or.mth.eq.41) n=2
             if (mth.eq.17.or.mth.eq.25) n=3
@@ -11549,6 +11626,89 @@ contains
    return
    end subroutine terpah
 
+   integer function pairf4(mf,mt,izc,ip)
+   !-------------------------------------------------------------------
+   ! Number of particles ip given by a two-body reaction of File 4: 2
+   ! when the residual is the same light particle as the one emitted
+   ! (ENDF/B-VIII.1 Be-7 mt800, two alphas); one was written.  izc is
+   ! the compound nucleus.  (DLA, IAEA, 29 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::mf,mt,izc,ip
+
+   pairf4=1
+   if (mf.eq.4.and.mt.ge.600.and.mt.le.849.and.izc-ip.eq.ip) pairf4=2
+   return
+   end function pairf4
+
+   subroutine symang(c)
+   !-------------------------------------------------------------------
+   ! Angular distribution of two equal particles of a two-body
+   ! reaction: average of the distribution given and of the reversed
+   ! one, on the cosines of both.  TAB1 record of one region (lin-lin)
+   ! as pttab2 and ptleg2 give it.  (DLA, IAEA, 29 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides terp1
+   ! externals
+   real(kr)::c(*)
+   ! internals
+   integer::m,n,k,i,j,nn
+   real(kr)::a,y1,y2
+   real(kr),dimension(:),allocatable::x,y,u
+   real(kr),parameter::small=1.e-9_kr
+
+   m=nint(c(5))
+   n=nint(c(6))
+   k=6+2*m
+   allocate(x(n))
+   allocate(y(n))
+   allocate(u(2*n))
+   do i=1,n
+      x(i)=c(k+2*i-1)
+      y(i)=c(k+2*i)
+      u(i)=x(i)
+      u(2*n+1-i)=-x(i)
+   enddo
+   ! sort the cosines and drop the repeated ones
+   do i=2,2*n
+      a=u(i)
+      j=i-1
+      do while (j.ge.1)
+         if (u(j).le.a) exit
+         u(j+1)=u(j)
+         j=j-1
+      enddo
+      u(j+1)=a
+   enddo
+   nn=1
+   do i=2,2*n
+      if (u(i).gt.u(nn)+small) then
+         nn=nn+1
+         u(nn)=u(i)
+      endif
+   enddo
+   do i=1,nn
+      y1=0
+      y2=0
+      do j=2,n
+         if (u(i).ge.x(j-1)-small.and.u(i).le.x(j)+small)&
+           call terp1(x(j-1),y(j-1),x(j),y(j),u(i),y1,2)
+         if (-u(i).ge.x(j-1)-small.and.-u(i).le.x(j)+small)&
+           call terp1(x(j-1),y(j-1),x(j),y(j),-u(i),y2,2)
+      enddo
+      c(8+2*i-1)=u(i)
+      c(8+2*i)=(y1+y2)/2
+   enddo
+   c(5)=1
+   c(6)=nn
+   c(7)=nn
+   c(8)=2
+   deallocate(x)
+   deallocate(y)
+   deallocate(u)
+   return
+   end subroutine symang
+
    subroutine acelcp(next,matd,nin,za,awr)
    !-------------------------------------------------------------------
    ! Store particle production data.
@@ -11563,6 +11723,7 @@ contains
    integer::next,matd,nin
    real(kr)::za,awr
    ! internals
+   integer::y2,ires ! products of File 4 (DLA, IAEA, 29 Dec 2026)
    character(60)::strng
    character(70)::strng2 ! acer no61 message (DLA, IAEA, 28 Nov 2026)
    integer::iza,i,ip,j,itype,ipp,it,ie,jp,mt,mf,mtt,ir,k,n
@@ -11737,6 +11898,23 @@ contains
          mf=kprod(j)
          if (ipn.eq.ip.and.mf.ne.0) then
             jp=jp+1
+            y2=pairf4(mf,mt,nint(za+izai),ip)
+            if (y2.gt.1) then
+               write(strng,'(''mt'',i4,'' of file 4 gives two particles'',&
+                 &i5)') mt,ip
+               call mess('acelcp',strng,'yield 2, symmetric distribution')
+            else if (mf.eq.4.and.mt.ge.600.and.mt.le.849) then
+               ! the residual is another light particle: file 4 describes
+               ! the emitted one only (DLA, IAEA, 29 Dec 2026)
+               ires=nint(za+izai)-ip
+               if (ires.eq.1001.or.ires.eq.1002.or.ires.eq.1003.or.&
+                 ires.eq.2003.or.ires.eq.2004) then
+                  write(strng,'(''mt'',i4,'' of file 4: residual'',i5)')&
+                    mt,ires
+                  call mess('acelcp',strng,&
+                    'light residual not in the production blocks')
+               endif
+            endif
             xss(mtrh+jp-1)=mt
             xss(lsigh+jp-1)=next-sigh+1
             mtt=0
@@ -11772,7 +11950,7 @@ contains
                        sigfig(xss(esz+3*nes+ie-it),7,0)
                   else
                      tt=xss(hpd+2+ie-it)
-                     if (ie.ge.iaa) tt=tt+xss(2+k+ie-iaa)
+                     if (ie.ge.iaa) tt=tt+y2*xss(2+k+ie-iaa)
                      xss(hpd+2+ie-it)=sigfig(tt,7,0)
                   endif
                enddo
@@ -11781,9 +11959,9 @@ contains
                xss(next+2)=0
                xss(next+3)=2
                xss(next+4)=sigfig(xss(esz+it-1),7,0)
-               xss(next+6)=1
+               xss(next+6)=y2
                xss(next+5)=sigfig(xss(esz+nes-1),7,0)
-               xss(next+7)=1
+               xss(next+7)=y2
                next=next+8
 
             !--normal branch for other reactions (mf=6)
@@ -12067,6 +12245,7 @@ contains
 
             !--particle distributions using mf=4
             else if (mf.eq.4) then
+               y2=pairf4(mf,mt,nint(za+izai),ip)
                call findf(matd,mf,mt,nin)
                call contio(nin,0,0,scr,nb,nw)
                ltt=l2h
@@ -12105,6 +12284,7 @@ contains
                      ll=lld
                      call listio(nin,0,0,scr(ll),nb,nw)
                      call ptleg2(scr(lld))
+                     if (y2.gt.1) call symang(scr(lld))
                      xss(ie+iie)=sigfig(scr(lld+1)/emev,7,0)
                      m=nint(scr(lld+4))
                      n=nint(scr(lld+5))
@@ -12175,7 +12355,7 @@ contains
                      call terpah(h,e,en,idis,scr(llht),npp,nrr)
                      ss=0
                      if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
-                     xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+h*ss
+                     xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+y2*h*ss
                   enddo
 
                !--tabulated distributions
@@ -12226,6 +12406,7 @@ contains
                           &'': WRONG ANGULAR DISTRIBUTION'')') mt,ip
                         call mess('acelcp',strng,'zero table: ISOTROPIC table written')
                      endif
+                     if (y2.gt.1) call symang(scr(lld))
                      xss(ie+iie)=sigfig(scr(lld+1)/emev,7,0)
                      m=nint(scr(lld+4))
                      n=nint(scr(lld+5))
@@ -12298,7 +12479,7 @@ contains
                      call terpah(h,e,en,idis,scr(llht),npp,nrr)
                      ss=0
                      if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
-                     xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+h*ss
+                     xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+y2*h*ss
                   enddo
                endif
 
@@ -12749,6 +12930,7 @@ contains
 
             !--branch for mf=4 reactions
             else if (mf.eq.4) then
+               y2=pairf4(mf,mt,nint(za+izai),ip)
                call findf(matd,mf,mt,nin)
                call contio(nin,0,0,scr,nb,nw)
                ltt=l2h
@@ -12782,7 +12964,7 @@ contains
                      ! lab mean energy: cm energy plus cm-motion term
                      ! (DLA, IAEA)
                      tt=(xss(next+1)*(e-xss(next))&
-                       +e*aprime/(1+amass)**2)*ss
+                       +e*aprime/(1+amass)**2)*ss*y2
                      xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+tt
                   enddo
                endif
@@ -17871,8 +18053,10 @@ contains
    if (len_trim(hk).eq.0) then
       hk=hko
    endif
-   if (nxtra.ne.0) then
-      do i=1,nxtra
+   ! nxtra=0: the old list is kept (it was the opposite)
+   ! (DLA, IAEA, 29 Dec 2026)
+   if (nxtra.eq.0) then
+      do i=1,16
          izn(i)=izo(i)
          awn(i)=awo(i)
       enddo
@@ -18050,14 +18234,24 @@ contains
             enddo
 
          !--cummulative distributions
+         ! the locator of a tabulated distribution is negative, and the
+         ! table is jj, np, np cosines, np densities, np cumulative
+         ! probabilities: nothing was checked (DLA, IAEA, 29 Dec 2026)
          else
             nk=0
             do ie=1,ne
                k=nint(xss(ie+nb))
                if (k.ne.0) then
-                  k1=k+and-1
-                  if (ie.lt.ne) nk=nint(xss(ie+1+nb))-k
+                  k1=iabs(k)+and+1
+                  nk=nint(xss(k1-1))
                   do im=1,nk
+                     if (xss(k1+nk+im-1).lt.zero) then
+                        write(nsyso,'(''   consis:'',&
+                           &'' negative probability density for '',&
+                           &a,'' at e='',1p,3e14.6)') name(1:l),&
+                           xss(na+ie),xss(k1+im-1),xss(k1+nk+im-1)
+                        nerr=nerr+1
+                     endif
                      ll=k1+im-1
                      if (xss(ll).lt.-oneup.or.xss(ll).gt.oneup) then
                         write(nsyso,'(''   consis:'',&
