@@ -35,7 +35,8 @@ production, discrete photon lines, L-shell fluorescence of the photo-atomic file
 emitted particle; GROUPR: interpolation law after a change of region, relativistic 1/v; HEATR: photon spectra of
 File 15 between incident energies (NJOY2016 issues). Tenth part of the same version: ACER: energy grid of incident charged
 particles, neutrons per fission, equal light products, check run; GROUPR: spectra of File 6 near thresholds, end of the data, recoil matrices,
-flux read from tape (NJOY2016 issues).
+flux read from tape (NJOY2016 issues). Eleventh part of the same version: MATXSR: fine group structures, delayed spectra, checks of
+the input and speed; GAMINR: incoherent scattering of light elements (NJOY2016 issues); GROUPR: norm of the elastic matrices of heavy nuclides.
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -598,6 +599,16 @@ flux read from tape (NJOY2016 issues).
     reaction of File 4 (Be-7 (n,a)); the check run checks the tabulated angular distributions; dosimetry and thermal files take the
     material asked for.
   - Tests 47, 50 and 54: reference tapes updated.
+  - matxsr: matrices that need several passes (more than about 230 groups with P6) kept data of the pass before in the elements without
+    data (H-1 with 361 groups: row 4.5 times the cross section); the delayed fission spectrum of the second and later temperatures is
+    stored as a difference, as the format says; the first record of a binary file is `matxs`; error stops for numbers of
+    groups, particles, data types, materials and sigma zeros (up to 100) that are not right. Text GENDF tapes are processed about 5 times
+    faster. Production MATXS files (211 groups, one temperature) do not change.
+  - gaminr, incoherent scattering of H to F at high energy: the element of the own group was up to 1.1 % low, and the heating of H 0.16 % high
+    at 1-1.33 MeV.
+  - groupr: the elastic matrices of heavy nuclides above 25 MeV, where the Legendre expansion becomes negative, are normalized to the cross
+    section (up to 0.12 % off since the correction of the negative values in this version).
+  - Tests 03 and 30: reference tapes updated.
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
