@@ -8728,7 +8728,7 @@ contains
    ! cmins6 (DLA, IAEA, 29 Dec 2026)
    integer,parameter::mxcm=40
    integer::ncm,icm(mxcm+1),jcm(mxcm)
-   logical::cmgo
+   logical::cmgo,lcm
    real(kr),dimension(:),allocatable::cmt,cmtx
    real(kr)::f1cm,g1cm,f2cm,g2cm,z1cm,z2cm
    integer,parameter::ncmax=1000
@@ -9108,7 +9108,10 @@ contains
                cmt(icm(ncm):icm(ncm)+n-1)=tmp(ilo:l-1)
                icm(ncm+1)=icm(ncm)+n
                jcm(ncm)=ilo
-               if (ncm.gt.1.and.wdm(ie-1).ge.thrwid*wnow) then
+               ! (no wdm before the first table: DLA, IAEA, 30 Dec 2026)
+               lcm=.false.
+               if (ncm.gt.1) lcm=wdm(ie-1).ge.thrwid*wnow
+               if (lcm) then
                   val=sqrt(aprime*tmp(ilo+1))/(awr+1)
                   call cmedge(cmt(icm(ncm-1)),z1cm,cxx)
                   call cmedge(cmt(icm(ncm)),z2cm,dx)

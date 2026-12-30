@@ -71,6 +71,18 @@ module heatm
    ! (kgr = 4)
    integer::ndk=0
    real(kr),dimension(:),allocatable::edk
+   ! ranges of incident energy where a cross section is zero, from the
+   ! pendf tape (hzero; key kzr = mt) and, for the photons with a
+   ! continuous spectrum, from Files 13 and 12 (tab1x; mt+1000 and
+   ! mt+2000).  A step of a yield, of a multiplicity or of a spectrum
+   ! where its cross section is zero changes nothing: its lower side
+   ! is not added to the grid (lzst); nzs counts them
+   ! (DLA, IAEA, 30 Dec 2026)
+   integer::nzr=0,nzs=0,kzr0=0
+   integer,dimension(:),allocatable::kzr
+   real(kr),dimension(:),allocatable::zra,zrb
+   logical::lz1=.false.,lzin=.false.
+   real(kr)::zr1=0,zr2=0
    ! ecpl: mean laboratory energy of the charged particle of a discrete
    ! level at the last energy of disbar (ebar is zero for these: the
    ! particle is deposited locally); a test quantity of hsel
@@ -2179,6 +2191,9 @@ contains
 
    !--store energy grid of the total cross section.
    call findf(matd,3,1,nin)
+   ! common grid: ranges where the cross sections of the tape are zero
+   ! (DLA, IAEA, 30 Dec 2026)
+   if (tolgr.gt.zero) call hzero(nin)
    npkk=npk
    if (kchk.eq.1) npkk=3*npk-2+ngk
    ! weights for the mt3 photons (DLA, IAEA, 18 Dec 2026)
@@ -10747,6 +10762,195 @@ contains
    return
    end function lowsid
 
+   subroutine hzero(ntape)
+   !-------------------------------------------------------------------
+   ! Ranges of incident energy where the cross sections of File 3 of
+   ! the pendf tape are zero (kzr = mt, zra to zrb): below the first
+   ! point and above the last one of every section too.  The tape is
+   ! at the head of mt1 on entry and on return.
+   ! (DLA, IAEA, 30 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf ! provides endf routines and variables
+   ! externals
+   integer::ntape
+   ! internals
+   integer::nb,nw,l,i,mt
+   real(kr),dimension(:),allocatable::a
+   integer,parameter::nwa=20000
+
+   nzr=0
+   allocate(a(nwa))
+   do
+      call contio(ntape,0,0,a,nb,nw)
+      if (math.ne.matd.or.mfh.ne.3) exit
+      mt=mth
+      call tab1io(ntape,0,0,a,nb,nw)
+      l=6+2*nint(a(5))
+      call zrbeg(mt)
+      do
+         do i=l+1,nw-1,2
+            call zrpt(a(i),a(i+1))
+         enddo
+         if (nb.eq.0) exit
+         call moreio(ntape,0,0,a,nb,nw)
+         l=0
+      enddo
+      call zrend
+      call tosend(ntape,0,0,a)
+   enddo
+   deallocate(a)
+   call findf(matd,3,1,ntape)
+   return
+   end subroutine hzero
+
+   subroutine zrbeg(k)
+   !-------------------------------------------------------------------
+   ! Start of the table with key k (see hzero).
+   ! (DLA, IAEA, 30 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::k
+
+   kzr0=k
+   lz1=.true.
+   lzin=.false.
+   return
+   end subroutine zrbeg
+
+   subroutine zrpt(x,y)
+   !-------------------------------------------------------------------
+   ! Next point of the table: a range of zeros goes from its first to
+   ! its last point with zero.  (DLA, IAEA, 30 Dec 2026)
+   !-------------------------------------------------------------------
+   real(kr)::x,y
+   real(kr),parameter::eps=5.e-10_kr
+   real(kr),parameter::zero=0
+
+   if (lz1) then
+      ! zero below the first point
+      lz1=.false.
+      zr1=0
+      if (y.eq.zero) then
+         lzin=.true.
+      else
+         zr2=x*(1-3*eps)
+         call zradd
+      endif
+   else if (y.eq.zero) then
+      if (.not.lzin) zr1=x
+      lzin=.true.
+   else if (lzin) then
+      call zradd
+      lzin=.false.
+   endif
+   zr2=x
+   return
+   end subroutine zrpt
+
+   subroutine zrend
+   !-------------------------------------------------------------------
+   ! End of the table: zero above the last point.
+   ! (DLA, IAEA, 30 Dec 2026)
+   !-------------------------------------------------------------------
+   real(kr),parameter::eps=5.e-10_kr
+   real(kr),parameter::big=1.e30_kr
+
+   if (.not.lzin) zr1=zr2*(1+3*eps)
+   zr2=big
+   if (.not.lz1) call zradd
+   return
+   end subroutine zrend
+
+   subroutine zradd
+   !-------------------------------------------------------------------
+   ! Store the range zr1 to zr2 of the table kzr0.
+   ! (DLA, IAEA, 30 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::n
+   integer,dimension(:),allocatable::k
+   real(kr),dimension(:),allocatable::t
+
+   if (.not.allocated(kzr)) then
+      allocate(kzr(2000))
+      allocate(zra(2000))
+      allocate(zrb(2000))
+   endif
+   if (nzr.ge.size(kzr)) then
+      n=2*size(kzr)
+      allocate(k(n))
+      k(1:nzr)=kzr(1:nzr)
+      call move_alloc(k,kzr)
+      allocate(t(n))
+      t(1:nzr)=zra(1:nzr)
+      call move_alloc(t,zra)
+      allocate(t(n))
+      t(1:nzr)=zrb(1:nzr)
+      call move_alloc(t,zrb)
+   endif
+   nzr=nzr+1
+   kzr(nzr)=kzr0
+   zra(nzr)=zr1
+   zrb(nzr)=zr2
+   return
+   end subroutine zradd
+
+   subroutine lzrng(k,x,lk,lz)
+   !-------------------------------------------------------------------
+   ! lk: there is a table with key k; lz: it is zero at x, as the tape
+   ! can hold it.  (DLA, IAEA, 30 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides eprt
+   integer::k
+   real(kr)::x
+   logical::lk,lz
+   integer::i
+   real(kr)::xx
+   real(kr),parameter::eps=5.e-10_kr
+
+   lk=.false.
+   lz=.false.
+   xx=eprt(x,0)
+   do i=1,nzr
+      if (kzr(i).ne.k) cycle
+      lk=.true.
+      if (xx.ge.zra(i)*(1-eps).and.xx.le.zrb(i)*(1+eps)) then
+         lz=.true.
+         return
+      endif
+   enddo
+   return
+   end subroutine lzrng
+
+   logical function lzst(mf,mt,x)
+   !-------------------------------------------------------------------
+   ! True when a step at x of a table of file mf, reaction mt, changes
+   ! nothing because the quantity that the table multiplies is zero
+   ! there: the cross section of the pendf tape; for the spectra of
+   ! File 15 the continuum photons of File 13 or 12.  A value of File
+   ! 13 is itself a cross section, and a reaction that is not on the
+   ! tape is not known: false.  (DLA, IAEA, 30 Dec 2026)
+   !-------------------------------------------------------------------
+   integer::mf,mt
+   real(kr)::x
+   logical::lk,lz
+
+   lzst=.false.
+   if (mt.lt.1.or.mt.gt.999.or.mf.eq.13) return
+   if (mf.eq.15) then
+      call lzrng(mt+1000,x,lk,lz)
+      if (lk) then
+         lzst=lz
+      else
+         call lzrng(mt+2000,x,lk,lz)
+         lzst=lz
+         if (.not.lz) call lzrng(mt,x,lk,lzst)
+      endif
+   else
+      call lzrng(mt,x,lk,lzst)
+   endif
+   if (lzst) nzs=nzs+1
+   return
+   end function lzst
+
    subroutine adddk(e)
    !-------------------------------------------------------------------
    ! Store an energy on one side of a discontinuity of a table of the
@@ -10863,6 +11067,7 @@ contains
    ehgr=egt(ngt)
    ngc=0
    ndk=0
+   nzs=0
    call hstru(ntape)
    ! damage: the elastic recoil reaches the displacement energy at
    ! e = ed (a+1)**2 / (4 a) (onset of the elastic damage) and the
@@ -10984,6 +11189,9 @@ contains
      &''   points of the subdivision added .... '',i10)') nt,ne2,nd,ns
    if (nin.gt.0) write(nsyso,'(&
      &''   (inside a step of the tape, left out) '',i9)') nin
+   if (nzs.gt.0) write(nsyso,'(&
+     &''   (steps where the cross section is zero, side not added) '',i9)')&
+     nzs
    return
    end subroutine hcand
 
@@ -11004,6 +11212,7 @@ contains
    integer::nbt(20),inl(20)
    real(kr)::x,xl,yl
    logical::first
+   integer::kz
 
    call tab1io(ntape,0,0,a,nb,nw)
    c2=a(2)
@@ -11016,6 +11225,12 @@ contains
    xl=0
    yl=0
    ip=0
+   ! photons with a continuous spectrum (File 15): where they are not
+   ! produced (DLA, IAEA, 30 Dec 2026)
+   kz=0
+   if (lx.and.mfh.eq.13.and.l2.eq.1) kz=mt+1000
+   if (lx.and.mfh.eq.12.and.l2.eq.1) kz=mt+2000
+   if (kz.gt.0) call zrbeg(kz)
    nbt=0
    inl=2
    do j=1,min(nr,20)
@@ -11036,23 +11251,32 @@ contains
                      exit
                   endif
                enddo
+               ! (no side where the cross section is zero: lzst)
+               ! (DLA, IAEA, 30 Dec 2026)
                if (x.eq.xl) then
-                  call addce(eshade(x),mt)
-                  call adddk(eshade(x))
-                  call adddk(x)
+                  if (.not.lzst(mfh,mt,x)) then
+                     call addce(eshade(x),mt)
+                     call adddk(eshade(x))
+                     call adddk(x)
+                  endif
                else if (law.eq.1.and.a(i+1).ne.yl) then
                   ! histogram: the value steps at this energy
+                  if (.not.lzst(mfh,mt,x)) then
+                     call addce(eshade(x),mt)
+                     call adddk(eshade(x))
+                     call adddk(x)
+                  endif
+               endif
+            else if (a(i+1).ne.0) then
+               ! the table starts with a value different from zero
+               if (.not.lzst(mfh,mt,x)) then
                   call addce(eshade(x),mt)
                   call adddk(eshade(x))
                   call adddk(x)
                endif
-            else if (a(i+1).ne.0) then
-               ! the table starts with a value different from zero
-               call addce(eshade(x),mt)
-               call adddk(eshade(x))
-               call adddk(x)
             endif
             call addce(x,mt)
+            if (kz.gt.0) call zrpt(x,a(i+1))
             xl=x
             yl=a(i+1)
             first=.false.
@@ -11062,11 +11286,14 @@ contains
          ! the table ends with a value different from zero
          if (lx.and..not.first) then
             if (yl.ne.0) then
-               call addce(eshadu(xl),mt)
-               call adddk(xl)
-               call adddk(eshadu(xl))
+               if (.not.lzst(mfh,mt,xl)) then
+                  call addce(eshadu(xl),mt)
+                  call adddk(xl)
+                  call adddk(eshadu(xl))
+               endif
             endif
          endif
+         if (kz.gt.0) call zrend
          exit
       endif
       call moreio(ntape,0,0,a,nb,nw)
@@ -11178,7 +11405,9 @@ contains
                else
                   call tab1x(ntape,a,mt,.false.,e,l1,l2,n2)
                endif
-               if (e.eq.el) call addce(eshade(e),mt)
+               if (e.eq.el) then
+                  if (.not.lzst(mf,mt,e)) call addce(eshade(e),mt)
+               endif
                call addce(e,mt)
                el=e
             enddo
@@ -11198,7 +11427,9 @@ contains
                el=-1
                do ie=1,ne
                   call tab1x(ntape,a,mt,.false.,e,l1,l2,n2)
-                  if (e.eq.el) call addce(eshade(e),mt)
+                  if (e.eq.el) then
+                     if (.not.lzst(mf,mt,e)) call addce(eshade(e),mt)
+                  endif
                   ! histogram between incident energies: the spectrum
                   ! steps at the end of the interval (DLA, IAEA, 29 Dec 2026)
                   lw5=2
@@ -11209,9 +11440,11 @@ contains
                      endif
                   enddo
                   if (lw5.eq.1.and.ie.gt.1) then
-                     call addce(eshade(e),mt)
-                     call adddk(eshade(e))
-                     call adddk(e)
+                     if (.not.lzst(mf,mt,e)) then
+                        call addce(eshade(e),mt)
+                        call adddk(eshade(e))
+                        call adddk(e)
+                     endif
                   endif
                   call addce(e,mt)
                   el=e
@@ -11238,7 +11471,9 @@ contains
                el=-1
                do ie=1,ne
                   call listx(ntape,a,e,l1,l2,n2)
-                  if (e.eq.el) call addce(eshade(e),mt)
+                  if (e.eq.el) then
+                     if (.not.lzst(mf,mt,e)) call addce(eshade(e),mt)
+                  endif
                   call addce(e,mt)
                   el=e
                enddo
@@ -11252,7 +11487,9 @@ contains
                   call tab2io(ntape,0,0,a,nb,nw)
                   e=a(2)
                   nmu=nint(a(6))
-                  if (e.eq.el) call addce(eshade(e),mt)
+                  if (e.eq.el) then
+                     if (.not.lzst(mf,mt,e)) call addce(eshade(e),mt)
+                  endif
                   call addce(e,mt)
                   el=e
                   do imu=1,nmu

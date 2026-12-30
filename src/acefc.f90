@@ -8167,7 +8167,7 @@ contains
       signow=sigfig(signow,7,0)
       xss(esz+nes+j)=sigfig(xss(esz+nes+j)+signow,9,0)
       xss(esz+3*nes+j)=signow
-      call terpah(h,e,en,idis,scr(llht),npp,nrr)
+      call terpah(h,e,en,idis,scr(llht),npp,nrr,2)
       h=h/xss(esz+nes+j)
       if (izai.le.2004) h=0
       write(nsyso,'(5x,1p,4e12.4)') xss(esz+j),&
@@ -10516,7 +10516,7 @@ contains
    integer::ne,lc,imu,nexl,nc,ic,nexd,k,lep,nd,na,ncyc,ki
    integer::nyp,mtl,loct,nd0,mtdold,jj,kk
    integer::jp,jpn,jpp
-   integer::nlin5,nwlin
+   integer::nlin5,nwlin,nmiss
    logical::lsame
    real(kr)::awr,eg,egamma,ei,en,ep,epu,ef,el,e1,teste,renorm,r
    real(kr),dimension(:),allocatable::scr
@@ -10636,6 +10636,15 @@ contains
                   ie=ie+1
                   if (abs(xss(ie+esz)-e1).lt.teste) idone=1
                enddo
+               ! closest node: the grid may have pairs of nodes closer than
+               ! the tolerance at the thresholds (heatr with tolgr); with the
+               ! lower one no other point matched and the section was lost
+               ! (DLA, IAEA, 30 Dec 2026)
+               do while (ie.lt.nes)
+                  if (abs(xss(ie+1+esz)-e1).ge.abs(xss(ie+esz)-e1)) exit
+                  ie=ie+1
+               enddo
+               nmiss=0
                xss(nex)=ie
                nex=nex+1
                je=0
@@ -10653,7 +10662,22 @@ contains
                      jscr=1-2*nlast-1
                      nlast=nlast+nw/2
                   endif
+                  ! node of the grid that is not in the table and is closer
+                  ! than the tolerance to the next one: it takes the value of
+                  ! the point (DLA, IAEA, 30 Dec 2026)
+                  do while (jn.gt.0.and.ie+je.lt.nes)
+                     if (abs(xss(esz+ie+je+1)-scr(jscr+2*i-1)).ge.&
+                       abs(xss(esz+ie+je)-scr(jscr+2*i-1))) exit
+                     if (abs(xss(esz+ie+je)-scr(jscr+2*i-1)).gt.&
+                       xss(esz+ie+je)/100000000) exit
+                     je=je+1
+                     jn=jn+1
+                     if (scr(jscr+2*i).ne.zero) jlast=jn
+                     xss(jn+nex)=scr(jscr+2*i)
+                  enddo
                   teste=xss(esz+ie+je)/100000000
+                  if (abs(scr(jscr+2*i-1)-xss(esz+ie+je)).gt.teste)&
+                    nmiss=nmiss+1
                   if (abs(scr(jscr+2*i-1)-xss(esz+ie+je)).le.teste) then
                      je=je+1
                      if (scr(jscr+2*i).eq.zero.and.jlast.eq.0.and.&
@@ -10666,6 +10690,14 @@ contains
                   endif
                enddo
                if (jlast.lt.jn) jlast=jlast+1
+               if (nmiss.gt.0) then
+                  write(line1,'(''mt'',i3,'' photon '',i3,'': '',i6,&
+                    &'' of '',i6,'' points of the file 13 section'')')&
+                    mtd,ik+1,nmiss,n
+                  write(line2,'(''are not on the energy grid of the ace'',&
+                    &'' file and are not used'')')
+                  call mess('acelpp',trim(line1),trim(line2))
+               endif
                n=jlast
                xss(nex-1)=jfirst
                if (ie.ne.jfirst) ie=jfirst
@@ -11599,7 +11631,7 @@ contains
    return
    end subroutine acehpd
 
-   subroutine terpah(h,e,en,idis,a,ip,ir)
+   subroutine terpah(h,e,en,idis,a,ip,ir,mt)
    !-------------------------------------------------------------------
    ! terpa for the tables of the mean energy of a particle against the
    ! incident energies of its distribution (heating of the particle
@@ -11610,10 +11642,15 @@ contains
    ! the heating of the particle was zero at that point with the
    ! production right (FENDL-3.2d B-10, Cl-35, Pb-206, Pb-208; same in
    ! the LANL code).  (DLA, IAEA, 23 Dec 2026)
+   ! In the elastic scattering (mt=2) the energy of the recoil is
+   ! proportional to the incident energy: the first value is scaled
+   ! with it.  FENDL-3.2d p + He-3 has the cross section from 1 keV and
+   ! the angular table from 100 keV: the constant value (6 keV) was
+   ! above the incident energy.  (DLA, IAEA, 30 Dec 2026)
    !-------------------------------------------------------------------
    use endf ! provides terpa
    ! externals
-   integer::idis,ip,ir
+   integer::idis,ip,ir,mt
    real(kr)::h,e,en,a(*)
    ! internals
    integer::l1
@@ -11623,6 +11660,7 @@ contains
    ex=e
    if (ex.lt.a(l1)) ex=a(l1)
    call terpa(h,ex,en,idis,a,ip,ir)
+   if (mt.eq.2.and.e.lt.a(l1)) h=h*e/a(l1)
    return
    end subroutine terpah
 
@@ -12213,7 +12251,7 @@ contains
                npp=2
                do ie=it,nes
                   e=xss(esz+ie-1)
-                  call terpah(h,e,en,idis,scr(llht),npp,nrr)
+                  call terpah(h,e,en,idis,scr(llht),npp,nrr,mt)
                   xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)&
                     +h*xss(hpd+2+ie-it)
                enddo
@@ -12352,7 +12390,7 @@ contains
                   npp=2
                   do ie=it,nes
                      e=xss(esz+ie-1)
-                     call terpah(h,e,en,idis,scr(llht),npp,nrr)
+                     call terpah(h,e,en,idis,scr(llht),npp,nrr,mt)
                      ss=0
                      if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
                      xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+y2*h*ss
@@ -12476,7 +12514,7 @@ contains
                   npp=2
                   do ie=it,nes
                      e=xss(esz+ie-1)
-                     call terpah(h,e,en,idis,scr(llht),npp,nrr)
+                     call terpah(h,e,en,idis,scr(llht),npp,nrr,mt)
                      ss=0
                      if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
                      xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+y2*h*ss
@@ -12682,7 +12720,7 @@ contains
                      npp=2
                      do ie=it,nes
                         e=xss(esz+ie-1)
-                        call terpah(h,e,en,idis,scr(llht),npp,nrr)
+                        call terpah(h,e,en,idis,scr(llht),npp,nrr,mt)
                         ss=0
                         if (ie.ge.iaa) ss=xss(2+k+ie-iaa)
                         xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)+h*ss
@@ -13167,7 +13205,7 @@ contains
                      npp=2
                      do ie=it,nes
                         e=xss(esz+ie-1)
-                        call terpah(h,e,en,idis,scr(llh),npp,nrr)
+                        call terpah(h,e,en,idis,scr(llh),npp,nrr,mt)
                         xss(hpd+2+naa+ie-it)=xss(hpd+2+naa+ie-it)&
                           +h*scr(lld+ie-it)
                      enddo
@@ -13392,7 +13430,7 @@ contains
                         do ie=it,nes
                            e=xss(esz+ie-1)
                            if (law.eq.1) then
-                              call terpah(h,e,en,idis,scr(llh),npp,nrr)
+                              call terpah(h,e,en,idis,scr(llh),npp,nrr,mt)
                            else
                               tt1=amass*(amass+1-aprime)/aprime
                               tt2=1+((1+amass)/amass)*(q/e)
@@ -13842,7 +13880,7 @@ contains
                      npy=2
                      do ie=it,nes
                         e=xss(esz+ie-1)
-                        call terpah(h,e,en,idis,scr(llht),npp,nrr)
+                        call terpah(h,e,en,idis,scr(llht),npp,nrr,mt)
                         call terpa(y,e*emev,en,idis,scr(lly),npy,nry)
                         h=h*y
                         ss=0
@@ -13997,7 +14035,7 @@ contains
                   do ie=iaa,nes
                      e=xss(esz+ie-1)*emev
                      if (law.eq.1) then
-                        call terpah(h,e,en,idis,scr(llh),npp,nrr)
+                        call terpah(h,e,en,idis,scr(llh),npp,nrr,mt)
                         ! yield at this energy, own tab1 (DLA, IAEA, 19 Oct 2026)
                         call terpa(y,e,en,idis,scr(lly),npy,nry)
                         h=h*y
@@ -14090,7 +14128,7 @@ contains
                   npp=2
                   do ie=iaa,nes
                      e=xss(esz+ie-1)*emev
-                     call terpah(h,e,en,idis,scr(llht),npp,nrr)
+                     call terpah(h,e,en,idis,scr(llht),npp,nrr,mt)
                      if (xss(esz+nes+ie-1).ne.zero) then
                        h=(h/emev)*xss(2+k+ie-iaa)/xss(esz+nes+ie-1)
                        xss(esz+4*nes+ie-1)=&
