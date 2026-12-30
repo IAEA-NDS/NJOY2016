@@ -36,7 +36,9 @@ emitted particle; GROUPR: interpolation law after a change of region, relativist
 File 15 between incident energies (NJOY2016 issues). Tenth part of the same version: ACER: energy grid of incident charged
 particles, neutrons per fission, equal light products, check run; GROUPR: spectra of File 6 near thresholds, end of the data, recoil matrices,
 flux read from tape (NJOY2016 issues). Eleventh part of the same version: MATXSR: fine group structures, delayed spectra, checks of
-the input and speed; GAMINR: incoherent scattering of light elements (NJOY2016 issues); GROUPR: norm of the elastic matrices of heavy nuclides.
+the input and speed; GAMINR: incoherent scattering of light elements (NJOY2016 issues); GROUPR: norm of the elastic matrices of heavy nuclides. Twelfth part of the same version:
+ACER: photon sections of File 13 with nodes very close to each other in the energy grid (NJOY2016 issue). Thirteenth part of the same version:
+HEATR and BROADR: nodes that are not needed in the energy grid.
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -609,6 +611,17 @@ the input and speed; GAMINR: incoherent scattering of light elements (NJOY2016 i
   - groupr: the elastic matrices of heavy nuclides above 25 MeV, where the Legendre expansion becomes negative, are normalized to the cross
     section (up to 0.12 % off since the correction of the negative values in this version).
   - Tests 03 and 30: reference tapes updated.
+  - acer: a photon section given as a cross section (File 13) was written with one point when the energy grid has a node less than 1e-8 below its
+    first energy (option tolgr of heatr): the total photon production was right, but the photons of the reaction could not be sampled. Now the
+    closest node is taken, and there is a message when points of the section are not on the grid.
+  - heatr with tolgr: the lower side of a step of a table of the evaluation is added to the grid only where the cross section of the reaction is
+    not zero. A yield that starts at 1 at a threshold gave a node just below it, without effect on any result.
+  - broadr: a reaction below 1e-7 b in the whole interval is not tested for convergence. The elastic cross section of Fe-57, at its lower limit of
+    1e-8 b, was refined to the last digit of the energies.
+  - acer, incident charged particles: the heating of the elastic scattering below the first energy of its angular table is proportional to the
+    energy (p + He-3 below 100 keV: it was zero, and constant since the correction of the first energy in this version).
+  - broadr, groupr: two protections without effect on the results, found with a diagnostic build (array bounds, uninitialized reals).
+  - Tests 15, 16, 17, 20, 31, 37 and 82: reference tapes updated (BROADR, nodes that are not needed).
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:
