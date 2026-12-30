@@ -1731,6 +1731,12 @@ contains
    ! fission) were off by up to tens of percent between the output
    ! nodes (DLA, IAEA, 27 Dec 2026)
    real(kr),parameter::ssmall=1.e-10_kr
+   ! nor a reaction that is below sabs (barns) in the whole interval:
+   ! with the cut of 1.e-10 the elastic cross section of Fe-57 at its
+   ! lower limit of 1.e-8 b (negative in the evaluation) was refined
+   ! to the last digit of the energies, 5000 nodes more
+   ! (DLA, IAEA, 30 Dec 2026)
+   real(kr),parameter::sabs=1.e-7_kr
    real(kr),parameter::tenth=1.e-1_kr
    real(kr),parameter::zero=0
    save ks,es,js,ss,tt,sn,dl,tt1old
@@ -1756,6 +1762,9 @@ contains
       lps=.false.
       lpt=.false.
       dxn=0
+      ! no output point yet: the step from it is computed below but
+      ! only used after three points (DLA, IAEA, 30 Dec 2026)
+      tt(1)=0
       lpend=.false.
    endif
    if (klow.eq.1) go to 110
@@ -1891,6 +1900,7 @@ contains
    do 145 i=1,nreac
    if (stot.lt. errmin) go to 145
    if (abs(sn(i)/stot).lt.ssmall) go to 145
+   if (max(abs(sn(i)),abs(ss(i,is)),abs(ss(i,is-1))).lt.sabs) go to 145
    if (ss(i,is-1).gt.rmax*ss(i,is)) go to 170
    if (ss(i,is-1).lt.ss(i,is)/rmax) go to 170
    si=f*ss(i,is-1)+(1-f)*ss(i,is)
