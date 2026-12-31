@@ -64,11 +64,14 @@ contains
    real(kr)::awprec,awpp
    real(kr)::ylo,yhi
    integer::mf1215
-   integer,parameter::mmax=1000
+   ! largest number of sections known 550, IAEA/PD-2019.1 Tm-169 (1000
+   ! before) (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::mmax=2000
    integer::mfm(mmax),mtm(mmax),nr6(mmax)
    real(kr)::fnubar(300)
    character(8)::hdt
    real(kr),dimension(:),allocatable::scr
+   real(kr),dimension(:),allocatable::dic
    real(kr),parameter::emev=1.e6_kr
    real(kr),parameter::etop=1.e10_kr
    real(kr),parameter::small=1.e-12_kr
@@ -151,10 +154,12 @@ contains
    mt452=0
    mt456=0
    mf1215=0
-   call dictio(nin,0,0,scr,nb,nw)
+   ! the sections are read on the tape: the directory of mf1 is not
+   ! reliable (DLA, IAEA, 31 Dec 2026)
+   call secdic(nin,matd,nx,29,dic,nw)
    do i=1,nw,6
-      mfd=nint(scr(i+2))
-      mtd=nint(scr(i+3))
+      mfd=nint(dic(i+2))
+      mtd=nint(dic(i+3))
       if (mfd.ge.12.and.mfd.le.15) mf1215=mf1215+1
       if (mfd.eq.1.and.mtd.eq.452) mt452=1
       if (mfd.eq.1.and.mtd.eq.456) mt456=1
