@@ -1146,9 +1146,12 @@ contains
    real(kr)::x
    ! internals
    real(kr)::xn
+   real(kr),parameter::vlow=1.e-99_kr
 
    xn=x
-   if (logx.eq.1) xn=log10(xn)
+   !--values that are not positive go far below a logarithmic axis
+   !--(they were NaN in the PostScript) (DLA, IAEA, 31 Dec 2026)
+   if (logx.eq.1) xn=log10(max(xn,vlow))
    xscale=(xn-fvx)/dvx
    return
    end function xscale
@@ -1161,9 +1164,12 @@ contains
    real(kr)::y
    ! internals
    real(kr)::yn
+   real(kr),parameter::vlow=1.e-99_kr
 
    yn=y
-   if (logy.eq.1) yn=log10(yn)
+   !--values that are not positive go far below a logarithmic axis
+   !--(they were NaN in the PostScript) (DLA, IAEA, 31 Dec 2026)
+   if (logy.eq.1) yn=log10(max(yn,vlow))
    yscale=(yn-fvy)/dvy
    return
    end function yscale
@@ -1176,9 +1182,12 @@ contains
    real(kr)::z
    ! internals
    real(kr)::zn
+   real(kr),parameter::vlow=1.e-99_kr
 
    zn=z
-   if (logz.eq.1) zn=log10(zn)
+   !--values that are not positive go far below a logarithmic axis
+   !--(they were NaN in the PostScript) (DLA, IAEA, 31 Dec 2026)
+   if (logz.eq.1) zn=log10(max(zn,vlow))
    zscale=(zn-fvz)/dvz
    return
    end function zscale

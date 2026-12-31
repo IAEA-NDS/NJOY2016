@@ -339,6 +339,7 @@ contains
    real(kr)::factx,facty
    real(kr)::xx,yy,zz
    character(80)::text
+   character(60)::strng
    ! modified (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com)
    integer,parameter::mmax=50000   !same in plotr and viewr
    integer,parameter::maxaa=5000000
@@ -660,7 +661,9 @@ contains
                   zz2=z(2)
                   if (zz1.eq.flag.and.zz2.eq.flag) then
                      idone=1
-                  else
+                  !--no point is stored beyond the arrays
+                  !--(DLA, IAEA, 31 Dec 2026)
+                  else if (i.le.mmax) then
                      x(i)=z(1)*factx
                      y(i)=z(2)*facty
                      dym(i)=z(3)*facty
@@ -675,6 +678,12 @@ contains
                   endif
                enddo
                n=i-1
+               if (n.gt.mmax) then
+                  write(strng,'(''curve with'',i9,'' points'')') n
+                  write(text,'(''truncated at'',i8,'' points'')') mmax
+                  call mess('viewr',strng,text)
+                  n=mmax
+               endif
 
             !--format 1 for 3-d data
             !--assume same x grids for each value of y
@@ -866,7 +875,8 @@ contains
    real(kr)::xpos,ypos
    real(kr)::x(n),y(n),dxm(n),dxp(n),dym(n),dyp(n)
    ! internals
-   integer::i,major,minor,ixlft,ibot,itic
+   integer::i,j,major,minor,ixlft,ibot,itic
+   logical::logx,logy
    real(kr)::wt,xstep,ystep,top,xlft,bot,xop,yop,rstep,rop
    real(kr)::bar,w,ssym,rmin,rmax
    real(kr),parameter::shade=.99e0_kr
@@ -910,21 +920,39 @@ contains
       if (xstp.eq.zero.or.ystp.eq.zero) then
 
          !--search for min and max values
+         !--only positive values for logarithmic axes (a zero gave
+         !--limits that never ended the axis) (DLA, IAEA, 31 Dec 2026)
+         logx=itype.ge.3
+         logy=itype.eq.2.or.itype.eq.4
+         if (iplot.lt.-1) logy=jtype.eq.2
          if (xstp.eq.zero) then
-            xmin=x(1)
-            xmax=x(1)
+            j=1
+            if (logx) then
+               do while (j.lt.n.and.x(j).le.zero)
+                  j=j+1
+               enddo
+            endif
+            xmin=x(j)
+            xmax=x(j)
          endif
          if (ystp.eq.zero.or.iplot.ge.-1) then
             if (ystp.eq.zero) then
-               ymax=y(1)
-               ymin=y(1)
+               j=1
+               if (logy) then
+                  do while (j.lt.n.and.y(j).le.zero)
+                     j=j+1
+                  enddo
+               endif
+               ymax=y(j)
+               ymin=y(j)
             endif
             do i=2,n
-               if (xstp.eq.zero.and.iplot.ge.-1) then
+               if (xstp.eq.zero.and.iplot.ge.-1.and.&
+                 (x(i).gt.zero.or..not.logx)) then
                   if (x(i).lt.xmin) xmin=x(i)
                   if (x(i).gt.xmax) xmax=x(i)
                endif
-               if (ystp.eq.zero) then
+               if (ystp.eq.zero.and.(y(i).gt.zero.or..not.logy)) then
                   if (y(i).lt.ymin.and.y(i).ne.small) ymin=y(i)
                   if (y(i).gt.ymax) ymax=y(i)
                endif
@@ -952,6 +980,7 @@ contains
       !--adjust limits for log scales
       !--limit number of x and y decades
       if (iplot.ge.-1.and.itype.ge.3.and.xstp.eq.zero) then
+         call posval('x',xmin,xmax)
          top=log10(xmax)
          if (xmax.ne.twenty) then
             if (top.ge.zero) xmax=ten**int(top+shade)
@@ -962,10 +991,12 @@ contains
          if (xlft.gt.zero) xmin=ten**ixlft
          if (xlft.lt.zero) xmin=ten**(ixlft-1)
          if (xmax/xmin.gt.ten**13) xmin=ten**int(top-13)
+         if (xmax.le.xmin) xmax=ten*xmin
       endif
       if (iplot.lt.-1.or.itype.eq.2.or.itype.eq.4) then
          if (iplot.ge.-1.or.jtype.eq.2) then
             if (ystp.eq.zero) then
+               call posval('y',ymin,ymax)
                top=log10(ymax)
                if (top.ge.zero) ymax=ten**int(top+shade)
                if (top.lt.zero) ymax=ten**int(top)
@@ -974,6 +1005,7 @@ contains
                if (bot.gt.zero) ymin=ten**ibot
                if (bot.lt.zero) ymin=ten**(ibot-1)
                if (ymax/ymin.gt.ten**8) ymin=ten**int(top-8)
+               if (ymax.le.ymin) ymax=ten*ymin
             endif
          endif
       endif
@@ -987,6 +1019,8 @@ contains
          yop=ystep
          if (itype.eq.3.or.itype.eq.4) xop=0
          if (itype.eq.2.or.itype.eq.4) yop=0
+         if (xop.eq.zero) call loglim('x',xmin,xmax)
+         if (yop.eq.zero) call loglim('y',ymin,ymax)
          call axis2(xmin,xmax,xop,xl,-nx,itic,0,xg,&
            zero,zero,one,zero,zero,one,0)
          call axis2(xmin,xmax,xop,' ',0,-itic,0,xg,&
@@ -1004,6 +1038,7 @@ contains
          rstep=ystep
          rop=rstep
          if (jtype.eq.2) rop=0
+         if (rop.eq.zero) call loglim('right',rmin,rmax)
          call axis2(rmin,rmax,rop,rl,-nr,-itic,0,yg,&
            xg,zero,zero,one,-one,zero,1)
          call axis2(rmin,rmax,rop,' ',0,itic,0,yg,&
@@ -1277,6 +1312,7 @@ contains
    real(kr)::wt,xlo,xhi,ylo,yhi,zlo,zhi,xn,yn,zn,yy
    real(kr)::top,bot,xop,yop,zop
    integer::lll(length)
+   logical::logx,logy,logz
    real(kr)::x(lenxyz),y(lenxyz),z(lenxyz)
    real(kr),parameter::big=1.e10_kr
    real(kr),parameter::d0=.001e0_kr
@@ -1306,6 +1342,11 @@ contains
    yhi=-big
    zlo=big
    zhi=-big
+   !--only positive values for logarithmic axes
+   !--(DLA, IAEA, 31 Dec 2026)
+   logx=itype.eq.3.or.itype.eq.4
+   logy=itype.eq.2.or.itype.eq.4
+   logz=jtype.eq.2
    i=1
    j=1
    nn=1
@@ -1314,15 +1355,21 @@ contains
       yn=xyz(i)
       nn=nint(xyz(i+1))
       if (nn.ne.0) then
-         if (yn.lt.ylo) ylo=yn
-         if (yn.gt.yhi) yhi=yn
+         if (yn.gt.zero.or..not.logy) then
+            if (yn.lt.ylo) ylo=yn
+            if (yn.gt.yhi) yhi=yn
+         endif
          do k=1,nn
             xn=xyz(i+2*k)
-            if (xn.lt.xlo) xlo=xn
-            if (xn.gt.xhi) xhi=xn
+            if (xn.gt.zero.or..not.logx) then
+               if (xn.lt.xlo) xlo=xn
+               if (xn.gt.xhi) xhi=xn
+            endif
             zn=xyz(i+2*k+1)
-            if (zn.lt.zlo) zlo=zn
-            if (zn.gt.zhi) zhi=zn
+            if (zn.gt.zero.or..not.logz) then
+               if (zn.lt.zlo) zlo=zn
+               if (zn.gt.zhi) zhi=zn
+            endif
          enddo
          i=i+2+2*nn
          j=j+1
@@ -1341,6 +1388,7 @@ contains
          call ascalv(2,zmin,zmax,major,minor)
          zstp=(zmax-zmin)/major
       else
+         call posval('z',zmin,zmax)
          top=log10(zmax)
          itop=int(top)
          if (top.lt.zero) itop=itop-1
@@ -1358,6 +1406,7 @@ contains
          if (bot.ge.ibot+1-d0) zmin=ibot+1
          zmin=ten**zmin
          if (zmax/zmin.gt.ten**13) zmin=ten**(itop-13)
+         if (zmax.le.zmin) zmax=ten*zmin
       endif
    endif
 
@@ -1369,6 +1418,7 @@ contains
          call ascalv(2,ymin,ymax,major,minor)
          ystp=(ymax-ymin)/major
       else
+         call posval('y',ymin,ymax)
          top=log10(ymax)
          itop=int(top)
          if (top.lt.zero) itop=itop-1
@@ -1386,6 +1436,7 @@ contains
          if (bot.ge.ibot+1-d0) ymin=ibot+1
          ymin=ten**ymin
          if (ymax/ymin.gt.ten**13) ymin=ten**(itop-13)
+         if (ymax.le.ymin) ymax=ten*ymin
       endif
    endif
 
@@ -1397,6 +1448,7 @@ contains
          call ascalv(2,xmin,xmax,major,minor)
          xstp=(xmax-xmin)/major
       else
+         call posval('x',xmin,xmax)
          top=log10(xmax)
          itop=int(top)
          if (top.lt.zero) itop=itop-1
@@ -1414,12 +1466,14 @@ contains
          if (bot.ge.ibot+1-d0) xmin=ibot+1
          xmin=ten**xmin
          if (xmax/xmin.gt.ten**13) xmin=ten**(itop-13)
+         if (xmax.le.xmin) xmax=ten*xmin
       endif
    endif
 
    !--draw 3d z axis, which uses 2d right axis parameters
    zop=zstp
    if (jtype.eq.2) zop=0
+   if (zop.eq.zero) call loglim('z',zmin,zmax)
    if (x3.gt.zero) then
       call axis3(zmin,zmax,zop,rl,nr,1,1,z3,zero,zero,zero,&
         zero,zero,one,zero,-one,zero,1)
@@ -1431,12 +1485,14 @@ contains
    !--draw 3d x axis
    xop=xstp
    if (itype.eq.3.or.itype.eq.4) xop=0
+   if (xop.eq.zero) call loglim('x',xmin,xmax)
    call axis3(xmin,xmax,xop,xl,-nx,-1,0,x3,zero,zero,zero,&
      one,zero,zero,zero,one,zero,0)
 
    !--draw 3d y axis
    yop=ystp
    if (itype.eq.2.or.itype.eq.4) yop=0
+   if (yop.eq.zero) call loglim('y',ymin,ymax)
    if (x3.gt.zero) then
       call axis3(ymin,ymax,yop,yl,-ny,-1,0,y3,&
         x3,zero,zero,zero,one,zero,-one,zero,zero,0)
@@ -1558,6 +1614,8 @@ contains
       minor=0
       z1=0
       z2=2*z2
+      !--curve that is zero everywhere (DLA, IAEA, 31 Dec 2026)
+      if (z2.eq.zero) z2=1
       return
    endif
 
@@ -1668,5 +1726,45 @@ contains
    minor=nm*major
    return
    end subroutine ascalv
+
+   subroutine posval(axis,vmin,vmax)
+   !--------------------------------------------------------------------
+   ! Automatic scale of a logarithmic axis: limits 1 to 10, with a
+   ! message, when the data have no positive value.
+   ! (DLA, IAEA, 31 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides mess
+   ! externals
+   character(*)::axis
+   real(kr)::vmin,vmax
+   ! internals
+   real(kr),parameter::zero=0
+
+   if (vmin.gt.zero.and.vmax.gt.zero) return
+   call mess('viewr','no positive value for the logarithmic '//&
+     axis//' axis','limits 1 to 10 are used')
+   vmin=1
+   vmax=10
+   return
+   end subroutine posval
+
+   subroutine loglim(axis,vmin,vmax)
+   !--------------------------------------------------------------------
+   ! The limits of a logarithmic axis must be positive: with a zero
+   ! the axis has no end and the PostScript file fills the disk.
+   ! (DLA, IAEA, 31 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   character(*)::axis
+   real(kr)::vmin,vmax
+   ! internals
+   real(kr),parameter::zero=0
+
+   if (vmin.gt.zero.and.vmax.gt.zero) return
+   call error('viewr','limits of the logarithmic '//axis//&
+     ' axis','are not positive')
+   return
+   end subroutine loglim
 
 end module viewm
