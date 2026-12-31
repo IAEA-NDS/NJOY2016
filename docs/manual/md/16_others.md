@@ -2,7 +2,7 @@
 
 | Module | Change |
 |:--|:--------|
-| PLOTR, VIEWR | Array sizes (`mmax` 50 000, `maxaa` 5×10^5^ / 5×10^6^, `lenxyz` 10 000), consistent between the two modules |
+| PLOTR, VIEWR | Array sizes (`mmax` 50 000, `maxaa` 5×10^5^ / 5×10^6^, `lenxyz` 10 000), consistent between the two modules. VIEWR: a 2-d curve with more than 50 000 points is truncated with a message (NJOY2016 draws it wrong); on logarithmic axes the values that are zero or negative are not used for the automatic limits and are drawn below the frame, and limits that are not positive are an error (NJOY2016 does not end, or writes NaN); a constant curve has limits that are not equal |
 | LEAPR | Two write formats and an early return |
 | SAMM | Precision of `bigeta`; background R-matrix (LRF=7, KBK > 0) |
 | MATHM | New routine `eigsym` (eigenvalues of a symmetric matrix), used by ERRORR and COVR |

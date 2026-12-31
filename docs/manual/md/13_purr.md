@@ -26,6 +26,7 @@ card 2   matd ntemp nsigz nbin nladr iprint nunx ►smin ►iband
 - **`nunx` > 0.** Exactly `nunx` energies evenly spread in the grid of the evaluation, with the first and the last one (the tables ended below the top of the range). `nunx` = 0, all the energies, is recommended.
 - **Heating with several temperatures.** The type of heating (none, total only, with the partials 302, 318 and 402) is that of each temperature; it was that of the last one.
 - **Several unresolved ranges in one material** (no file of the present libraries): each range uses its own NRO and NAPS; two consecutive ranges are no longer taken as an overlap; a gap between two ranges or different LSSF stop the run; tables with different interpolation laws are given as lin-lin, with a message. The table of an energy-dependent radius of a resolved range is skipped (also in UNRESR).
+- **Orbital angular momentum.** Sequences with l = 0 to 5, with the penetrability and phase of RECONR (Chapter 2).
 - **Card 2, required values.** `nbin` (15 or more) and `nladr` have no default; the run stops when they are missing.
 
 FENDL-3.2d is processed with `smin` = 0.02.
