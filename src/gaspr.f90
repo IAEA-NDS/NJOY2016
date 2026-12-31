@@ -159,6 +159,7 @@ contains
    real(kr)::time,za,awr,zain,thrg,en,enext,y
    real(kr)::y203,y204,y205,y206,y207,yyy
    real(kr)::a(10000)
+   real(kr),dimension(:),allocatable::dic
    real(kr)::b(6)
    real(kr),dimension(:),allocatable::egas
    real(kr),dimension(:,:),allocatable::sgas
@@ -324,10 +325,13 @@ contains
       call moreio(nendf,0,0,a(1),nb,nw)
    enddo
    if (iverf.ne.4) nx=n2h
-   nw=nx
-   if (6*nx.gt.size(a)) call error('gaspr',&
-     'endf dictionary too long for the work array',' ')
-   call dictio(nendf,0,0,a(1),nb,nw)
+   ! the sections are read on the tape: the directory of mf1 is not
+   ! reliable (DLA, IAEA, 31 Dec 2026)
+   call secdic(nendf,matd,nx,6,dic,nw)
+   if (nw.gt.size(a)) call error('gaspr',&
+     'list of sections too long for the work array',' ')
+   a(1:nw)=dic(1:nw)
+   deallocate(dic)
    mf6mt5=0
    mf6m18=0
    nm6=0
