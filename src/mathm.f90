@@ -10,6 +10,7 @@ module mathm
    public eigsyv,ncmcor  ! (DLA, IAEA, 8 Dec 2026)
    public legpos,legfit,legtlt,legnod  ! (DLA, IAEA, 20 Dec 2026)
    public legzer,legpan  ! (DLA, IAEA, 29 Dec 2026)
+   public facts,facphi,unfac  ! (DLA, IAEA, 31 Dec 2026)
 
 contains
 
@@ -2281,6 +2282,156 @@ contains
    end subroutine ncmsol
 
    end subroutine ncmcor
+
+   subroutine facts (l,rho,se,pe)
+   !-------------------------------------------------------------------
+   ! Calculates penetration and shift factors (l = 0 to 5)
+   ! facts, facphi and unfac are used by reconr, unresr, purr and errorr
+   ! (each module had its own copy) (DLA, IAEA, 31 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   integer::l
+   real(kr)::rho,se,pe
+   ! internals
+   real(kr)::den,r2,r4,r6,r8,r10
+
+   r2=rho*rho
+   if (l.eq.0) then
+      se=0
+      pe=rho
+   else if (l.eq.1) then
+      den=1+r2
+      pe=r2*rho/den
+      se=-1/den
+   else if (l.eq.2) then
+      r4=r2*r2
+      den=3*r2+r4+9
+      pe=r4*rho/den
+      se=-(18+3*r2)/den
+   else if (l.eq.3) then
+      r4=r2*r2
+      r6=r4*r2
+      den=225+45*r2+6*r4+r6
+      pe=r6*rho/den
+      se=-(675+90*r2+6*r4)/den
+   else if (l.eq.4) then
+      r4=r2*r2
+      r6=r4*r2
+      r8=r4*r4
+      den=11025+1575*r2+135*r4+10*r6+r8
+      pe=r8*rho/den
+      se=-(44100+4725*r2+270*r4+10*r6)/den
+   else if (l.eq.5) then
+      ! l=5 (h wave): closed form of the recursion of the ENDF-6 manual,
+      ! Table D.1; se and pe were not defined for l above 4
+      ! (DLA, IAEA, 31 Dec 2026)
+      r4=r2*r2
+      r6=r4*r2
+      r8=r4*r4
+      r10=r8*r2
+      den=893025+99225*r2+6300*r4+315*r6+15*r8+r10
+      pe=r10*rho/den
+      se=-(4465125+396900*r2+18900*r4+630*r6+15*r8)/den
+   else
+      call error('facts','resolved l above 5','not available')
+   endif
+   return
+   end subroutine facts
+
+   subroutine facphi(l,rho,phi)
+   !-------------------------------------------------------------------
+   ! Calculates phase shift.
+   !-------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   integer::l
+   real(kr)::rho,phi
+   ! internals
+   real(kr)::r2,r4,top,bot
+   real(kr),parameter::test=1.e-6_kr
+
+   r2=rho*rho
+   if (l.eq.0) then
+      phi=rho
+   else if (l.eq.1) then
+      phi=rho-atan(rho)
+   else if (l.eq.2)then
+      phi=rho-atan(3*rho/(3-r2))
+      if ((phi/rho).lt.test) phi=0
+   else if (l.eq.3) then
+      phi=rho-atan((15*rho-rho*r2)/(15-6*r2))
+      if ((phi/rho).lt.test) phi=0
+   else if (l.eq.4) then
+      r4=r2*r2
+      top=105*rho-10*r2*rho
+      bot=105-45*r2+r4
+      phi=rho-atan(top/bot)
+      if ((phi/rho).lt.test) phi=0
+   else if (l.eq.5) then
+      ! l=5 (h wave), as in facts; the formula of l=4 was used for
+      ! every l above it (DLA, IAEA, 31 Dec 2026)
+      r4=r2*r2
+      top=945*rho-105*r2*rho+r4*rho
+      bot=945-420*r2+15*r4
+      phi=rho-atan(top/bot)
+      if ((phi/rho).lt.test) phi=0
+   else
+      call error('facphi','resolved l above 5','not available')
+   endif
+   return
+   end subroutine facphi
+
+   subroutine unfac(l,rho,rhoc,amun,vl,ps)
+   !-------------------------------------------------------------------
+   ! Calculates the penetrability factor (vl) and phase shift (ps).
+   !-------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   integer::l
+   real(kr)::rho,rhoc,amun,vl,ps
+   ! internals
+   real(kr)::r2,r4
+
+   r2=rho*rho
+   if (l.eq.0) then
+      vl=amun
+      ps=rhoc
+   else if (l.eq.1) then
+      vl=amun*r2/(1+r2)
+      ps=rhoc-atan(rhoc)
+   else if (l.eq.2) then
+      r4=r2*r2
+      vl=amun*r4/(9+3*r2+r4)
+      ps=rhoc-atan(3*rhoc/(3-rhoc*rhoc))
+   else if (l.eq.3) then
+      ! l=3 (f wave): vl and ps were not set (the values of the previous
+      ! sequence were kept and vl was multiplied again by sqrt(e) at
+      ! every J); ENDF-6 manual, Appendix D, as in purr and unresr
+      ! (FENDL-3.2d Fe-58) (DLA, IAEA, 26 Dec 2026)
+      r4=r2*r2
+      vl=amun*r4*r2/(225+45*r2+6*r4+r4*r2)
+      ps=rhoc-atan(rhoc*(15-rhoc*rhoc)/(15-6*rhoc*rhoc))
+   else if (l.eq.4) then
+      ! l=4 (g wave), same appendix; no evaluated file with l=4
+      ! unresolved sequences is known (DLA, IAEA, 26 Dec 2026)
+      r4=r2*r2
+      vl=amun*r4*r4/(11025+1575*r2+135*r4+10*r4*r2+r4*r4)
+      ps=rhoc-atan(rhoc*(105-10*rhoc*rhoc)/(105-45*rhoc*rhoc+rhoc**4))
+   else if (l.eq.5) then
+      ! l=5 (h wave): closed form of the recursion of the ENDF-6 manual,
+      ! Table D.1 (DLA, IAEA, 31 Dec 2026)
+      r2=rho*rho
+      r4=r2*r2
+      vl=amun*r4*r4*r2/(893025+99225*r2+6300*r4+315*r4*r2+15*r4*r4&
+        +r4*r4*r2)
+      ps=rhoc-atan(rhoc*(945-105*rhoc*rhoc+rhoc**4)&
+        /(945-420*rhoc*rhoc+15*rhoc**4))
+   else
+      call error('unfac','unresolved l above 5','not available')
+   endif
+   return
+   end subroutine unfac
 
 end module mathm
 
