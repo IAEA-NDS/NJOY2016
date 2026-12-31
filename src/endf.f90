@@ -23,6 +23,8 @@ module endf
    public fndtmp,skipmt
    public thrinl,terpgx
    public sumbkg,pndtot
+   ! sections of a material read on the tape (DLA, IAEA, 31 Dec 2026)
+   public rdsect,secdic
    ! lowest energy of an unresolved table with a competitive width above
    ! zero below the inelastic threshold (terpgx); zero: none
    ! (DLA, IAEA, 28 Dec 2026)
@@ -733,6 +735,213 @@ contains
    return
    end subroutine dictio
 
+   subroutine rdsect(nin,mata,nx,mf1,mf2,mfd,mtd,ncd,nsd)
+   !--------------------------------------------------------------------
+   ! List of the sections of files mf1 to mf2 of material mata, read on
+   ! the tape: mfd, mtd, ncd (number of cards), nsd sections (without
+   ! mf1/mt451); the arrays grow with the sections found.
+   ! The directory of mf1/mt451 was used before.  Reconr: the sections
+   ! that are not in it wrote beyond the arrays of the new directory
+   ! (stop without a message), and were not taken for the redundant
+   ! reactions; a small number of cards of mf2 made the storage of the
+   ! resonances too small (JEFF-4.0 Rh-103: 512 cards of mf2 in the
+   ! directory, 806 on the tape).  Acer and gaspr lost photons and
+   ! particles without a message.  Now the directory (nx entries
+   ! announced) is only compared with the tape, with a message.
+   ! Used by reconr, heatr, gaspr and acer.
+   ! The tape is left at any place of the material.
+   ! (DLA, IAEA, 31 Dec 2026)
+   !--------------------------------------------------------------------
+   use util   ! provides repoz,mess
+   use mainio ! provides nsyso
+   ! externals
+   integer::nin,mata,nx,mf1,mf2,nsd
+   integer,dimension(:),allocatable::mfd,mtd,ncd
+   ! internals
+   integer::inin,ios,i,j,n,ndir,mfl,mtl,nb,nw,nmis,nabs,l(4)
+   real(kr)::a(npage+50)
+   integer,dimension(:),allocatable::mdf,mdt
+   character(66)::card66
+   character(60)::strng1,strng2
+
+   if (allocated(mfd)) deallocate(mfd)
+   if (allocated(mtd)) deallocate(mtd)
+   if (allocated(ncd)) deallocate(ncd)
+   allocate(mfd(1000))
+   allocate(mtd(1000))
+   allocate(ncd(1000))
+   allocate(mdf(1000))
+   allocate(mdt(1000))
+   nsd=0
+   ndir=0
+   mfl=0
+   mtl=0
+   inin=iabs(nin)
+   call repoz(nin)
+   call findf(mata,1,451,nin)
+
+   !--loop over the cards or records of the material
+   do
+      l=0
+      if (nin.gt.0) then
+         read(inin,'(a66,i4,i2,i3)',iostat=ios) card66,math,mfh,mth
+      else
+         read(inin,iostat=ios) math,mfh,mth,nb,nw
+      endif
+      if (ios.ne.0) exit
+      if (math.ne.mata.or.mfh.gt.mf2) exit
+      if (mfh.eq.0.or.mth.eq.0) then
+         mfl=0
+         mtl=0
+         cycle
+      endif
+
+      !--directory: the last cards of mt451, with c1=c2=0 and a file and
+      !--a reaction; it starts with 1/451 (cards of an old directory
+      !--can be left at the end of the text: FENDL-3.2d W-182)
+      if (mfh.eq.1.and.mth.eq.451) then
+         if (nin.gt.0) then
+            ios=1
+            if (verify(card66(1:22),' 0.+-').eq.0)&
+              read(card66(23:66),'(4i11)',iostat=ios) l
+            if (ios.ne.0) l=0
+         else
+            if (nw.eq.6) then
+               backspace(inin)
+               read(inin) math,mfh,mth,nb,nw,(a(i),i=1,nw)
+               if (a(1).eq.0.and.a(2).eq.0.and.&
+                 all(abs(a(3:6)).lt.1.e9_kr)) l=nint(a(3:6))
+            endif
+         endif
+         if (l(1).lt.1.or.l(1).gt.99.or.l(2).lt.1.or.l(2).gt.999) then
+            ndir=0
+            cycle
+         endif
+         if (l(1).eq.1.and.l(2).eq.451) ndir=0
+         if (ndir.eq.size(mdf)) then
+            call grow(mdf)
+            call grow(mdt)
+         endif
+         ndir=ndir+1
+         mdf(ndir)=l(1)
+         mdt(ndir)=l(2)
+         cycle
+      endif
+      if (mfh.lt.mf1) cycle
+
+      !--sections
+      if (mfh.ne.mfl.or.mth.ne.mtl) then
+         if (nsd.eq.size(mfd)) then
+            call grow(mfd)
+            call grow(mtd)
+            call grow(ncd)
+         endif
+         nsd=nsd+1
+         mfd(nsd)=mfh
+         mtd(nsd)=mth
+         ncd(nsd)=0
+         mfl=mfh
+         mtl=mth
+      endif
+      if (nin.gt.0) then
+         ncd(nsd)=ncd(nsd)+1
+      else
+         ncd(nsd)=ncd(nsd)+(nw+5)/6+2
+      endif
+   enddo
+
+   !--compare with the directory
+   nmis=0
+   strng2=' '
+   do i=1,nsd
+      if (any(mdf(1:ndir).eq.mfd(i).and.mdt(1:ndir).eq.mtd(i))) cycle
+      nmis=nmis+1
+      if (nmis.eq.1) write(nsyso,'(/'' sections of the tape that are'',&
+        &'' not in the directory of mf1 (mf mt):'')')
+      write(nsyso,'(i6,i4)') mfd(i),mtd(i)
+   enddo
+   nabs=0
+   do i=1,ndir
+      if (mdf(i).lt.mf1.or.mdf(i).gt.mf2) cycle
+      if (mdf(i).eq.1.and.mdt(i).eq.451) cycle
+      if (any(mfd(1:nsd).eq.mdf(i).and.mtd(1:nsd).eq.mdt(i))) cycle
+      nabs=nabs+1
+      if (nabs.eq.1) write(nsyso,'(/'' entries of the directory of'',&
+        &'' mf1 without a section on the tape (mf mt):'')')
+      write(nsyso,'(i6,i4)') mdf(i),mdt(i)
+   enddo
+   if (nmis.gt.0.or.nabs.gt.0) then
+      write(strng1,'(''directory of mf1:'',i4,'' sections missing,'',&
+        &i4,'' not on the tape'')') nmis,nabs
+      call mess('rdsect',strng1,'the sections of the tape are used')
+   endif
+   if (nx.ne.ndir) then
+      write(strng1,'(''directory of mf1:'',i5,'' entries, nxc ='',i5)')&
+        ndir,nx
+      call mess('rdsect',strng1,'nxc is not used')
+   endif
+   deallocate(mdf)
+   deallocate(mdt)
+   return
+
+   contains
+
+      subroutine grow(ia)
+      !----------------------------------------------------------------
+      ! Double the size of an integer array
+      !----------------------------------------------------------------
+      integer,dimension(:),allocatable::ia
+      integer,dimension(:),allocatable::ib
+      integer::m
+      m=size(ia)
+      allocate(ib(2*m))
+      ib(1:m)=ia
+      ib(m+1:2*m)=0
+      call move_alloc(ib,ia)
+      return
+      end subroutine grow
+
+   end subroutine rdsect
+
+   subroutine secdic(nin,mata,nx,mf2,dict,nw)
+   !--------------------------------------------------------------------
+   ! List of the sections of files 1 to mf2 of material mata read on the
+   ! tape (rdsect), in the form of the directory given by dictio: six
+   ! words for each section (0, 0, mf, mt, cards, 0), nw words.  It
+   ! replaces dictio where the sections of the evaluation are needed.
+   ! The tape is left at mf1/mt451.  (DLA, IAEA, 31 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides repoz
+   ! externals
+   integer::nin,mata,nx,mf2,nw
+   real(kr),dimension(:),allocatable::dict
+   ! internals
+   integer::nsd,i
+   integer,dimension(:),allocatable::mfd,mtd,ncd
+
+   call rdsect(nin,mata,nx,1,mf2,mfd,mtd,ncd,nsd)
+   nw=6*(nsd+1)
+   if (allocated(dict)) deallocate(dict)
+   allocate(dict(nw))
+   dict=0
+   dict(3)=1
+   dict(4)=451
+   do i=1,nsd
+      dict(6*i+3)=mfd(i)
+      dict(6*i+4)=mtd(i)
+      dict(6*i+5)=ncd(i)
+   enddo
+   deallocate(mfd)
+   deallocate(mtd)
+   deallocate(ncd)
+   call repoz(nin)
+   call findf(mata,1,451,nin)
+   math=mata
+   mfh=1
+   mth=451
+   return
+   end subroutine secdic
+
    subroutine intgio(nin,nout,nscr,a,nb,nw)
    !--------------------------------------------------------------------
    ! utility routine for endf/b coded and blocked binary tapes.
@@ -743,6 +952,8 @@ contains
    ! for formatted files; nw is an input quantity.  If 0<nw<7 then
    ! nw is interpreted as ndigit and the corresponding array length
    ! is set internally by redefining nw. Parameter nb is always zero.
+   ! ndigit=6 has no blank after the two indices, (2i5,8i7) in endf-102;
+   ! it was read and written with 1x (DLA, IAEA, 31 Dec 2026)
    !--------------------------------------------------------------------
    use util ! provides error
    ! externals
@@ -776,7 +987,7 @@ contains
         read(nin,'(2i5,1x,9i6,1x,i4,i2,i3,i5)')&
           (ia(j),j=1,nw),math,mfh,mth,nsp
       else if (nw.eq.10) then
-        read(nin,'(2i5,1x,8i7,i4,i2,i3,i5)')&
+        read(nin,'(2i5,8i7,i4,i2,i3,i5)')&
           (ia(j),j=1,nw),math,mfh,mth,nsp
       else
         call error('intgio','1invalid nw',' ')
@@ -817,7 +1028,7 @@ contains
         write(nscr,'(2i5,1x,9i6,1x,i4,i2,i3,i5)')&
           (ia(j),j=1,nw),math,mfh,mth,nsp
       else if (nw.eq.10) then
-        write(nscr,'(2i5,1x,8i7,i4,i2,i3,i5)')&
+        write(nscr,'(2i5,8i7,i4,i2,i3,i5)')&
           (ia(j),j=1,nw),math,mfh,mth,nsp
       else
         call error('intgio','2invalid nw',' ')
@@ -839,7 +1050,7 @@ contains
         write(nout,'(2i5,1x,9i6,1x,i4,i2,i3,i5)')&
           (ia(j),j=1,nw),math,mfh,mth,nsp
       else if (nw.eq.10) then
-        write(nout,'(2i5,1x,8i7,i4,i2,i3,i5)')&
+        write(nout,'(2i5,8i7,i4,i2,i3,i5)')&
           (ia(j),j=1,nw),math,mfh,mth,nsp
       else
         call error('intgio','3invalid nw',' ')
