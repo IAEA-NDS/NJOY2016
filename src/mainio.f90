@@ -21,4 +21,11 @@ module mainio
    integer,public::nsysi=5  !standard input
    integer,public::nsyso=7  !output file
    integer,public::nsyse=6  !terminal output
+
+   ! units of the listing and of the terminal saved by a module that
+   ! sends nsyso and nsyse to a scratch unit for a while (heatr, second
+   ! pass of the common grid); zero when the listing is not redirected.
+   ! error restores them before it writes.  (DLA, IAEA, 23 Dec 2026)
+   integer,public::nsysr=0
+   integer,public::nsyer=0
 end module mainio

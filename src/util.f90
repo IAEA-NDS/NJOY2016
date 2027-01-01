@@ -9,7 +9,7 @@ module util
    public timer,dater,wclock
    public repoz,skiprz,openz,closz
    public loada,finda,scana
-   public sigfig
+   public sigfig,ndprt,eprt
    public a10
 
 contains
@@ -19,10 +19,18 @@ contains
    ! Machine dependent error exit routine.
    ! Use system fatal error exit if available.
    !--------------------------------------------------------------------
-   use mainio ! provides nsyso,nsyse
+   use mainio ! provides nsyso,nsyse,nsysr,nsyer
    ! externals
    character::from*(*),mess1*(*),mess2*(*)
 
+   ! listing redirected by the caller: back to the real units, so that
+   ! the error is seen (DLA, IAEA, 23 Dec 2026)
+   if (nsysr.ne.0) then
+      nsyso=nsysr
+      nsyse=nsyer
+      nsysr=0
+      nsyer=0
+   endif
    write(nsyso,'(/'' ***error in '',a,''***'',a)') from,trim(mess1)
    if (len_trim(mess2).gt.0) write(nsyso,'(22x,a)') trim(mess2)
    write(nsyso,'('' '')')
@@ -249,6 +257,9 @@ contains
    real(kr)::x,xnow
 
    nl=nbuf/na
+   ! one record must fit in the buffer (nl=0 divided by zero)
+   ! (DLA, IAEA, 4 Dec 2026)
+   if (nl.lt.1) call error('loada','record longer than the buffer',' ')
    j=iabs(i)
    x=j
    x=x/nl
@@ -279,6 +290,7 @@ contains
    integer::nl,inow,k,j
 
    nl=nbuf/na
+   if (nl.lt.1) call error('finda','record longer than the buffer',' ')
    inow=mod(i,nl)
    if (inow.eq.0) inow=nl
    if (i.eq.1) call repoz(-ntape)
@@ -401,6 +413,51 @@ contains
    sigfig=xx
    return
    end function sigfig
+
+   integer function ndprt(x)
+   !--------------------------------------------------------------------
+   ! Number of significant digits kept for an energy x so that the
+   ! 11-column field of a text ENDF tape holds it (a11 of endf): 9
+   ! from 1 eV to 9.99 MeV, 8 from 0.1 to 1 eV, 7 elsewhere (a11 holds
+   ! 9 up to 0.999999999e7; the limit 9.99e6 is the one heatr and gaspr
+   ! had).  One rule for the modules that add energies to the grid of
+   ! a pendf tape.  (DLA, IAEA, 26 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   real(kr)::x
+   ! internals
+   real(kr)::a
+   real(kr),parameter::tenth=0.1e0_kr
+   real(kr),parameter::one=1
+   real(kr),parameter::tmil=9.99e6_kr
+
+   a=abs(x)
+   ndprt=7
+   if (a.gt.tenth.and.a.lt.one) ndprt=8
+   if (a.ge.one.and.a.lt.tmil) ndprt=9
+   return
+   end function ndprt
+
+   real(kr) function eprt(x,idig)
+   !--------------------------------------------------------------------
+   ! x as a text ENDF tape holds it (see ndprt), shaded up or down by
+   ! idig units of the last digit held.  A shaded value that falls in
+   ! a range with fewer digits is shaded with the digits of that range.
+   ! (DLA, IAEA, 26 Dec 2026)
+   !--------------------------------------------------------------------
+   ! externals
+   real(kr)::x
+   integer::idig
+   ! internals
+   integer::n
+
+   n=ndprt(x)
+   eprt=sigfig(x,n,idig)
+   if (idig.ne.0) then
+      if (ndprt(eprt).lt.n) eprt=sigfig(x,ndprt(eprt),idig)
+   endif
+   return
+   end function eprt
 
    subroutine a10(x,hx)
    !-------------------------------------------------------------------

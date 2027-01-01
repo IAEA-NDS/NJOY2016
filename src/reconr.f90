@@ -1,6 +1,8 @@
 module reconm
    ! Module to provide reconr for NJOY2016
    use locale
+   use mathm, only: facts,facphi,unfac
+   ! (shared by reconr, unresr, purr and errorr) (DLA, IAEA, 31 Dec 2026)
    implicit none
    private
    public reconr
@@ -15,6 +17,9 @@ module reconm
    ! modified (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com)
    integer::lis,lis0,nfor,lrel,nver,nsub
    integer::lfw,mata,itype,lrp,lfi,lssf,lrx
+   ! threshold of the inelastic scattering, for the competitive widths
+   ! of the unresolved range (DLA, IAEA, 28 Dec 2026)
+   real(kr)::ethinl
    integer,parameter::nmtmax=10
    integer::mtr3,mtr4,mtr18,mtr(nmtmax),mtrt(nmtmax),nmtr
    integer::mt103,mt104,mt105,mt106,mt107
@@ -24,9 +29,17 @@ module reconm
    real(kr)::abnt(20),elt(20),eht(20)
    real(kr)::eresl,eresr,eresh,eresu,eresm
    integer::nodes,nunr,maxres
+   ! option of card 3: energies of the yield tables of file 6 and of
+   ! nubar as nodes of the grid (DLA, IAEA, 27 Dec 2026)
+   integer::iyld
    real(kr)::elst(20),slst(20,4),enxt(20),snxt(20,4)
    integer::ilast(20)
    integer::mmtres(10),mcards(10)
+   ! redundant sections of file 3 given by the evaluation, and energy
+   ! up to which each section of file 3 is zero (DLA, IAEA, 26 Dec 2026)
+   integer,parameter::nmtev=20
+   integer::mtev(nmtev),nev
+   real(kr)::ez3(999)
    integer::nmtres,ncoef,nsig,nresp
    real(kr)::spin,ascat,thr6
    character(4),dimension(:),allocatable::card
@@ -34,8 +47,11 @@ module reconm
    real(kr),dimension(:),allocatable::eunr
    real(kr),dimension(:),allocatable::res
    real(kr),dimension(:,:),allocatable::tr,ti
-   real(kr),dimension(:),allocatable::dict
    integer,dimension(:),allocatable::mfs,mts,ncs
+   ! sections of the material read on the tape, files 2 to 23: file,
+   ! reaction, cards (rdsect of endf) (DLA, IAEA, 31 Dec 2026)
+   integer::nsd
+   integer,dimension(:),allocatable::mfd,mtd,ncd
    real(kr),dimension(:),allocatable::sunr
 
    integer,parameter::maxunr=500
@@ -101,6 +117,19 @@ contains
    !             (default=0)
    !    ngrid    number of user energy grid points to be added.
    !             (default=0)
+   !    iyld     energies of the yield tables of file 6 and of the
+   !             tabulated fission-neutron multiplicities of file 1
+   !             (mt452, 455, 456) as nodes of the grid
+   !             (DLA, IAEA, 27 Dec 2026)
+   !               0  no (default)
+   !               1  yes: every energy of those tables inside the
+   !                  range of the cross section of its reaction,
+   !                  with the two sides of a repeated energy and of
+   !                  a histogram point.  The yields are not
+   !                  linearized; the values of the evaluator are
+   !                  then kept in the quantities that the later
+   !                  modules form on the grid.  For incident
+   !                  neutrons and incident charged particles only.
    ! card 4
    !    err      fractional reconstruction tolerance used when
    !             resonance-integral error criterion (see errint)
@@ -142,6 +171,8 @@ contains
    equivalence(z(1),tz(1))
    character(66)::text
    real(kr),dimension(:),allocatable::scr
+   integer::nyl
+   real(kr),dimension(:),allocatable::eyl
    real(kr),parameter::elow=1.e-5_kr
    real(kr),parameter::ehigh=20.e6_kr
    real(kr),parameter::elarge=9.e9_kr
@@ -272,7 +303,11 @@ contains
             call moreio(nin,0,0,scr,nb,nw)
          enddo
          if (iverf.ne.4) nx=n2h
-         call anlyzd(nin,nx)
+         ! the sections are read on the tape: the directory of mf1 is
+         ! not reliable (DLA, IAEA, 31 Dec 2026)
+         call rdsect(nin,mata,nx,2,23,mfd,mtd,ncd,nsd)
+         call anlyzd
+         call findf(mata,1,451,nin)
          call tofend(nin,0,0,scr)
 
          !--scan file 2 to check whether sammy method is needed.
@@ -356,6 +391,35 @@ contains
          endif
          deallocate(eunr)
 
+         !--option iyld=1, incident neutrons and incident charged
+         !  particles: the energies of the yield tables of file 6 and
+         !  of the fission-neutron multiplicities are nodes of the
+         !  grid, so that the values of the evaluator are kept in the
+         !  quantities that the later modules form on the grid.  For
+         !  charged particles the step limit of lunion is applied
+         !  after them.  The modules that follow keep these nodes;
+         !  heatr and gaspr add only what the linearization of their
+         !  own quantities needs (DLA, IAEA, 26-27 Dec 2026)
+         if (iyld.eq.1.and.nsub.ne.10.and.nsub.lt.10010) call mess(&
+           'reconr','iyld=1 not used for this sublibrary',&
+           'incident neutrons and charged particles only')
+         if (iyld.eq.1.and.(nsub.eq.10.or.nsub.ge.10010)) then
+            call yldnod(nin,nin,mata,eyl,nyl)
+            do i=1,nyl
+               if (nodes.lt.nodmax) then
+                  nodes=nodes+1
+                  enode(nodes)=eyl(i)
+               endif
+            enddo
+            if (nyl.gt.0) call order(enode,nodes)
+            write(nsyso,'(/&
+              &'' energies of file 6 yields and nubar in the grid ='',&
+              &i8)') nyl
+            deallocate(eyl)
+            call findf(mata,1,451,nin)
+            call tofend(nin,0,0,scr)
+         endif
+
          !--process file 3 and file 13
          call lunion(nin,nscr1,nscr2,ngrid)
          deallocate(enode)
@@ -411,7 +475,8 @@ contains
    use mainio ! provides nsysi,nsyso,nsyse
    use util   ! provides sigfig
    ! internals
-   integer::nw,ic,i,j,nwords,ngrid,n2
+   integer::nw,ic,i,j,nwords,ngrid,n2,ios
+   character(len=160)::line
    real(kr)::z(17)
    character(4)::tz(17)
    equivalence(tz(1),z(1))
@@ -421,8 +486,34 @@ contains
    !--read user input
    ncards=0
    ngrid=0
-   read(nsysi,*) mata,ncards,ngrid
+   ! optional fourth parameter iyld; the card is read from its line,
+   ! so that a card without it and without the final slash does not
+   ! take its value from the next card (DLA, IAEA, 27 Dec 2026)
+   iyld=0
+   read(nsysi,'(a)') line
+   read(line,*,iostat=ios) mata,ncards,ngrid,iyld
+   if (ios.ne.0) then
+      ncards=0
+      ngrid=0
+      iyld=0
+      read(line,*,iostat=ios) mata,ncards,ngrid
+   endif
+   if (ios.ne.0) then
+      ncards=0
+      ngrid=0
+      read(line,*,iostat=ios) mata,ncards
+   endif
+   if (ios.ne.0) then
+      ncards=0
+      read(line,*,iostat=ios) mata
+   endif
+   if (ios.ne.0) then
+      backspace(nsysi)
+      read(nsysi,*) mata,ncards,ngrid
+   endif
    if (mata.eq.0) return
+   if (iyld.lt.0.or.iyld.gt.1) call error('ruina',&
+     'illegal iyld','0 (default) or 1')
    tempr=0
    errmax=-1
    errint=-1
@@ -468,6 +559,8 @@ contains
      &'' resonance-integral-check tolerance ... '',f10.3/&
      &'' max resonance-integral error ......... '',1p,e10.3)')&
      mata,err,tempr,errmax,errint
+   write(nsyso,'(&
+     &'' yield and nubar energies as nodes .... '',i10)') iyld
    if (ncards.gt.0) then
       write(nsyso,'(/&
         &'' descriptive cards for pendf tape''/1x,66(''-''))')
@@ -491,23 +584,16 @@ contains
    return
    end subroutine ruina
 
-   subroutine anlyzd(nin,nx)
+   subroutine anlyzd
    !-------------------------------------------------------------------
-   ! Analyze the dictionary, initialize quantities for new
-   ! dictionary, and select desired redundant reactions.
+   ! Analyze the sections of the tape (rdsect), initialize quantities
+   ! for the new dictionary, and select desired redundant reactions.
+   ! The dictionary of mf1 was used before (DLA, IAEA, 31 Dec 2026).
    !-------------------------------------------------------------------
-   use endf ! provides dictio
+   use endf ! provides iverf
    use util ! provides error
-   ! externals
-   integer::nin,nx
    ! internals
-   integer::nb,nw,i,j,igam,nxn,mfi,mti,i2,j1,mtsave
-
-   !--read in old dictionary.
-   nw=6*nx
-   allocate(dict(nw))
-   nw=nx
-   call dictio(nin,0,0,dict,nb,nw)
+   integer::i,j,igam,nxn,mfi,mti,i2,j1,mtsave
 
    !--select desired redundant reactions.
    igam=0
@@ -547,13 +633,13 @@ contains
        m4max=798
    endif
    mtr522=0
-   do i=1,nw,6
+   do i=1,nsd
       if (nmtr.ge.nmtmax)&
         call error('anlyzd','too many redundant reactions.',' ')
-      mfi=nint(dict(i+2))
-      mti=nint(dict(i+3))
+      mfi=mfd(i)
+      mti=mtd(i)
       if (mfi.eq.2.and. mti.eq.151) then
-          maxres=12*nint(dict(i+4))
+          maxres=12*ncd(i)
       else if (mfi.eq.3) then
          nxn=nxn+1
          if (nsub.eq.10) then
@@ -606,7 +692,6 @@ contains
          nxn=nxn+1
       else if (mfi.eq.12) then
          nxn=nxn+1
-         mti=nint(dict(i+3))
          if (mti.eq.3.and.mtr3.eq.0) then
            nmtr=nmtr+1
            mtr(nmtr)=3
@@ -627,7 +712,6 @@ contains
             nmtr=1
          endif
          if (mtr522.eq.0) then
-            mti=nint(dict(i+3))
             if (mti.ge.534.and.mti.le.572) then
                nmtr=nmtr+1
                mtr(nmtr)=522
@@ -660,7 +744,6 @@ contains
    endif
 
    !--initialize new dictionary.
-   deallocate(dict)
    nxn=nxn+4
    allocate(mfs(nxn))
    allocate(mts(nxn))
@@ -999,6 +1082,8 @@ contains
             if (res(jnow).gt.zero) ndig=2+nint(log10(res(jnow)/(hw/10)))
             if (ndig.lt.5) ndig=5
             if (ndig.gt.9) ndig=9
+            ! digits that a text tape holds (DLA, IAEA, 26 Dec 2026)
+            if (ndig.gt.ndprt(res(jnow))) ndig=ndprt(res(jnow))
             enode(nodes)=sigfig(res(jnow),ndig,0)
             if ((res(jnow)+hw).lt.eh) then
                if (nodes.ge.nodmax) call error('rdf2bw',&
@@ -1109,6 +1194,8 @@ contains
                   if (ener.gt.zero) ndig=2+nint(log10(ener/(hw/10)))
                   if (ndig.lt.5) ndig=5
                   if (ndig.gt.9) ndig=9
+                  ! digits that a text tape holds (DLA, IAEA, 26 Dec 2026)
+                  if (ndig.gt.ndprt(ener)) ndig=ndprt(ener)
                   enode(nodes)=sigfig(ener,ndig,0)
                   if ((ener+hw).le.eh) then
                      if (nodes.ge.nodmax) call error('rdf2aa',&
@@ -1205,6 +1292,8 @@ contains
                if (enow.gt.zero) ndig=2+nint(log10(enow/(hw/10)))
                if (ndig.lt.5) ndig=5
                if (ndig.gt.9) ndig=9
+               ! digits that a text tape holds (DLA, IAEA, 26 Dec 2026)
+               if (ndig.gt.ndprt(enow)) ndig=ndprt(enow)
                if (nodes+3.ge.nodmax) call error('rdf2hy',&
                  &'storage in enode exceeded.',' ')
                if (enow.gt.el.and.enow.le.eh) then
@@ -1456,6 +1545,7 @@ contains
    ! internals
    integer::nb,nw,nls,l,njs,n,nen,jen,nloc,ien,ifill,ii,jj
    real(kr)::ener,enex,enut
+   character(70)::strng
    integer,parameter::ngridu=78
    real(kr),dimension(78)::egridu=(/&
      1.0e1_kr,1.25e1_kr,1.5e1_kr,1.7e1_kr,2.0e1_kr,2.5e1_kr,3.0e1_kr,&
@@ -1515,10 +1605,27 @@ contains
             jnow=jnow+nw
          enddo
          if (n.eq.1.and.l.eq.1) then
-            do ien=1,nen
+            ! the loop index is one behind the table (nloc points to
+            ! the six words before it), so the last energy of the table
+            ! was never taken.  It is the upper limit of the range (a
+            ! node already) except in a table shorter than the range,
+            ! beyond the 7 digits of the file (JENDL-5 Pr-141: table to
+            ! 100 keV, range to 160 keV): its last energy and the
+            ! standard points up to the limit are then nodes too
+            ! (DLA, IAEA, 26 Dec 2026)
+            do ien=1,nen+1
                ener=res(nloc+(ien-1)*jen)
+               if (ien.gt.nen.and.ener.ge.eh*(1-1.e-6_kr)) ener=eh
                if (ener.ge.el.and.ener.lt.eh) then
-                  enex=res(nloc+(ien-1)*jen+jen)
+                  if (ien.le.nen) then
+                     enex=res(nloc+(ien-1)*jen+jen)
+                  else
+                     enex=eh
+                     write(strng,'(''unresolved parameters end at'',&
+                       &1p,e12.5,'' eV, range to'',e12.5)') ener,eh
+                     call mess('rdf2u2',strng,&
+                       'end interval of the table used above it')
+                  endif
                   ifill=0
                   if (enex.gt.wide*ener) ifill=1
                   if (nodes.ge.nodmax) call error('rdf2u2',&
@@ -1604,46 +1711,6 @@ contains
    return
    end subroutine order
 
-   subroutine facts (l,rho,se,pe)
-   !-------------------------------------------------------------------
-   ! Calculates penetration and shift factors
-   !-------------------------------------------------------------------
-   ! externals
-   integer::l
-   real(kr)::rho,se,pe
-   ! internals
-   real(kr)::den,r2,r4,r6,r8
-
-   r2=rho*rho
-   if (l.eq.0) then
-      se=0
-      pe=rho
-   else if (l.eq.1) then
-      den=1+r2
-      pe=r2*rho/den
-      se=-1/den
-   else if (l.eq.2) then
-      r4=r2*r2
-      den=3*r2+r4+9
-      pe=r4*rho/den
-      se=-(18+3*r2)/den
-   else if (l.eq.3) then
-      r4=r2*r2
-      r6=r4*r2
-      den=225+45*r2+6*r4+r6
-      pe=r6*rho/den
-      se=-(675+90*r2+6*r4)/den
-   else if (l.eq.4) then
-      r4=r2*r2
-      r6=r4*r2
-      r8=r4*r4
-      den=11025+1575*r2+135*r4+10*r6+r8
-      pe=r8*rho/den
-      se=-(44100+4725*r2+270*r4+10*r6)/den
-   endif
-   return
-   end subroutine facts
-
    subroutine genunr(nin,intunr)
    !-------------------------------------------------------------------
    ! Compute infinitely dilute cross sections on the unresolved energy
@@ -1656,10 +1723,14 @@ contains
    integer::nin,intunr
    !internals
    real(kr)::sigu(4)
-   integer::nb,nw,l,i,j,k,ix,idis,mode,mt1
-   real(kr)::e,enext,abn,bkg
+   integer::nw,l,i,j,k,ix,mode,nlow
+   real(kr)::e,abn,tbkg
+   real(kr),dimension(:),allocatable::eb
+   real(kr),dimension(:,:),allocatable::bkg
+   character(60)::strng
    real(kr),dimension(:),allocatable::scr
    real(kr),parameter::big=1.e10_kr
+   real(kr),parameter::slow=1.e-8_kr
    real(kr),parameter::zero=0
 
    !--reserve space for unresolved table
@@ -1680,6 +1751,13 @@ contains
    sunr(11)=1+6*nunr
    sunr(12)=nunr
    sunr(13)=big
+
+   !--threshold of the inelastic scattering for the competitive widths;
+   !--the tape is left at the start of file 3 (DLA, IAEA, 28 Dec 2026)
+   allocate(scr(npage+50))
+   ethinl=thrinl(mata,nin,scr)
+   call findf(mata,3,0,nin)
+   deallocate(scr)
 
    !--compute and store unresolved part of cross sections
    e=0
@@ -1709,46 +1787,77 @@ contains
       sunr(l+5)=sunr(l+1)
       l=l+6
    enddo
+   !--competitive width above zero below the inelastic threshold: used
+   !--as given (DLA, IAEA, 28 Dec 2026)
+   if (egxlow.gt.zero) then
+      write(strng,'(''from e='',1p,e11.4,'' (threshold'',e11.4,&
+        &''): used as given'')') egxlow,ethinl
+      call mess('genunr',&
+        'competitive width > 0 below the inelastic threshold',strng)
+   endif
    if (lssf.ne.0) return
 
    !--add on unresolved background from mf3 on endf tape
    !--any mf3 background in a range of resolved-unresolved
    !--overlap is omitted.
+   ! the background of the total is the sum of the reactions of file 3,
+   ! as in mf3/mt1 of the pendf tape.  It was mt1 of the evaluation, not
+   ! always that sum (ENDF/B-VIII.1 Na-22: total of this table 7.5 %
+   ! below mt1 of the tape at 20 keV) (DLA, IAEA, 28 Dec 2026)
    allocate(scr(npage+50))
-   mt1=0
-   call findf(mata,3,0,nin)
-   mfh=3
-   do while (mfh.ne.0)
-      call contio(nin,0,0,scr,nb,nw)
-      if (mfh.ne.0) then
-         if (mt1.eq.0) mt1=mth
-         ix=0
-         if (mth.eq.1) ix=1
-         if (mth.eq.2) ix=2
-         if (mth.eq.18) ix=3
-         if (mth.eq.102) ix=4
-         if (ix.ne.0) then
-            e=0
-            call gety1(e,enext,idis,bkg,nin,scr)
-            l=14
-            do i=1,nunr
-               e=sunr(l)
-               if (e.ge.zero) then
-                  call gety1(e,enext,idis,bkg,nin,scr)
-                  sunr(l+ix)=sunr(l+ix)+bkg
-                  sunr(l+ix)=sigfig(sunr(l+ix),7,0)
-                  if (ix.eq.1) then
-                     sunr(l+5)=sunr(l+5)+bkg
-                     sunr(l+5)=sigfig(sunr(l+5),7,0)
-                  endif
-               endif
-               l=l+6
-            enddo
-         endif
-         call tosend(nin,0,0,scr)
-      endif
+   allocate(eb(nunr))
+   allocate(bkg(5,nunr))
+   l=14
+   do i=1,nunr
+      eb(i)=abs(sunr(l))
+      l=l+6
    enddo
-   call findf(mata,3,mt1,nin)
+   call sumbkg(mata,nin,nunr,eb,bkg,scr)
+   l=14
+   do i=1,nunr
+      if (sunr(l).ge.zero) then
+         tbkg=bkg(1,i)+bkg(2,i)+bkg(3,i)+bkg(4,i)
+         sunr(l+1)=sigfig(sunr(l+1)+tbkg,7,0)
+         do ix=2,4
+            sunr(l+ix)=sigfig(sunr(l+ix)+bkg(ix,i),7,0)
+         enddo
+         sunr(l+5)=sigfig(sunr(l+5)+tbkg,7,0)
+      endif
+      l=l+6
+   enddo
+   deallocate(eb)
+   deallocate(bkg)
+   !--lssf=0: an elastic, fission or capture value of the table that
+   !--is not positive (file 2 average plus a negative file 3
+   !--background) is raised to the lower limit of the tape (the one
+   !--of the elastic in emerge), and the total with it.  It stayed
+   !--negative on the tape, and resxs refined the grid without end
+   !--over the negative region (its convergence test cannot be met
+   !--with a negative value).  purr uses the same limit
+   !--(DLA, IAEA, 28 Dec 2026)
+   nlow=0
+   l=14
+   do i=1,nunr
+      if (sunr(l).ge.zero) then
+         do ix=2,4
+            if (sunr(l+ix).lt.zero.or.&
+              (sunr(l+ix).eq.zero.and.ix.ne.3)) then
+               sunr(l+1)=sigfig(sunr(l+1)+(slow-sunr(l+ix)),7,0)
+               sunr(l+5)=sigfig(sunr(l+5)+(slow-sunr(l+ix)),7,0)
+               sunr(l+ix)=slow
+               nlow=nlow+1
+            endif
+         enddo
+      endif
+      l=l+6
+   enddo
+   if (nlow.gt.0) then
+      write(strng,'(''unresolved range, lssf=0:'',i5,&
+        &'' values not positive'')') nlow
+      call mess('genunr',strng,&
+        '(file 2 + file 3 background) raised to 1e-8 b')
+   endif
+   call findf(mata,3,0,nin)
    deallocate(scr)
    return
    end subroutine genunr
@@ -1809,6 +1918,15 @@ contains
    real(kr)::er,sr,ernext,srnext,enl,test,snl,erl,srl
    real(kr)::en,sn,xm,ym,yl,errn,ent,egl,time
    real(kr)::ab(1)
+   integer::kb,lk,jb,intk,ib1,ifl1,ifl2,ifl10
+   real(kr)::sth,vbel,e1b,e2b,e10,thr0,smax,s1b,s10
+   logical::lcp
+   character(60)::txt1,txt2
+   real(kr),parameter::onethr=1.000001e0_kr
+   real(kr),parameter::sgfrac=1.e-3_kr
+   real(kr),parameter::sgabs=1.e-10_kr
+   real(kr),parameter::belfr=1.e-4_kr
+   real(kr),parameter::stpcp=1.02e0_kr
    real(kr),dimension(:),allocatable::ekept
    real(kr),parameter::tkeep=1.e-5_kr
    integer::nkeep
@@ -1826,6 +1944,8 @@ contains
    real(kr),parameter::ten=10.e0_kr
    real(kr),parameter::ssmall=1.e-30_kr
    real(kr),parameter::stpmin=1.001e0_kr
+   real(kr),parameter::stpnl=1.00001e0_kr
+   real(kr),parameter::flrnl=1.e-10_kr
    real(kr),parameter::ovfact=5.3e0_kr
    real(kr),parameter::trange=.4999e0_kr
    real(kr),parameter::emax=19.e6_kr
@@ -1833,8 +1953,10 @@ contains
 
    !--initialize.
    if (eresr.lt.elim) elim=eresr
-   ndim=50
+   ndim=100
    nmf12=0
+   nev=0
+   ez3=-1
    allocate(bufo(nbuf))
    allocate(bufn(nbuf))
    allocate(x(ndim))
@@ -1850,6 +1972,14 @@ contains
       ! value used for the union grid of incident charged-particles in acefc
       stpmax=1.2
    endif
+   ! incident charged particles: heatr and gaspr are not run for them,
+   ! so the grid of reconr is the grid of the ace file: the step is
+   ! limited to stpcp at all energies and for every interpolation law
+   ! (the same value in unionx of acefc); the quantities that acer
+   ! forms on the grid (heating, productions) are then linear within
+   ! a few tenths of a per cent (DLA, IAEA, 26 Dec 2026)
+   lcp=nsub.ge.10010
+   if (lcp) stpmax=stpcp
 
    !--copy nodes from the global area to *old* tape
    iold=14
@@ -1933,6 +2063,18 @@ contains
    endif
    go to 180
   150 continue
+   ! redundant section of file 3 given by the evaluation: kept in a
+   ! list for the comparison with the sum of its parts (redchk), and
+   ! energy up to which it is zero (DLA, IAEA, 26 Dec 2026)
+   if (mfh.eq.3.and.nsub.eq.10.and.(mth.eq.1.or.mth.eq.3.or.mth.eq.4&
+     .or.mth.eq.18.or.(mth.ge.103.and.mth.le.107))) then
+      if (nev.lt.nmtev) then
+         nev=nev+1
+         mtev(nev)=mth
+      endif
+      call tab1io(nin,0,0,scr,nb,nw)
+      call zero3(scr,nw,ez3(mth))
+   endif
    call tosend(nin,0,0,scr)
    go to 110
 
@@ -1943,6 +2085,16 @@ contains
    if (mfh.ne.23.and.awin.ne.zero) awrx=c2h/awin
   181 continue
    call tab1io(nin,0,0,scr,nb,nw)
+   ifl1=0
+   ifl2=0
+   ifl10=0
+   smax=0
+   vbel=0
+   e1b=0
+   e2b=0
+   e10=0
+   s1b=0
+   s10=0
    if (mfh.eq.23) go to 190
    qx=c2h
    if (mth.eq.19.and.mtr18.gt.0) q18=qx
@@ -1958,24 +2110,96 @@ contains
    if (thrx.le.zero) go to 190
    l=7+2*nint(scr(5))
    if (scr(l).ge.thrxx) go to 190
+   ! the q value of mt5 is not a threshold: the file is followed
+   ! (DLA, IAEA, 26 Dec 2026)
+   if (mth.eq.5) go to 190
    if (scr(l+1).ne.zero) then
       write(text,'(''xsec nonzero at threshold for mt='',i3)') mth
       call mess('lunion',text,'adjusted using jump in xsec')
    endif
+   thr0=thrx
    thrx=thrxx
    write(nsyso,'(/&
      &'' changed threshold from'',1p,e13.6,'' to'',e13.6,&
      &'' for mt'',i3,''.'')') scr(l),thrx,mth
-   scr(l)=thrx
-   lsave=l
-   do while (scr(l+2).le.scr(l))
-      if (l.gt.lsave+20) call error('lunion',&
+   ! the first point was moved to the threshold and the points that
+   ! were not above it were piled one unit apart with their values (at
+   ! most 10).  Now the points below the threshold are dropped: when
+   ! they are all zero the last of them becomes the zero at the
+   ! threshold; when the evaluation has values below it, the section
+   ! starts at the threshold with the value of the file interpolated
+   ! there (zero at the threshold, that value one unit above).  The
+   ! table keeps its number of points: the points left below are zeros
+   ! (FENDL-3.2d Ar-36, Ar-38: levels and q values of Ar-40)
+   ! (DLA, IAEA, 26 Dec 2026)
+   ib1=(nw-6-2*nint(scr(5)))/2
+   kb=0
+   vbel=0
+   e2b=scr(l)
+   do i=1,ib1
+      if (scr(l+2*i-2).ge.thrxx) exit
+      kb=i
+      if (abs(scr(l+2*i-1)).gt.vbel) vbel=abs(scr(l+2*i-1))
+   enddo
+   if (kb.ge.ib1) then
+      ! the whole page is below the threshold: first point moved
+      lk=l
+      scr(l)=thrx
+   else if (vbel.eq.zero) then
+      lk=l+2*kb-2
+      scr(lk)=thrx
+   else
+      lk=l+2*kb-2
+      intk=2
+      do jb=nint(scr(5)),1,-1
+         if (kb+1.le.nint(scr(5+2*jb))) intk=nint(scr(6+2*jb))
+      enddo
+      call terp1(scr(lk),scr(lk+1),scr(lk+2),scr(lk+3),thrx,sth,intk)
+      if (kb.ge.2) then
+         do i=1,kb-1
+            scr(l+2*i-1)=0
+         enddo
+         scr(lk-2)=thrx
+         scr(lk)=sigfig(thrx,7,+1)
+         scr(lk+1)=sth
+      else
+         scr(lk)=thrx
+         scr(lk+1)=sth
+      endif
+      if (thr0-e2b.gt.belfr*thr0) ifl2=1
+   endif
+   lsave=lk
+   do while (lk+2.lt.nw.and.scr(lk+2).le.scr(lk))
+      if (lk.gt.lsave+20) call error('lunion',&
          'ill-behaved threshold.',' ')
-      scr(l+2)=sigfig(scr(l),7,+1)
-      l=l+2
+      scr(lk+2)=sigfig(scr(lk),7,+1)
+      lk=lk+2
    enddo
   190 continue
+   ! file 10: a production cannot exceed its reaction.  A first value
+   ! given where file 3 of the same mt is zero is taken as zero
+   ! (JEFF-4.0, 63 files: value at the threshold that is not a cross
+   ! section) (DLA, IAEA, 26 Dec 2026)
+   l=7+2*nint(scr(5))
+   if (mfh.eq.3.and.iss.eq.nss) call zero3(scr,nw,ez3(mth))
+   if (mfh.eq.10.and.nsub.eq.10.and.scr(l+1).ne.zero) then
+      if (scr(l).le.ez3(mth)*(1+small).and.scr(l).gt.onethr) then
+         ifl10=1
+         s10=scr(l+1)
+         e10=scr(l)
+         scr(l+1)=0
+      endif
+   endif
    call tab1io(0,nout,0,scr,nb,nw)
+   ! energies as a text tape holds them (the scratch copy keeps those
+   ! of the evaluation): energies that print the same are one node of
+   ! the grid, and two of a table are a double point
+   ! (ENDF/B-VIII.1 Li-7, F-19, Na-23, Pb-204; JEFF-4.0 B-10: a step
+   ! given as E and E + 0.1 eV at 20 MeV).  Incident neutrons only:
+   ! the photo-atomic tapes are not changed (their evaluations give
+   ! energies above 10 MeV with more than seven digits)
+   ! (DLA, IAEA, 26 Dec 2026)
+   if (nsub.eq.10) call eprtab(scr(7+2*nint(scr(5))),nw-6-2*nint(scr(5)))
 
    !--set up points for first panel
    in=0
@@ -1993,6 +2217,7 @@ contains
    inta=nint(scr(6+2*jr))
    er=scr(ibase+ir*2-1)
    sr=scr(ibase+ir*2)
+   if (abs(sr).gt.smax) smax=abs(sr)
    eg=er
    if (mth.eq.2) go to 210
    if (mth.eq.18.or.mth.eq.19) go to 210
@@ -2000,6 +2225,7 @@ contains
    ! check for pseudo threshold
    if ((ibase+2*ir).lt.nw.or.nb.eq.0) go to 207
    call moreio(nin,nout,0,scr(ibase+1),nb,nw)
+   if (nsub.eq.10) call eprtab(scr(ibase+1),nw)
    lr=lr+ir
    ir=0
    nw=ibase+nw
@@ -2028,6 +2254,11 @@ contains
    if (er.lt.test) go to 225
    if ((er-sigfig(abs(eg),7,-1)).gt.1.e-8_kr*er) go to 222
    if (sr.eq.zero) go to 225
+   if (mfh.ne.12.and.er.gt.onethr) then
+      ifl1=1
+      s1b=sr
+      e1b=er
+   endif
    enl=sigfig(er,7,0)
    er=sigfig(er,7,+1)
    in=in+1
@@ -2035,6 +2266,27 @@ contains
    call loada(in,aa,1,inew,bufn,nbuf)
    go to 225
   222 continue
+   ! the first energy is already a node of the grid (from a section
+   ! read before): emerge sets the section to zero there and nothing
+   ! was added, so the tape rose from zero to the next node, whatever
+   ! its distance.  The node one unit above is now added here too, as
+   ! when the energy is new: zero at the first energy, the value of
+   ! the file one unit above (FENDL-3.2d F-19 MT51: 0.018 b at
+   ! 115.84 keV ramped over 0.18%) (DLA, IAEA, 26 Dec 2026)
+   if (nsub.eq.10.and.sr.ne.zero.and.er.gt.onethr.and.ig.le.ngo.and.&
+     abs(abs(eg)-er).le.small*er) then
+      if (mfh.ne.12) then
+         ifl1=1
+         s1b=sr
+         e1b=er
+      endif
+      enl=sigfig(er,7,0)
+      er=sigfig(er,7,+1)
+      in=in+1
+      aa(1)=enl
+      call loada(in,aa,1,inew,bufn,nbuf)
+      go to 225
+   endif
    er=abs(eg)
   225 continue
    enl=er
@@ -2049,13 +2301,21 @@ contains
    ir=ir+1
    er=scr(ibase+ir*2-1)
    sr=scr(ibase+ir*2)
+   if (abs(sr).gt.smax) smax=abs(sr)
    if (lr+ir.gt.nbta) then
       jr=jr+1
       nbta=nint(scr(5+2*jr))
       inta=nint(scr(6+2*jr))
    endif
    ! check ahead for discontinuity
-   if (ir.lt.nbta) then
+   ! the test compares the index of the point in the page with the end
+   ! of the interpolation range (ir.lt.nbta): a step right after the
+   ! second point of a section whose first range ends there was not
+   ! seen.  Added: the range ends here, there is a next point and it
+   ! is in the page; not for the histogram law, which sets its own
+   ! points below and above (DLA, IAEA, 26 Dec 2026)
+   if (ir.lt.nbta.or.(inta.ne.1.and.lr+ir.lt.n2h.and.&
+     (ibase+2*ir).lt.nw)) then
       ernext=scr(ibase+2*ir+1)
       srnext=scr(ibase+2*ir+2)
       if (abs(er-ernext).le.small*er) then
@@ -2069,24 +2329,42 @@ contains
    !--determine upper limit of this panel
   240 continue
    if (lr+ir.gt.n2h) go to 350
-   if (ig.ge.ngo) go to 250
+   ! the last node of the list was never taken as the limit of a
+   ! panel (the node after it is read below without a test): the
+   ! largest user, resonance or yield node inside a section was lost
+   ! unless it was an energy of the first section read (same in the
+   ! original code: of the user grid points 1.11e8, 1.31e8, 1.41e8 eV
+   ! given for FENDL-3.2d Mo-100 the last one was not on the tape)
+   ! (DLA, IAEA, 27 Dec 2026)
+   if (ig.gt.ngo) go to 250
    if (abs(eg).ge.er*(1-small)) go to 250
    en=abs(eg)
    call terp1(abs(erl),srl,er,sr,en,sn,inta)
    if (eg.lt.zero) en=-en
    intn=inta
    ig=ig+1
-   call finda(ig,aa,1,iold,bufo,nbuf)
-   eg=aa(1)
+   if (ig.le.ngo) then
+      call finda(ig,aa,1,iold,bufo,nbuf)
+      eg=aa(1)
+   endif
    go to 300
    ! histogram interpolation
   250 continue
    if (inta.ne.1) go to 255
-   if (lr+ir.ge.n2h) go to 255
+   ! the last point of the section was left out here: its panel became
+   ! a ramp from the previous value to the last one.  When the two
+   ! values differ it now gets the point just below it with the
+   ! previous value, as the inner points, and is not moved up
+   ! (ENDF/B-VIII.1 Cd-110 MT28) (DLA, IAEA, 26 Dec 2026)
+   if (lr+ir.ge.n2h.and.abs(sr-snl).le.small*abs(sr)) go to 255
    if (er.lt.(1+small)*enl) go to 255
    if (abs(et-enl).lt.small*et) go to 252
    en=er
    et=sigfig(en,7,-1)
+   ! a node of the grid between that energy and the point was taken as
+   ! the lower side already: the loop never ended (protection)
+   ! (DLA, IAEA, 26 Dec 2026)
+   if (et.le.abs(enl)*(1+small)) go to 252
    en=et
    sn=snl
    intn=inta
@@ -2094,7 +2372,7 @@ contains
    srl=sr
    go to 300
   252 continue
-   er=sigfig(er,7,+1)
+   if (lr+ir.lt.n2h) er=sigfig(er,7,+1)
    ! normal interpolation
   255 continue
    en=er
@@ -2106,6 +2384,7 @@ contains
    if (lr+ir.gt.n2h) go to 280
    er=scr(ibase+ir*2-1)
    sr=scr(ibase+ir*2)
+   if (abs(sr).gt.smax) smax=abs(sr)
    if (lr+ir.gt.nbta) then
       jr=jr+1
       nbta=nint(scr(5+2*jr))
@@ -2113,6 +2392,7 @@ contains
    endif
    if ((ibase+2*ir).ge.nw.and.nb.ne.0) then
       call moreio(nin,nout,0,scr(ibase+1),nb,nw)
+      if (nsub.eq.10) call eprtab(scr(ibase+1),nw)
       lr=lr+ir
       ir=0
       nw=ibase+nw
@@ -2142,7 +2422,16 @@ contains
    x(1)=abs(en)
    y(1)=sn
   310 continue
-   if (x(i-1)/x(i).lt.stpmin) go to 325
+   ! panels narrower than stpmin were never divided: with a non-linear
+   ! law they are now tested as the wider ones, down to the width
+   ! stpnl (a step shaded by one unit of the seventh digit on each
+   ! side is narrower and stays as it is) (JENDL-5 Co-59 MT2: log-log
+   ! law, points 0.05% apart with values a factor 3 apart)
+   ! (DLA, IAEA, 26 Dec 2026)
+   if (x(i-1)/x(i).lt.stpmin) then
+      if (intn.gt.2.and.x(i-1)/x(i).ge.stpnl) go to 322
+      go to 325
+   endif
    ! force the 1,2,5,10,... points and the .0253 ev
    ! thermal point to appear in the grid.
    if (x(i).gt.elim) go to 320
@@ -2161,7 +2450,17 @@ contains
    go to 320
    315 call terp1(x(i),y(i),x(i-1),y(i-1),xm,ym,intn)
    go to 330
-   320 if (intn.gt.2) go to 322
+   320 continue
+   ! incident charged particles (DLA, IAEA, 26 Dec 2026)
+   if (lcp.and.x(i-1).gt.stpmax*x(i)*(1+small)) then
+      xm=(x(i-1)+x(i))/2
+      xm=sigfig(xm,7,0)
+      if (xm.gt.x(i)*(1+small).and.xm.lt.x(i-1)*(1-small)) then
+         call terp1(x(i),y(i),x(i-1),y(i-1),xm,ym,intn)
+         go to 330
+      endif
+   endif
+   if (intn.gt.2) go to 322
    ! linear interpolation.
    ! for energies less than elim, add points by dividing
    ! panels in half to make sure that a 1/v shape is represented
@@ -2177,11 +2476,17 @@ contains
    ! the cross section is represented to the desired accuracy.
    322 xm=(x(i-1)+x(i))/2
    xm=sigfig(xm,7,0)
+   ! no room for a point between the two with 7 digits
+   if (xm.le.x(i)*(1+small).or.xm.ge.x(i-1)*(1-small)) go to 325
    call terp1(x(i),y(i),x(i-1),y(i-1),xm,ym,intn)
    call terp1(x(i),y(i),x(i-1),y(i-1),xm,yl,2)
    errn=err
    if (x(i-1).lt.trange) errn=err/5
    test=errn*ym+ssmall
+   ! in the narrow panels only a departure from the straight line
+   ! above flrnl is resolved (sections given as 1e-20 with a
+   ! non-linear law) (DLA, IAEA, 26 Dec 2026)
+   if (x(i-1)/x(i).lt.stpmin) test=test+flrnl
    if (abs(ym-yl).lt.test) go to 325
    go to 330
   325 continue
@@ -2261,6 +2566,27 @@ contains
    if (allocated(ekept)) deallocate(ekept)
 
    !--finished with this reaction
+   ! messages of the rules at the first point (DLA, IAEA, 26 Dec 2026)
+   if (ifl10.eq.1) then
+      write(txt1,'(''mf10 mt'',i3,'' first value taken as zero'')') mth
+      write(txt2,'(1p,e11.4,'' at'',e12.5,'' eV: mf3 is zero there'')')&
+        s10,e10
+      call mess('lunion',txt1,txt2)
+   endif
+   if (ifl2.eq.1.and.vbel.gt.sgfrac*smax.and.vbel.gt.sgabs) then
+      write(txt1,'(''mf'',i2,'' mt'',i3,&
+        &'' has data below its threshold'')') mfh,mth
+      write(txt2,'(''from'',1p,e12.5,'' eV, largest'',e11.4,&
+        &'': dropped'')') e2b,vbel
+      call mess('lunion',txt1,txt2)
+   else if (ifl1.eq.1.and.abs(s1b).gt.sgfrac*smax.and.&
+     abs(s1b).gt.sgabs.and.nsub.eq.10) then
+      write(txt1,'(''mf'',i2,'' mt'',i3,&
+        &'' starts with a non-zero value'')') mfh,mth
+      write(txt2,'(1p,e11.4,'' at'',e12.5,'' eV: step from zero'')')&
+        s1b,e1b
+      call mess('lunion',txt1,txt2)
+   endif
    ngn=in
    ngo=ngn
    isave=iold
@@ -2280,6 +2606,7 @@ contains
    ngneg=0
    jg=0
    egl=0
+   igt=0
    do 420 ig=1,ngo
    call finda(ig,aa,1,iold,bufo,nbuf)
    eg=aa(1)
@@ -2304,6 +2631,13 @@ contains
   430 continue
    ngr=ngr-1
   420 continue
+   ! the last grid point was dropped (equal to the one before it): the
+   ! last buffer was not written; rewrite the last point kept with the
+   ! end flag (DLA, IAEA, 4 Dec 2026)
+   if (igt.gt.0) then
+      aa(1)=egl
+      call loada(-igt,aa,1,ngrid,bufn,nbuf)
+   endif
    ngo=ngr
    ngpos=ngo-ngneg
    call timer(time)
@@ -2318,6 +2652,52 @@ contains
    deallocate(bufo)
    return
    end subroutine lunion
+
+   subroutine eprtab(a,nw)
+   !-------------------------------------------------------------------
+   ! Energies of a page of a table (pairs in a) as a text tape holds
+   ! them; an energy that is printable already is not touched.
+   ! (DLA, IAEA, 26 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides eprt
+   ! externals
+   integer::nw
+   real(kr)::a(*)
+   ! internals
+   integer::i
+   real(kr)::ex
+   real(kr),parameter::eps=1.e-11_kr
+
+   do i=1,nw-1,2
+      ex=eprt(a(i),0)
+      if (abs(ex-a(i)).gt.eps*abs(a(i))) a(i)=ex
+   enddo
+   return
+   end subroutine eprtab
+
+   subroutine zero3(a,nw,ez)
+   !-------------------------------------------------------------------
+   ! Energy up to which the table in a (first page of a tab1 record)
+   ! is zero: its last leading zero, or just below its first energy
+   ! when it starts with a value.  (DLA, IAEA, 26 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::nw
+   real(kr)::a(*),ez
+   ! internals
+   integer::l,i,np
+   real(kr),parameter::zero=0
+   real(kr),parameter::dn=0.999999e0_kr
+
+   l=7+2*nint(a(5))
+   np=(nw-l+1)/2
+   ez=a(l)*dn
+   do i=1,np
+      if (a(l+2*i-1).ne.zero) exit
+      ez=a(l+2*i-2)
+   enddo
+   return
+   end subroutine zero3
 
    subroutine resxs(ngrid,nout,nscr,nrtot)
    !-------------------------------------------------------------------
@@ -2440,8 +2820,10 @@ contains
   115 continue
    xm=half*(x(i)+x(i-1))
    dx=x(i-1)-x(i)
-   ndig=9
-   if (xm.gt.tenth.and.xm.lt.one) ndig=8
+   ! digits that a text tape holds: 9 from 1 eV to 10 MeV, 8 from
+   ! 0.1 to 1 eV, 7 elsewhere (it was 9 below 0.1 eV and above 10 MeV:
+   ! nodes that print the same) (DLA, IAEA, 26 Dec 2026)
+   ndig=ndprt(xm)
    if (xm.gt.sigfig(x(i),ndig,+1).and.&
      xm.lt.sigfig(x(i-1),ndig,-1)) go to 135
    ! convergence forced by significant figures check
@@ -2954,7 +3336,11 @@ contains
    real(kr)::phi,cos2p,sin2p,sum,fl,ajmin,ajmax,aj,diff
    real(kr)::er,gn,gg,gf,ser,per,gc,erp,edelt,gne,gx,gtt
    real(kr)::x,comfac,rper,add
-   real(kr)::sigj(10,2),gj(10)
+   ! a target with spin i has up to 2*l+2 values of j for each l (12
+   ! for l=5; the arrays had 10, not checked)
+   ! (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::mxj=30
+   real(kr)::sigj(mxj,2),gj(mxj)
    real(kr),parameter::rc1=.123e0_kr
    real(kr),parameter::rc2=.08e0_kr
    real(kr),parameter::third=.333333333e0_kr
@@ -3035,6 +3421,8 @@ contains
       ajmin=abs(abs(spi-fl)-half)
       ajmax=spi+fl+half
       nj=nint(ajmax-ajmin+1)
+      if (nj.gt.mxj) call error('csmlbw',&
+        'too many values of j for one l','increase mxj')
       aj=ajmin
       do i=1,nj
          gj(i)=(2*aj+1)/den
@@ -3091,6 +3479,10 @@ contains
    sigp(2)=sigp(2)*pifac
    sigp(3)=sigp(3)*2*pifac
    sigp(4)=sigp(4)*2*pifac
+   ! the competitive cross section lacked the factor 2*pi/k**2 that
+   ! fission and capture get here (csslbw has it in comfac)
+   ! (DLA, IAEA, 26 Dec 2026)
+   if (lrx.ne.0) sigp(5)=sigp(5)*2*pifac
    sigp(1)=sigp(2)+sigp(3)+sigp(4)
    if (lrx.ne.0) sigp(1)=sigp(1)+sigp(5)
    return
@@ -3120,7 +3512,11 @@ contains
    real(kr),parameter::third=.333333333e0_kr
    real(kr),parameter::tmin=10e0_kr
    real(kr),parameter::zero=0
-   save enow
+   ! enow (energy of the last g/h update) kept per section: one value for
+   ! all sections let the first section's update block the others, whose
+   ! g/h stayed at old energies (DLA, IAEA, 4 Dec 2026)
+   real(kr)::enowt(20)=0
+   save enowt
    rpi=sqrt(pi)
    cwaven=sqrt(2*amassn*amu*ev)*1.e-12_kr/hbar
 
@@ -3153,7 +3549,8 @@ contains
 
    !--accelerating the gh calculation
    igh=0
-   if (abs(e-1.e-5_kr).lt.1.e-7_kr) then
+   enow=enowt(isect)
+   if (abs(e-1.e-5_kr).lt.1.e-7_kr.or.enow.eq.zero) then
       enow=e
       igh=1
    endif
@@ -3163,6 +3560,7 @@ contains
       enow=e
       igh=1
    endif
+   enowt(isect)=enow
 
    !--loop over l states
    do l=1,nls
@@ -3545,8 +3943,13 @@ contains
                   if (abs(dd).lt.small.and.&
                     abs(phid).lt.small) then
                      xx=2*dd
-                     xx=xx+2*(dd*dd+ss*ss+phid*phid+p2*ss)
-                     xx=xx-2*phid*phid*(dd*dd+ss*ss)
+                     ! sin(phi)**2 where phi**2 stood: the only
+                     ! approximation of this form; it made a step of
+                     ! (4 pi/3) k**2 a**4 in total and capture at the
+                     ! switch (0.13% in the capture of Pb-208 at
+                     ! 0.02 eV) (DLA, IAEA, 26 Dec 2026)
+                     xx=xx+2*(dd*dd+ss*ss+sin(phid)**2+p2*ss)
+                     xx=xx-2*sin(phid)**2*(dd*dd+ss*ss)
                      xx=xx/amag
                      termt=two*gj*xx
                      termn=gj*(xx**2+uui**2)
@@ -4178,7 +4581,7 @@ contains
    real(kr)::e,sigp(4)
    ! internals
    integer::i,inow,inoww,int,ne,iloc,ie,nls,l,ll,njs,j,jnow
-   integer::mu,nu,lamda,i1,i2,nro,ip,ir,iro,idx,naps
+   integer::mu,nu,lamda,i1,i2,nro,ip,ir,iro,idx,naps,intp
    real(kr)::ee,enext,elast,awri,ay,aaa,spi,rat,aw,aa,const,e2,k
    real(kr)::rho,rhoc,aj,amux,amun,amuf,gj,vl,ps,spot
    real(kr)::gnx,gamma,galpha,gbeta,diff,den,enx
@@ -4233,7 +4636,14 @@ contains
    ie=ilast(isect)
    if (e.lt.enext.and.enext.ge.wide*elast) go to 130
    if (e.le.enext) go to 200
-   if (ie.eq.ne) go to 120
+   ! above the last energy of the table (table shorter than the energy
+   ! range, JENDL-5 Pr-141): the cross sections are computed at e with
+   ! the parameters of the end interval of the table, as purr does
+   ! (unresr stops for such a file).  The search of the table had no
+   ! upper limit (it read what follows the table) and the point stored
+   ! for the last table energy was replaced by that result
+   ! (DLA, IAEA, 26 Dec 2026)
+   if (ie.ge.ne) go to 130
   110 continue
    elast=enext
    elst(isect)=elast
@@ -4313,16 +4723,39 @@ contains
          ! interpolate parameters at energy of interest
          i1=inow
          if ((i1+6).lt.jnow) then
-            do while (res(i1+6).le.e-small)
+            ! the search stops at the end interval of the table
+            ! (DLA, IAEA, 26 Dec 2026)
+            do while (res(i1+6).le.e-small.and.(i1+12).lt.jnow)
                i1=i1+6
             enddo
          endif
          i2=i1+6
-         call terp1(res(i1),res(i1+1),res(i2),res(i2+1),e,dx,2)
-         call terp1(res(i1),res(i1+2),res(i2),res(i2+2),e,gxx,2)
-         call terp1(res(i1),res(i1+3),res(i2),res(i2+3),e,gnox,2)
-         call terp1(res(i1),res(i1+4),res(i2),res(i2+4),e,ggx,2)
-         call terp1(res(i1),res(i1+5),res(i2),res(i2+5),e,gfx,2)
+         ! table with one energy: constant parameters
+         if (i2.ge.jnow) i2=i1
+         ! above the table: end interval with the law of the table, as
+         ! purr; a spacing or a width that it makes negative keeps the
+         ! values of the last table energy
+         ! (DLA, IAEA, 26 Dec 2026)
+         ! between the energies of the table the parameters were
+         ! interpolated lin-lin whatever its law; now with the law of
+         ! the table, as purr and unresr (DLA, IAEA, 26 Dec 2026)
+         intp=int
+         call terp1(res(i1),res(i1+1),res(i2),res(i2+1),e,dx,intp)
+         ! a competitive width that opens from zero: threshold rule
+         ! (DLA, IAEA, 28 Dec 2026)
+         call terpgx(res(i1),res(i1+2),res(i2),res(i2+2),e,gxx,intp,&
+           ethinl)
+         call terp1(res(i1),res(i1+3),res(i2),res(i2+3),e,gnox,intp)
+         call terp1(res(i1),res(i1+4),res(i2),res(i2+4),e,ggx,intp)
+         call terp1(res(i1),res(i1+5),res(i2),res(i2+5),e,gfx,intp)
+         if (e.gt.res(i2).and.(dx.le.zero.or.gxx.lt.zero.or.&
+           gnox.lt.zero.or.ggx.lt.zero.or.gfx.lt.zero)) then
+            dx=res(i2+1)
+            gxx=res(i2+2)
+            gnox=res(i2+3)
+            ggx=res(i2+4)
+            gfx=res(i2+5)
+         endif
          if (gxx.lt.small) gxx=0
          if (gfx.lt.small) gfx=0
          ! calculate penetrability (vl) and phase shift(ps)
@@ -4369,6 +4802,8 @@ contains
    sigp(1)=sigp(2)+sigp(3)+sigp(4)
    if (ifirst.gt.0.and.e.lt.enext.and.&
      enext.ge.wide*elast) go to 210
+   ! above the table: result at e, the stored points are not changed
+   if (ifirst.gt.0.and.e.gt.enext) go to 210
 
    !--replace snext with sigp
    do i=1,4
@@ -4520,63 +4955,6 @@ contains
    endif
    return
    end subroutine csaa
-
-   subroutine facphi(l,rho,phi)
-   !-------------------------------------------------------------------
-   ! Calculates phase shift.
-   !-------------------------------------------------------------------
-   ! externals
-   integer::l
-   real(kr)::rho,phi
-   ! internals
-   real(kr)::r2,r4,top,bot
-   real(kr),parameter::test=1.e-6_kr
-
-   r2=rho*rho
-   if (l.eq.0) then
-      phi=rho
-   else if (l.eq.1) then
-      phi=rho-atan(rho)
-   else if (l.eq.2)then
-      phi=rho-atan(3*rho/(3-r2))
-      if ((phi/rho).lt.test) phi=0
-   else if (l.eq.3) then
-      phi=rho-atan((15*rho-rho*r2)/(15-6*r2))
-      if ((phi/rho).lt.test) phi=0
-   else
-      r4=r2*r2
-      top=105*rho-10*r2*rho
-      bot=105-45*r2+r4
-      phi=rho-atan(top/bot)
-      if ((phi/rho).lt.test) phi=0
-   endif
-   return
-   end subroutine facphi
-
-   subroutine unfac(l,rho,rhoc,amun,vl,ps)
-   !-------------------------------------------------------------------
-   ! Calculates the penetrability factor (vl) and phase shift (ps).
-   !-------------------------------------------------------------------
-   ! externals
-   integer::l
-   real(kr)::rho,rhoc,amun,vl,ps
-   ! internals
-   real(kr)::r2,r4
-
-   r2=rho*rho
-   if (l.eq.0) then
-      vl=amun
-      ps=rhoc
-   else if (l.eq.1) then
-      vl=amun*r2/(1+r2)
-      ps=rhoc-atan(rhoc)
-   else if (l.eq.2) then
-      r4=r2*r2
-      vl=amun*r4/(9+3*r2+r4)
-      ps=rhoc-atan(3*rhoc/(3-rhoc*rhoc))
-   endif
-   return
-   end subroutine unfac
 
    subroutine gnrl(galpha,gbeta,gamma,mu,nu,lamda,s,df,id)
    !-------------------------------------------------------------------
@@ -4904,7 +5282,12 @@ contains
    endif
   360 continue
    in=in+1
-   if (itype.eq.2.and.sn.le.small) then
+   ! also for neutron files without resonance parameters (itype=0
+   ! for the elastic): a negative elastic stayed on the tape and in
+   ! the total, and the section lost its leading negative points
+   ! (FENDL-3.2d Cl-35) (DLA, IAEA, 26 Dec 2026)
+   if ((itype.eq.2.or.(nsub.eq.10.and.mfh.eq.3.and.mth.eq.2)).and.&
+     sn.le.small) then
       nneg=nneg+1
       if (nneg.eq.1) then
          if (sn .le. 0.0) then
@@ -5012,6 +5395,9 @@ contains
    if (ith.eq.0) ith=1
    if (ith.gt.1) ith=ith-1
    if (iss.eq.nss) nxc=nxc+1
+   ! (DLA, IAEA, 31 Dec 2026)
+   if (nxc.gt.size(mfs)) call error('emerge',&
+     'more sections than read on the tape by rdsect',' ')
    mfs(nxc)=mfh
    mts(nxc)=mth
    if (iss.eq.nss) ncs(nxc)=1
@@ -5021,8 +5407,12 @@ contains
    scr(7)=in-ith+1
    scr(8)=2
    k=8
-   if (ith.gt.0) then
-      do ib=1,ith
+   ! position before ith (it is read again below): reading ith twice
+   ! read the next buffer when ith was the first point of one (ith =
+   ! nl+1, 2*nl+1, ...; nl=nbufg/2): section shifted by nl points or end
+   ! of file (DLA, IAEA, 4 Dec 2026)
+   if (ith.gt.1) then
+      do ib=1,ith-1
          call finda(ib,tot,2,ngrid,bufg,nbufg)
       enddo
    endif
@@ -5075,6 +5465,165 @@ contains
    call closz(-nres)
    return
    end subroutine emerge
+
+   subroutine redchk(iold,nrtot)
+   !-------------------------------------------------------------------
+   ! Compare the redundant sections of file 3 given by the evaluation
+   ! (list mtev of lunion) with the sums of their parts that recout
+   ! writes (records of iold): at the nodes of the grid and at the
+   ! energies of the evaluated section between them, inside the range
+   ! of the evaluated section and outside the range where the
+   ! resonance parameters contribute.  A message per section that
+   ! differs by more than atol of the total cross section, or by more
+   ! than btol of the evaluated section where it is above bfl of its
+   ! maximum.  The tape is always the sum of the parts.
+   ! (DLA, IAEA, 26 Dec 2026)
+   !-------------------------------------------------------------------
+   use endf   ! provides endf routines and variables
+   use util   ! provides finda,mess
+   ! externals
+   integer::iold,nrtot
+   ! internals
+   integer::iev,imtr,im,i,i0,nb,nw,idis,ntot,mfs0,mts0
+   real(kr)::tot(10),e,enext,v,vmax,e1,e2,eg,rg,tg,ep,rp,tp,ex,rx,tx,f
+   real(kr)::da,ea,ra,va,db,eb,rb,vb
+   logical::lres
+   character(60)::txt1,txt2
+   real(kr),dimension(:),allocatable::a,bufo
+   real(kr),parameter::atol=0.01e0_kr
+   real(kr),parameter::btol=0.10e0_kr
+   real(kr),parameter::bfl=0.01e0_kr
+   real(kr),parameter::wstep=3.e-6_kr
+   real(kr),parameter::small=1.e-9_kr
+   real(kr),parameter::zero=0
+
+   if (nev.eq.0) return
+   mfs0=mfh
+   mts0=mth
+   ntot=nmtr+1
+   allocate(a(npage+50))
+   allocate(bufo(nbuf))
+   do iev=1,nev
+      imtr=0
+      do im=1,nmtr
+         if (mtr(im).eq.mtev(iev)) imtr=im
+      enddo
+      if (imtr.eq.0) cycle
+      ! the resonance parameters contribute to this sum
+      lres=nrtot.gt.0.and.(mtev(iev).eq.1.or.mtev(iev).eq.3.or.&
+        mtev(iev).eq.18.or.nmtres.gt.2.or.(lrx.ne.0.and.mtev(iev).eq.4))
+      ! range and maximum of the evaluated section
+      call findf(mata,3,mtev(iev),nin)
+      call contio(nin,0,0,a,nb,nw)
+      call tab1io(nin,0,0,a,nb,nw)
+      i0=7+2*nint(a(5))
+      e1=a(i0)
+      e2=e1
+      vmax=0
+      do
+         do i=i0,nw-1,2
+            e2=a(i)
+            if (abs(a(i+1)).gt.vmax) vmax=abs(a(i+1))
+         enddo
+         if (nb.eq.0) exit
+         i0=1
+         call moreio(nin,0,0,a,nb,nw)
+      enddo
+      ! comparison
+      call findf(mata,3,mtev(iev),nin)
+      call contio(nin,0,0,a,nb,nw)
+      e=0
+      call gety1(e,enext,idis,v,nin,a)
+      da=0
+      db=0
+      ea=0
+      ra=0
+      va=0
+      eb=0
+      rb=0
+      vb=0
+      ep=0
+      rp=0
+      tp=0
+      do i=1,ngo
+         call finda(i,tot,ntot,iold,bufo,nbuf)
+         eg=tot(1)
+         rg=tot(1+imtr)
+         tg=tot(2)
+         if (i.ge.mtrt(imtr).and.eg.ge.e1*(1-small).and.&
+           eg.le.e2*(1+small)) then
+            ! energies of the evaluated section between two nodes (not
+            ! those inside a step of the grid)
+            do while (i.gt.1.and.enext.lt.eg*(1-wstep))
+               ex=enext
+               call gety1(ex,enext,idis,v,nin,a)
+               if (ex.gt.ep*(1+wstep).and.ep.ge.e1*(1-small).and..not.&
+                 (lres.and.ex.ge.eresl.and.ex.lt.eresh)) then
+                  f=(ex-ep)/(eg-ep)
+                  rx=rp+f*(rg-rp)
+                  tx=tp+f*(tg-tp)
+                  call redcmp(ex,rx,v,tx,vmax,bfl,da,ea,ra,va,db,eb,rb,vb)
+               endif
+            enddo
+            call gety1(eg,enext,idis,v,nin,a)
+            if (.not.(lres.and.eg.ge.eresl.and.eg.lt.eresh))&
+              call redcmp(eg,rg,v,tg,vmax,bfl,da,ea,ra,va,db,eb,rb,vb)
+         endif
+         ep=eg
+         rp=rg
+         tp=tg
+      enddo
+      if (da.gt.atol.or.db.gt.btol) then
+         if (da.le.atol) then
+            ea=eb
+            ra=rb
+            va=vb
+         endif
+         write(txt1,'(''mf 3 mt'',i3,&
+           &'' is not the sum of its parts'')') mtev(iev)
+         write(txt2,'(''at'',1p,e11.4,'' eV sum'',e11.4,&
+           &'' evaluated'',e11.4)') ea,ra,va
+         call mess('recout',txt1,txt2)
+      endif
+   enddo
+   deallocate(bufo)
+   deallocate(a)
+   mfh=mfs0
+   mth=mts0
+   return
+   end subroutine redchk
+
+   subroutine redcmp(e,r,v,t,vmax,bfl,da,ea,ra,va,db,eb,rb,vb)
+   !-------------------------------------------------------------------
+   ! Largest differences of redchk: sum r against evaluated v at e,
+   ! relative to the total t (da) and to v where above bfl*vmax (db).
+   ! (DLA, IAEA, 26 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   real(kr)::e,r,v,t,vmax,bfl,da,ea,ra,va,db,eb,rb,vb
+   ! internals
+   real(kr)::d
+   real(kr),parameter::zero=0
+
+   d=abs(r-v)
+   if (t.gt.zero) then
+      if (d.gt.da*t) then
+         da=d/t
+         ea=e
+         ra=r
+         va=v
+      endif
+   endif
+   if (abs(v).gt.bfl*vmax.and.abs(v).gt.zero) then
+      if (d.gt.db*abs(v)) then
+         db=d/abs(v)
+         eb=e
+         rb=r
+         vb=v
+      endif
+   endif
+   return
+   end subroutine redcmp
 
    subroutine recout(iold,nscr,nrtot)
    !-------------------------------------------------------------------
@@ -5359,6 +5908,10 @@ contains
    !  charged particles or photonuclear data (DLA, IAEA)
    if (nsub.ge.10010.or.nsub.eq.0) goto 270
 
+   !--redundant sections of the evaluation against the sum of their
+   !  parts: message only (DLA, IAEA, 26 Dec 2026)
+   if (nsub.eq.10.and.mfh.eq.3) call redchk(iold,nrtot)
+
    mth=1
    if (awin.eq.0) then
       mth=3
@@ -5508,7 +6061,10 @@ contains
          if (imt.eq.2) l=1
          if (imt.gt.2) l=imt
          do i=k+1,nrtot
-            call finda(i,resl,1+ncoef*nmtres,iang,bufl,nbufl)
+            ! record k+1 is already in resl (loop above): read it again
+            ! only read the next buffer when k+1 was the first record of
+            ! one (DLA, IAEA, 4 Dec 2026)
+            if (i.gt.k+1) call finda(i,resl,1+ncoef*nmtres,iang,bufl,nbufl)
             scr(1)=0
             scr(2)=resl(1)
             scr(3)=0

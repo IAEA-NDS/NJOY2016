@@ -7,6 +7,9 @@ module modem
 
    ! global variables
    integer::ntw,ng
+   ! size of the work array (moved from moder, checked in file1 for the
+   ! directory) (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::nbuf=1000000
 
 contains
 
@@ -52,9 +55,8 @@ contains
    use endf   ! provides endf routines and variables
    ! internals
    integer::nin,nout,no,loop,i,nz,inout
-   integer::matd,mend,ig,nk,ik,nb,nw
+   integer::matd,mend,ig,nk,ik,nb,nw,ns,is
    integer::nscr,ninl,matl
-   integer,parameter::nbuf=1000000
    real(kr)::time
    character(105)::strng
    character(4)::hb(17)
@@ -359,9 +361,62 @@ contains
       do while (nb.ne.0)
          call moreio(nin,nout,nscr,a,nb,nw)
       enddo
+      ! errorr mt291-298 (lab legendre moments a_l and sigma*a_l of
+      ! mfcov=34): one list record per order, l1=l, l2=legord; the
+      ! other list records follow (DLA, IAEA, 3 Dec 2026)
+      if (mth.ge.291.and.mth.le.298) then
+         nk=l2h-l1h
+         do ik=1,nk
+            call listio(nin,nout,nscr,a,nb,nw)
+            do while (nb.ne.0)
+               call moreio(nin,nout,nscr,a,nb,nw)
+            enddo
+         enddo
+      endif
+
+   !--errorr mf40 tape: mf10 means, [ZA AWR LIS 0 NS 0] + NS lists
+   !  [QM QI IZAP LFS NG 0 / sigma] (DLA, IAEA, dlopezaldama@gmail.com,
+   !  30 Nov 2026)
+   else if (mfh.eq.10) then
+      ns=n1h
+      do is=1,ns
+         call listio(nin,nout,nscr,a,nb,nw)
+         do while (nb.ne.0)
+            call moreio(nin,nout,nscr,a,nb,nw)
+         enddo
+      enddo
+
+   !--errorr mf40 tape with mf10 means: [ZA AWR LIS 0 NS 0], per final
+   !  state [QM QI IZAP LFS 0 NL], NL matrices [0 ZZZAAA.SSS MAT1 MT1 0 NG]
+   !  + rows; an mf40 section of the older form has NS=0 and NK in n2
+   !  (DLA, IAEA, 30 Nov 2026)
+   else if (mfh.eq.40.and.n1h.gt.0.and.n2h.eq.0) then
+      ns=n1h
+      do is=1,ns
+         call contio(nin,nout,nscr,a,nb,nw)
+         nk=n2h
+         do ik=1,nk
+            call contio(nin,nout,nscr,a,nb,nw)
+            ig=0
+            do while (ig.lt.ng)
+               call listio(nin,nout,nscr,a,nb,nw)
+               ig=n2h
+               do while (nb.ne.0)
+                  call moreio(nin,nout,nscr,a,nb,nw)
+               enddo
+            enddo
+         enddo
+      enddo
 
    !--covariance tapes mf33 or mf40
    else if (mfh.eq.33.or.mfh.eq.40) then
+      ! (DLA, IAEA, 3 Dec 2026) an mf40 head with n1>0 and n2>0 is
+      ! neither form (mf10 means: n1=ns, n2=0; mf3 means: n1=0, n2=nk)
+      if (mfh.eq.40.and.n1h.gt.0.and.n2h.gt.0) then
+         write(strng,'(''mat'',i5,'' mf40 mt'',i4,'': n1='',i4,&
+           &'' n2='',i4)') math,mth,n1h,n2h
+         call error('moder','ambiguous errorr mf40 head',strng)
+      endif
       nk=n2h
       ! loop over subsections
       do ik=1,nk
@@ -378,20 +433,27 @@ contains
       enddo
 
    !--covariance tape mf34 or mf35
+   ! modified (DLA, IAEA, 3 Dec 2026): mf34 of errorr has n2 (head)
+   ! blocks (l,l1), each a cont record and its rows: 1 for mt251/254,
+   ! several for mt291-298 (legord>1, il0>=1); mf35 one block
    else if (mfh.eq.34.or.mfh.eq.35) then
-      call contio(nin,nout,nscr,a,nb,nw)
-      ng=n2h
-      ig=0
-      ! loop over groups
-      do while (ig.lt.ng)
-         call listio(nin,nout,nscr,a,nb,nw)
-         ig=n2h
-         do while (nb.ne.0)
-            call moreio(nin,nout,nscr,a,nb,nw)
+      nk=1
+      if (mfh.eq.34) nk=max(n2h,1)
+      do ik=1,nk
+         call contio(nin,nout,nscr,a,nb,nw)
+         ng=n2h
+         ig=0
+         ! loop over groups
+         do while (ig.lt.ng)
+            call listio(nin,nout,nscr,a,nb,nw)
+            ig=n2h
+            do while (nb.ne.0)
+               call moreio(nin,nout,nscr,a,nb,nw)
+            enddo
          enddo
       enddo
 
-   !--only allow mf1, mf3 and mf33, 34, 35 & 40 on covariance tapes
+   !--only allow mf1, mf3, mf10 and mf33, 34, 35 & 40 on covariance tapes
    else
       write(strng,'(''illegal covariance mf='',i3)') mfh
       call error('moder',strng,' ')
@@ -417,25 +479,54 @@ contains
    ! Convert mode of File 1.
    ! General information.
    !-------------------------------------------------------------------
-   use util ! provides error
+   use util ! provides error,mess,skiprz
    use endf ! provides endf routines and variables
    ! externals
    integer::nin,nout,nscr
    real(kr)::a(*)
    ! internals
    integer::nx,ns,i,npr,j,lep1,lnd,lnp,ns457,nb,nw,ng,ng460,lfc,nfc,lo,nply
+   integer::nc
+   real(kr)::head(6)
+   character(60)::strng
 
    !--hollerith descriptive data and tape dictionary.
    if (mth.eq.451) then
+      ! the cards of the directory are counted on the tape (cntdir), to
+      ! the end of the section, and nxc is corrected, with a message;
+      ! nxc cards were copied before: with a large nxc the send card and
+      ! the next section were lost in the directory, without a message
+      ! (DLA, IAEA, 31 Dec 2026)
       if (iverf.le.4) nx=n2h
+      head(1:6)=a(1:6)
       if (iverf.ge.5) call contio(nin,nout,nscr,a,nb,nw)
       if (iverf.ge.6) call contio(nin,nout,nscr,a,nb,nw)
-      call hdatio(nin,nout,nscr,a,nb,nw)
+      call hdatio(nin,0,0,a,nb,nw)
       if (iverf.ge.5) nx=n2h
+      if (mfh.ne.1.or.mth.ne.451) call error('moder',&
+        'mf1/mt451 has fewer text cards than nwd',' ')
+      call cntdir(nin,nb,nc)
+      if (6*nc.gt.nbuf) call error('moder',&
+        'directory of mf1 too long','increase nbuf')
+      if (nc.ne.nx) then
+         write(strng,'(''mat'',i5,'' mf1/mt451:'',i6,&
+           &'' directory cards, nxc ='',i6)') math,nc,nx
+         call mess('moder',strng,'nxc corrected (or nwd is wrong)')
+         if (iverf.ge.5) then
+            a(6)=nc
+         else
+            ! endf-4 and older: nxc is in the head card, already written
+            call skiprz(nout,-1)
+            if (nout.gt.0) nsh=nsh-1
+            head(6)=nc
+            call contio(0,nout,nscr,head,nb,nw)
+         endif
+      endif
+      call hdatio(0,nout,nscr,a,nb,nw)
       do while (nb.ne.0)
          call moreio(nin,nout,nscr,a,nb,nw)
       enddo
-      nw=nx
+      nw=nc
       call dictio(nin,nout,nscr,a,nb,nw)
 
    !--total fission yield (nu-bar).
@@ -577,6 +668,58 @@ contains
    endif
    return
    end subroutine file1
+
+   subroutine cntdir(nin,nb,ndir)
+   !-------------------------------------------------------------------
+   ! Number of cards of the directory of mf1/mt451, counted on the tape
+   ! from the end of the first page of the text to the end of the
+   ! section; nb = words of text left to read after that page.  The tape
+   ! is left at the same place.  Errors if the text has not nwd cards.
+   ! (DLA, IAEA, 31 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error,skiprz
+   use endf ! provides math
+   ! externals
+   integer::nin,nb,ndir
+   ! internals
+   integer::inin,ios,mat1,mf1,mt1,nb1,nw1,nrec,ntext
+   real(kr)::z(6)
+   character(66)::card
+
+   inin=iabs(nin)
+   ndir=0
+   nrec=0
+   ! coded tapes: text cards left; binary: 1 if there are more pages
+   ntext=nb/17
+   if (nin.lt.0) ntext=min(nb,1)
+   do
+      nb1=0
+      if (nin.gt.0) then
+         read(inin,'(a66,i4,i2,i3)',iostat=ios) card,mat1,mf1,mt1
+      else
+         read(inin,iostat=ios) mat1,mf1,mt1,nb1,nw1
+      endif
+      if (ios.ne.0) call error('moder',&
+        'end of tape or bad card in mf1/mt451',' ')
+      nrec=nrec+1
+      if (mat1.ne.math.or.mf1.ne.1.or.mt1.ne.451) exit
+      if (ntext.gt.0) then
+         if (nin.gt.0) ntext=ntext-1
+         if (nin.lt.0.and.nb1.eq.0) ntext=0
+      else
+         if (nin.gt.0) then
+            read(card,'(6e11.0)',iostat=ios) z
+            if (ios.ne.0) call error('moder',&
+              'mf1/mt451 has more text cards than nwd',card(1:60))
+         endif
+         ndir=ndir+1
+      endif
+   enddo
+   if (ntext.gt.0) call error('moder',&
+     'mf1/mt451 has fewer text cards than nwd',' ')
+   call skiprz(nin,-nrec)
+   return
+   end subroutine cntdir
 
    subroutine file2(nin,nout,nscr,a)
    !-------------------------------------------------------------------

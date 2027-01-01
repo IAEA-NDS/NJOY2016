@@ -133,10 +133,10 @@ contains
    !               4   photo-atomic data
    !               5   photo-nuclear data
    !               7   read type 1 ace files to print or edit
-   !               8   read type 2 ace files to print or edit
+   !               8   not available (type 2 ace files: use type 1)
    !                set iopt negative for mcnpx format
    !    iprint   print control (0 min, 1 max, default=1)
-   !    itype    ace output type (1, 2, or 3, default=1)
+   !    itype    ace output type (1 or 2, default=1)
    !    suff     id suffix for zaid (default=.00)
    !    nxtra    number of iz,aw pairs to read in (default=0)
    !    izaopt   the zaid option
@@ -184,6 +184,15 @@ contains
    !               icpel=1 ENDF-102 interpolation law of p_ni (pchip
    !                       only where the law gives sigma_e<0)
    !             (DLA, IAEA, 23 Oct 2026)
+   !    no61     mf6/law=1 (cm, lang=1 or >=11) conversion option
+   !               no61=0 law 61 (default, as NJOY2016)
+   !               no61=1 law 67 in the laboratory for incident
+   !                      charged particles
+   !               no61=2 also for the charged-particle products
+   !                      of incident neutrons
+   !             (DLA, IAEA, 28 Nov 2026; mf6/law=6 that law 66 cannot
+   !             represent, two-step reactions or npsx outside 3-5, is
+   !             always written as law 67 in the laboratory)
    ! card 7
    !  type of thinning is determined by sign of thin(1)
    !  (pos. or zero/neg.=energy skip/integral fraction)
@@ -201,14 +210,14 @@ contains
    ! card 8
    !    matd     material to be processed
    !    tempd    temperature desired (kelvin) (default=300)
-   !    tname    thermal zaid name ( 6 char max, def=za)
+   !    tname    thermal zaid name ( 6 char max, no default: give it)
    !    nza      number of moderator component za values (default=3, max=16)
    ! card 8a
    !    iza      moderator component za values (up to a maximum of 16 values,
    !             must be terminated by /)
    ! card 9
    !    mti      mt for thermal incoherent data
-   !    nbint    number of bins for incoherent scattering
+   !    nbint    number of bins for incoherent scattering (default=16)
    !    mte      mt for thermal elastic data
    !    ielas    0/1/2=coherent elastic/incoherent elastic/mixed elastic
    !    nmix     number of atom types in mixed moderator
@@ -237,15 +246,14 @@ contains
    ! card 11
    !    matd     material to be processed
    !
-   !   --- print or edit existing files (iopt=7-9) ---
+   !   --- print or edit existing files (iopt=7-8) ---
    !
    !    No additional input cards are required.  Mount the old
-   !    ace tape on "npend".  The code can modify zaid, hk,
-   !    the (iz,aw) list, and the type of the file.  Use suff<0
+   !    ace tape on "npend".  The code can modify zaid, hk and
+   !    the (iz,aw) list; the file is written as type 1.  Use suff<0
    !    to leave the old zaid unchanged.  Use just "/" on
    !    card 3 to leave the comment field hk unchanged.  Use
-   !    nxtra=0 to leave the old iz,aw list unchanged.  The
-   !    code can modify zaid, hk, and type of file.
+   !    nxtra=0 to leave the old iz,aw list unchanged.
    !
    !    Exhaustive consistency checks are automatically made on
    !    the input file.  If ngend.ne.0, a set of standard ACE plots
@@ -320,6 +328,8 @@ contains
       izn(i)=0
       awn(i)=0
    enddo
+   if (nxtra.gt.16) call error('acer','nxtra: at most 16 iz,aw pairs',&
+     ' ')
    if (nxtra.gt.0) then
       read(nsysi,*) (izn(i),awn(i),i=1,nxtra)
    endif
@@ -343,7 +353,8 @@ contains
       ismooth=1
       no7=1
       icpel=0
-      read(nsysi,*) newfor,iopp,ismooth,no7,icpel
+      no61=0
+      read(nsysi,*) newfor,iopp,ismooth,no7,icpel,no61
       write(nsyso,'(&
         &'' new formats .......................... '',i10/&
         &'' photon option ........................ '',i10/&
@@ -353,6 +364,9 @@ contains
       ! icpel echoed only when not default (DLA, IAEA, 23 Oct 2026)
       if (icpel.ne.0) write(nsyso,'(&
         &'' cp elastic option (icpel) ............ '',i10)') icpel
+      ! no61 echoed only when not default (DLA, IAEA, 28 Nov 2026)
+      if (no61.ne.0) write(nsyso,'(&
+        &'' law1 (cm) conversion option (no61) ... '',i10)') no61
       if (newfor.ne.0.and.newfor.ne.1) then
          call error('acer','illegal newfor.',' ')
       endif
@@ -371,6 +385,9 @@ contains
       if (icpel.ne.0.and.icpel.ne.1) then
          call error('acer','illegal icpel.',' ')
       endif
+      if (no61.lt.0.or.no61.gt.2) then
+         call error('acer','illegal no61.',' ')
+      endif
       if (iopp.eq.0) write(nsyso,&
         '(/'' photons will not be processed'')')
       if (ismooth.eq.0) write(nsyso,&
@@ -386,6 +403,13 @@ contains
         &'' charged-particle elastic (ltp>=12): ENDF-102 interpolation''/&
         &'' law of p_ni between the tabulated cosines (default icpel=0:''/&
         &'' monotone cubic of sigma_e/sigma_c)'')')
+      if (no61.eq.1) write(nsyso,'(/&
+        &'' mf6/law1 in the cm (lang=1 or >=11) will be written as law67''/&
+        &'' in the laboratory for incident charged particles (no61=1)'')')
+      if (no61.eq.2) write(nsyso,'(/&
+        &'' mf6/law1 in the cm (lang=1 or >=11) will be written as law67''/&
+        &'' in the laboratory for incident charged particles and for''/&
+        &'' the charged products of incident neutrons (no61=2)'')')
       mte=0
       z(1)=0
       z(2)=0
@@ -521,6 +545,14 @@ contains
 
    !--print or edit ace files
    else if (iopt.ge.7.and.iopt.le.8) then
+      ! type 2 files cannot be read back, and the file is written with
+      ! the type it had (DLA, IAEA, 29 Dec 2026)
+      if (iopt.eq.8) call error('acer',&
+        'iopt=8: type 2 ace files cannot be read',&
+        'use the type 1 file (iopt=7)')
+      if (itype.ne.iopt-6) call mess('acer',&
+        'the type of an ace file cannot be changed with iopt=7',&
+        'type 1 file written')
       itype=iopt-6
 
       ! read zaid to figure out file type
@@ -546,6 +578,11 @@ contains
          endif
       else
          read(hz,'(f10.0,a3)') zaid,ht
+         ! two letters: the class of the data as in the other format
+         ! ('nc ', 'dc ' ... -> c; 'nt ' -> t; 'ny ' -> y; 'pu ' -> u;
+         ! 'pp ' -> p); nothing was done for 'nc ' (DLA, IAEA,
+         ! 29 Dec 2026)
+         if (ht(2:2).ne.' ') ht(1:1)=ht(2:2)
       endif
 
       !--call the appropriate fix routine for this file type
@@ -568,6 +605,8 @@ contains
       else if (ht(1:1).eq.'y') then
          call dosfix(itype,npend,nace,ndir,iprint,ngend,mcnpx,&
            suff,nxtra,hk,izn,awn)
+      else
+         call error('acer','unknown class of ace file',ht)
       endif
    endif
 

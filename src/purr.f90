@@ -1,6 +1,8 @@
 module purm
    ! provides subroutine purr for NJOY2016
    use locale
+   use mathm, only: unfac
+   ! (shared by reconr, unresr, purr and errorr) (DLA, IAEA, 31 Dec 2026)
    implicit none
    private
    public purr
@@ -17,6 +19,9 @@ module purm
    ! 0 none, >0 fraction of min(sigma_t,inf, spot), <0 |smin| barns
    ! (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com)
    real(kr)::smin
+   ! limits of the probability bands (input iband): 0 as LANL, 1 equal
+   ! steps of probability and ln(total) (DLA, IAEA, 28 Dec 2026)
+   integer::iband
    ! energies at which a barn value (smin<0) was reduced to the limit
    integer::nsminr
    ! protection against inconsistent evaluations (DLA, IAEA, 14 Oct
@@ -27,6 +32,11 @@ module purm
    ! with unshielded heating (nghfb) or heating set to 1e-6 (nghz).
    ! 1e-6 is the LANL lower limit of the sampled elastic (1/big)
    integer::ngbkf,ngbk0,ngbkx,ngbkl,nghfb,nghz
+   ! energies where a reaction of the tables is scaled by more than
+   ! tolfac to its exact average, and the largest factor
+   ! (DLA, IAEA, 28 Dec 2026)
+   integer::nfacb
+   real(kr)::dfacb,efacb
    ! fraction of floored samples above which the first probability
    ! bin is reserved for them; maximum relative floor (also the
    ! limit of a barn value, times min(sigma_t,inf, spot));
@@ -35,17 +45,32 @@ module purm
    real(kr),parameter::ffloor=1.e-3_kr
    real(kr),parameter::fmaxr=0.1e0_kr
    real(kr),parameter::tolbon=1.e-2_kr
+   ! lssf=1: energies where the infinitely-dilute file-2 average and
+   ! file 3 differ by more than tollssf (nlssf), largest difference
+   ! (dlssf) and its energy (elssf) (DLA, IAEA, 10 Dec 2026)
+   integer::nlssf
+   real(kr)::dlssf,elssf
+   real(kr),parameter::tollssf=5.e-2_kr
+   ! a temperature of 0 K and a sigma0 of 0 b are computed with these
+   ! small positive values (division by zero gave nan) (DLA, IAEA,
+   ! 10 Dec 2026)
+   real(kr),parameter::tsmall=1.e-6_kr
+   real(kr),parameter::s0small=1.e-3_kr
 
    ! arrays for the w function
    real(kr)::tr(41,27),ti(41,27),trs(41,27),tis(41,27)
 
    ! arrays for unresolved resonance parameter sections
+   ! (nro and naps were those of the last range read, for all the
+   ! sections) (DLA, IAEA, 28 Dec 2026)
+   integer,parameter::mxsect=20
    integer::nsect
-   integer::isot(20),modet(20),ibaset(20)
-   real(kr)::abnt(20),elt(20),eht(20)
+   integer::isot(mxsect),modet(mxsect),ibaset(mxsect)
+   integer::nrot(mxsect),napst(mxsect)
+   real(kr)::abnt(mxsect),elt(mxsect),eht(mxsect)
 
    ! resonance data
-   integer::nseq0,nro,naps,intunr
+   integer::nseq0,intunr
    integer,parameter::mxns0=100
    real(kr)::e,cth(mxns0),csz(mxns0),cc2p(mxns0),cs2p(mxns0),&
      cgn(mxns0),cgg(mxns0),cgf(mxns0),cgx(mxns0),cgt(mxns0),&
@@ -53,8 +78,20 @@ module purm
    integer::ndfn(mxns0),ndff(mxns0),ndfx(mxns0)
 
    ! array for unresolved energy grid
-   integer,parameter::meunr=150
+   ! (largest need known: 139, JEFF-4.0 Eu-152; 150 before)
+   ! (DLA, IAEA, 28 Dec 2026)
+   integer,parameter::meunr=300
    real(kr)::eunr(meunr)
+   ! threshold of the inelastic scattering, for the competitive widths
+   ! (DLA, IAEA, 28 Dec 2026)
+   real(kr)::ethinl
+   ! mt1 of the evaluation and mt1 of the pendf tape at the energies of
+   ! the unresolved table, and largest differences with the total of
+   ! the reactions (DLA, IAEA, 28 Dec 2026)
+   real(kr),dimension(:),allocatable::tevl,tpnd,eunb
+   integer::nevt,npdt
+   real(kr)::devt,eevt,dpdt,epdt,sdil
+   real(kr),parameter::tolevt=1.e-3_kr
 
    ! array for background cross sections
    real(kr),dimension(:),allocatable::sb
@@ -64,7 +101,10 @@ module purm
    real(kr),dimension(:),allocatable::tmin,tmax,tsum
 
    ! storage array for unresolved resonance parameters
-   integer,parameter::jx=10000
+   ! (largest need known: 9882 words, JEFF-4.0 Eu-152, l up to 2; l up
+   ! to 5 needs about 3.5 times more; 20000 before)
+   ! (DLA, IAEA, 28 and 31 Dec 2026)
+   integer,parameter::jx=40000
    real(kr),dimension(:),allocatable::arry
 
    ! optional plots
@@ -115,10 +155,12 @@ contains
    !           matd=0 terminates purr
    !   ntemp   no. of temperatures (default=1)
    !   nsigz   no of sigma zeros (default=1)
-   !   nbin    no. of probability bins (15 or more)
-   !   nladr   no. of resonance ladders
+   !   nbin    no. of probability bins (15 or more, no default)
+   !   nladr   no. of resonance ladders (no default)
    !   iprint  print option (0=min, 1=max, def=1)
-   !   nunx    no. of energy points desired (def=0=all)
+   !   nunx    no. of energy points desired (def=0=all, recommended).
+   !           nunx > 1: nunx energies spread evenly in the grid of
+   !           the evaluation, with the first and the last one
    !   smin    minimum total cross section of the sampled points
    !           (default 0 = none): the sampled total is not allowed
    !           below smin, the difference is added to the elastic;
@@ -131,17 +173,40 @@ contains
    !                     if larger
    !           when more than 0.1% of the samples are floored, the
    !           first probability bin is reserved for them.
+   !   iband   limits of the probability bins (default 0)
+   !           0: as LANL, equal probability in the middle, narrower
+   !              bins at both ends;
+   !           1: equal steps of the half sum of the probability and
+   !              of ln(total): more bins where the total changes
+   !              fast; same number of bins and size of the tables,
+   !              smaller error of the shielded cross sections
+   !              (DLA, IAEA, 28 Dec 2026)
+   !       card 2 is read as one line: ntemp, nsigz and the values
+   !       after nladr are optional also without a closing slash
+   !       (DLA, IAEA, 10 Dec 2026)
    ! protection against inconsistent evaluations (no input; DLA, IAEA,
    ! 14 Oct 2026): capture/fission samples made negative by a negative
    ! file-3 background (lssf=0) are raised to 1e-6 b (as the LANL
    ! elastic); a total background below the sum of the partials is
-   ! raised to it; negative file-3 values (lssf=1) are set to 1e-6 b;
+   ! raised to it; negative file-3 values (lssf=1) are reported;
    ! the heating column is never negative (1e-6 where mt301<=0,
    ! unshielded where a bin would be negative).
+   ! lssf=1 (DLA, IAEA, 10 Dec 2026): file 3 is the entire dilute
+   ! cross section and file 2 is used solely for the self-shielding
+   ! factors (ENDF-6 manual), as LANL: samples, tables and
+   ! bondarenko values from file 2 only (sigma_t,inf of smin is the
+   ! file-2 value); the samples are no longer rescaled to file 3.
+   ! Message where the file-2 average and file 3 differ by more
+   ! than 5% (total, capture, fission).
    ! card 3
-   !   temp    temperatures in kelvin (including zero)
+   !   temp    temperatures in kelvin (including zero; 0 K is
+   !           computed with 1e-6 K, DLA, IAEA, 10 Dec 2026).
+   !           Temperatures of the pendf tape, in its order, all or
+   !           some of them (within 1 K + t/10000); the others are
+   !           not copied to the output tape
    ! card 4
-   !   sigz    sigma zero values (including infinity)
+   !   sigz    sigma zero values (including infinity; 0 b is
+   !           computed with 1e-3 b, DLA, IAEA, 10 Dec 2026)
    !
    ! (DLA, IAEA)
    !-------------------------------------------------------------------
@@ -149,13 +214,20 @@ contains
    use util ! provides timer,error,openz,repoz,closz,sigfig
    use endf ! provides endf routines and variables
    ! internals
-   integer::lrp,nstep,ie,i,j,k,new152,new153,it,nx,newmat
+   integer::lrp,iu,ie,i,j,k,new152,new153,it,nx,newmat
    integer::matd,mfd,mtd,ix,is,n1,nsamp,nscr,maxscr,iscr,nb,nw
    integer::nunx,ntemp,nsigz,nbin,nwds,n,lstart,l
-   integer::nwd,nc153,ncds,ihave,nc,nd,maxtst
-   real(kr)::time,za,awr,ez,sigx,temz,h
+   ! materials of the pendf tape to skip before each temperature
+   ! (DLA, IAEA, 28 Dec 2026)
+   integer,dimension(:),allocatable::nskip
+   ! type of heating on the pendf tape, one per temperature
+   ! (DLA, IAEA, 28 Dec 2026)
+   integer,dimension(:),allocatable::ihave
+   integer::nwd,nc153,ncds,nc,nd,maxtst
+   real(kr)::time,za,awr,ez,sigx,temz,h,dtot
    real(kr)::bkgz(4)
    character(60)::strng1,strng2
+   character(160)::card2
    integer::nng1,nng2
    logical::lhneg
    real(kr),parameter::hmin6=1.e-6_kr
@@ -210,10 +282,6 @@ contains
    call tpidio(nin,nout,0,a(iscr),nb,nw)
    call tpidio(nendf,0,0,a(iscr),nb,nw)
 
-   ! set random number sequence
-   kk=-101
-   ez=rann(kk)
-
    !--loop over requested materials
   110 continue
    iprint=1
@@ -222,20 +290,46 @@ contains
    nsigz=1
    init=0
    smin=0
+   iband=0
+   ! no default: a card without them stops the run (the values of the
+   ! previous material were used) (DLA, IAEA, 28 Dec 2026)
+   nbin=0
+   nladr=0
    nsminr=0
    ngbkf=0
    ngbk0=0
+   nfacb=0
+   dfacb=1
+   efacb=0
    ngbkx=0
    ngbkl=0
    nghfb=0
    nghz=0
-   read(nsysi,*) matd,ntemp,nsigz,nbin,nladr,iprint,nunx,smin
+   nlssf=0
+   dlssf=0
+   elssf=0
+   ! card 2 read as a line and closed with a slash, so that the new
+   ! value smin is optional also on cards without a slash
+   ! (DLA, IAEA, 10 Dec 2026)
+   read(nsysi,'(a)') card2
+   i=len_trim(card2)
+   card2(i+2:i+2)='/'
+   read(card2,*) matd,ntemp,nsigz,nbin,nladr,iprint,nunx,smin,iband
    if (smin.gt.fmaxr) then
       write(strng1,'(''smin='',1p,e10.3,'' above 0.1'')') smin
       call mess('purr',strng1,'reset to 0.1 (fraction of sigma_ref)')
       smin=fmaxr
    endif
    if (matd.eq.0) go to 400
+   if (iband.ne.0.and.iband.ne.1) call error('purr',&
+     'iband should be 0 or 1',' ')
+
+   ! set random number sequence.  It starts again for every material:
+   ! the tables do not depend on the materials processed before
+   ! (DLA, IAEA, 28 Dec 2026)
+   kk=-101
+   ez=rann(kk)
+
    call repoz(-nscr)
    if (allocated(temp)) then
       deallocate(temp)
@@ -262,9 +356,11 @@ contains
      &'' number of resonance ladders .......... '',i10/&
      &'' print option (0=min, 1=max) .......... '',i10/&
      &'' no. of energy points (0=all) ......... '',i10/&
-     &'' minimum sampled total (smin) ......... '',1pe10.3)')&
-     nbin,nladr,iprint,nunx,smin
+     &'' minimum sampled total (smin) ......... '',1pe10.3/&
+     &'' limits of the bins (0 lanl, 1 log) ... '',i10)')&
+     nbin,nladr,iprint,nunx,smin,iband
    if (nbin.lt.15) call error('purr','nbin should be 15 or more',' ')
+   if (nladr.lt.1) call error('purr','nladr should be 1 or more',' ')
    ! meaning of smin, printed after the input listing
    ! (DLA, IAEA, 13 Oct 2026)
    if (smin.eq.zero) then
@@ -280,8 +376,26 @@ contains
         &''   min(sigma_t,inf, sigma_pot)/10); difference added to''/&
         &''   the elastic'')')
    endif
+   ! zero temperature or sigma0 (DLA, IAEA, 10 Dec 2026)
+   if (minval(temp).le.zero) write(nsyso,'(&
+     &''   temperature 0 K: computed with'',1p,e9.1,'' K'')') tsmall
+   if (minval(sigz).le.zero) write(nsyso,'(&
+     &''   sigma0=0: computed with'',1p,e9.1,'' b'')') s0small
 
    !--allocate storage for ladders and tables
+   ! the work arrays of the previous material are released first (the
+   ! run stopped at the second material) (DLA, IAEA, 28 Dec 2026)
+   if (allocated(arry)) then
+      deallocate(arry)
+      deallocate(er)
+      deallocate(gnr)
+      deallocate(gfr)
+      deallocate(ggr)
+      deallocate(gxr)
+      deallocate(gt)
+      deallocate(es)
+      deallocate(xs)
+   endif
    allocate(arry(jx))
    if (allocated(tabl)) then
       deallocate(tabl)
@@ -311,6 +425,12 @@ contains
    write(nsyso,'(/'' mat = '',i4,58x,f8.1,''s'')') matd,time
    write(nsyse,'(/'' mat = '',i4,58x,f8.1,''s'')') matd,time
 
+   !--find the requested temperatures on the pendf tape
+   ! (DLA, IAEA, 28 Dec 2026)
+   if (allocated(nskip)) deallocate(nskip)
+   allocate(nskip(ntemp))
+   call fndtmp('purr',matd,temp,ntemp,nskip,nin,a(iscr))
+
    !--read resonance parameters from file 2 on endf tape.
    !--read background cross sections from file 3
    nunr=0
@@ -338,22 +458,48 @@ contains
                      &i7,'' words'')')maxtst
       call error('purr',strng1,' ')
    endif
+   ! threshold for the competitive widths (DLA, IAEA, 28 Dec 2026)
+   ethinl=thrinl(matd,nendf,a)
    call findf(matd,3,1,nendf)
-   call rdf3un(a)
+   call rdf3un(a,matd)
 
    !--read in the total and partial heating cross sections
    if (allocated(heat)) deallocate(heat)
    h=0
    allocate(heat(4,nunr,ntemp))
    heat(:,:,:)=zero
+   if (allocated(ihave)) deallocate(ihave)
+   allocate(ihave(ntemp))
    ihave=0
-   call rdheat(a,heat,eunr,temp,ntemp,nunr,ihave,matd)
-   if (ihave.eq.0) call mess('purr',&
+   ! mt1 of the pendf tape, to check the total (lssf=0)
+   ! (DLA, IAEA, 28 Dec 2026)
+   if (allocated(tpnd)) deallocate(tpnd)
+   allocate(tpnd(nunr))
+   tpnd=0
+   if (lssf.eq.0) call pndtot(matd,nskip(1),nin,nunr,eunb,tpnd,a)
+   call rdheat(a,heat,eunr,nskip,ntemp,nunr,ihave,matd)
+   if (all(ihave.eq.0)) call mess('purr',&
      'no heating found on pendf',&
      'ur heating set to zero')
-   if (ihave.eq.1) call mess('purr',&
+   if (all(ihave.eq.1)) call mess('purr',&
      'no partial heating xsecs found on pendf',&
      'ur heating will not selfshield')
+   ! temperatures with different heating data: each one with its own
+   ! rule; before, the last one decided for all
+   ! (DLA, IAEA, 28 Dec 2026)
+   if (any(ihave.ne.ihave(1))) then
+      do it=1,ntemp
+         if (ihave(it).eq.0) then
+            write(strng1,'(''no heating found on pendf at'',f9.1,'' k'')')&
+              temp(it)
+            call mess('purr',strng1,'ur heating set to zero there')
+         else if (ihave(it).eq.1) then
+            write(strng1,'(''no partial heating on pendf at'',f9.1,'' k'')')&
+              temp(it)
+            call mess('purr',strng1,'ur heating will not selfshield')
+         endif
+      enddo
+   endif
 
    !--consistency of the heating input (DLA, IAEA, 13 October 2026).
    ! The heating column of the tables (ihave=2) is, for bin j,
@@ -366,7 +512,7 @@ contains
    ! the bins with little capture then get negative heating.
    ! Messages only here; since 14 Oct 2026 the heating column is
    ! protected when the tables are written (no negative bin).
-   if (ihave.ge.1) then
+   if (any(ihave.ge.1)) then
       nng1=0
       nng2=0
       eng1=0
@@ -377,7 +523,7 @@ contains
                nng1=nng1+1
                if (eng1.eq.zero) eng1=abs(eunr(ie))
             endif
-            if (ihave.eq.2) then
+            if (ihave(it).eq.2) then
                hrest=heat(1,ie,it)-heat(2,ie,it)-heat(3,ie,it)&
                  -heat(4,ie,it)
                if (hrest.lt.-tolht*abs(heat(1,ie,it))) then
@@ -403,16 +549,23 @@ contains
 
    !--compute unresolved resonance cross-sections
    !--for all grid points, temperatures, and sigma zero values.
-   if ((nunx.eq.0).or.(nunx.gt.nunr)) nunx=nunr
+   ! nunx energies exactly, the first and the last one of the range
+   ! always included.  The step of the grid was rounded down: more
+   ! energies were computed than nunx, and the tables, written with
+   ! nunx energies, ended below the top of the range
+   ! (DLA, IAEA, 28 Dec 2026)
    if (nunx.eq.1) nunx=2
-   nstep=nunr/(nunx-1)
-   if (nstep.lt.1) nstep=1
-   ie=1-nstep
+   if ((nunx.le.0).or.(nunx.gt.nunr)) nunx=nunr
    mflg1=0
    mflg2=0
-   do while (ie.lt.nunr)
-      ie=ie+nstep
-      if (ie.gt.nunr) ie=nunr
+   nevt=0
+   devt=0
+   eevt=0
+   npdt=0
+   dpdt=0
+   epdt=0
+   do iu=1,nunx
+      ie=iunx(iu,nunx,nunr)
       ez=eunr(ie)
       bkgz(1)=sb(ie)
       bkgz(2)=sb(nunr+ie)
@@ -423,12 +576,30 @@ contains
       call unresx(ez,tref)
       call unrest(bkgz,sigz,sigu,tabl,tval,er,gnr,gfr,ggr,gxr,gt,&
         es,xs,cap,fis,els,temp,nsigz,ntemp,nbin,nsamp)
+      !--mt1 of the evaluation against its reactions, and total of the
+      !--tables against mt1 of the pendf tape (DLA, IAEA, 28 Dec 2026)
+      if (sdil.gt.zero) then
+         dtot=(tevl(ie)-sb(ie))/sdil
+         if (abs(dtot).gt.tolevt) nevt=nevt+1
+         if (abs(dtot).gt.abs(devt)) then
+            devt=dtot
+            eevt=abs(ez)
+         endif
+         if (tpnd(ie).gt.zero.and.ez.gt.zero) then
+            dtot=sdil/tpnd(ie)-1
+            if (abs(dtot).gt.tolevt) npdt=npdt+1
+            if (abs(dtot).gt.abs(dpdt)) then
+               dpdt=dtot
+               epdt=ez
+            endif
+         endif
+      endif
 
       !--purr can run for a long time ... keep the user informed
       call timer(time)
       write(nsyse,'(2x,i5," of ",i5,&
             &" loops done for all temps & sig0s.",19x,f8.1,"s")')&
-            &ie,nunx,time
+            &iu,nunx,time
 
       !--write bondarenko data and probability table to scratch file.
       write(nscr) ez
@@ -446,10 +617,20 @@ contains
         &i5,'' e'')') ngbkf,nunx
       call mess('purr',strng1,'raised to 1e-6 b (negative mf3 background)')
    endif
+   ! averages of the samples far from the exact ones: not statistics,
+   ! usually a negative background (DLA, IAEA, 28 Dec 2026)
+   if (nfacb.gt.0) then
+      write(strng1,'(''sampled averages off by more than 5 % at'',i5,&
+        &'' of'',i5,'' e'')') nfacb,nunx
+      write(strng2,'(''largest factor'',1p,e10.3,'' at e='',e10.3,&
+        &'': check file 3'')') dfacb,efacb
+      call mess('purr',strng1,strng2)
+   endif
    if (ngbk0.gt.0) then
-      write(strng1,'(''capt/fiss average+background<=0 at'',i5,'' of'',&
-        &i5,'' e'')') ngbk0,nunx
-      call mess('purr',strng1,'that reaction is 1e-6 b in the tables')
+      write(strng1,'(''file 2 average+background<=0:'',i5,&
+        &'' values'')') ngbk0
+      call mess('purr',strng1,&
+        'that reaction averages 1e-8 b in the tables (as reconr)')
    endif
    if (ngbkx.gt.0) then
       write(strng1,'(''total background < sum of partials at'',i5,&
@@ -459,7 +640,41 @@ contains
    if (ngbkl.gt.0) then
       write(strng1,'(''lssf=1: negative mf3 value at'',i5,'' of'',&
         &i5,'' e'')') ngbkl,nunx
-      call mess('purr',strng1,'set to 1e-6 b')
+      call mess('purr',strng1,'check evaluation (factors applied to it)')
+   endif
+   ! lssf=1: file-2 average against file 3 (DLA, IAEA, 10 Dec 2026)
+   if (nlssf.gt.0) then
+      write(strng1,'(''lssf=1: mf2 and mf3 differ >'',f4.0,''% at'',&
+        &i5,'' of'',i5,'' e'')') 100*tollssf,nlssf,nunx
+      write(strng2,'(''max'',f8.1,''% at e='',1p,e10.3,&
+        &''; check evaluation'')') 100*dlssf,elssf
+      call mess('purr',strng1,strng2)
+   endif
+
+   !--mt1 of the evaluation that is not the sum of its reactions (0.1 %
+   !--of the dilute total); lssf=0: dilute total of the tables against
+   !--mt1 of the pendf tape (check only) (DLA, IAEA, 28 Dec 2026)
+   if (nevt.gt.0) then
+      write(strng1,'(''mt1 of file 3 is not the sum of its reactions at'',&
+        &i5,'' e'')') nevt
+      write(strng2,'(''up to'',f8.2,'' % of the total at e='',1p,e10.3,&
+        &'': sum used'')') 100*devt,eevt
+      call mess('purr',strng1,strng2)
+   endif
+   if (npdt.gt.0) then
+      write(strng1,'(''lssf=0: total differs from mt1 of the pendf at'',&
+        &i5,'' e'')') npdt
+      write(strng2,'(''up to'',f8.2,'' % at e='',1p,e10.3,&
+        &'': check the pendf tape'')') 100*dpdt,epdt
+      call mess('purr',strng1,strng2)
+   endif
+   !--competitive width above zero below the inelastic threshold: used
+   !--as given (DLA, IAEA, 28 Dec 2026)
+   if (egxlow.gt.zero) then
+      write(strng2,'(''from e='',1p,e11.4,'' (threshold'',e11.4,&
+        &''): used as given'')') egxlow,ethinl
+      call mess('purr',&
+        'competitive width > 0 below the inelastic threshold',strng2)
    endif
 
    !--check for previous mt152 and mt153
@@ -478,6 +693,7 @@ contains
 
    !--write data to new pendf tape for all temperatures
    do 350 it=1,ntemp
+   call skipmt(nskip(it),nin,a(iscr))
    temz=temp(it)
    nx=0
    call contio(nin,0,0,a(iscr),nb,nw)
@@ -511,10 +727,12 @@ contains
    call dictio(nin,0,0,d,nb,nw)
    j=0
    newmat=0
+   ! cards of the new sections: head, list header and data (the head
+   ! was not counted) (DLA, IAEA, 28 Dec 2026)
    ncds=nsigz+nunx*(1+5*nsigz)
-   ncds=2+(ncds-1)/6
+   ncds=3+(ncds-1)/6
    nc153=(1+6*nbin)*nunx
-   nc153=2+(nc153-1)/6
+   nc153=3+(nc153-1)/6
    do 240 i=1,nw,6
    if (newmat.gt.0) go to 220
    mfd=nint(d(i+2))
@@ -585,10 +803,8 @@ contains
       a(l)=sigz(i)
    enddo
    call repoz(-nscr)
-   ie=1-nstep
-   do while (ie.lt.nunr)
-      ie=ie+nstep
-      if (ie.gt.nunr) ie=nunr
+   do iu=1,nunx
+      ie=iunx(iu,nunx,nunr)
       read(nscr) ez
       read(nscr) (((tabl(i,j,k),i=1,nbin),j=1,5),k=1,ntemp)
       read(nscr) (((sigu(i,j,k),i=1,5),j=1,nsigz),k=1,ntemp)
@@ -638,10 +854,8 @@ contains
    a(n+11)=nunx
    n=n+11
    call repoz(-nscr)
-   ie=1-nstep
-   do while (ie.lt.nunr)
-      ie=ie+nstep
-      if (ie.gt.nunr) ie=nunr
+   do iu=1,nunx
+      ie=iunx(iu,nunx,nunr)
       read(nscr) ez
       read(nscr) (((tabl(i,j,k),i=1,nbin),j=1,5),k=1,ntemp)
       read(nscr) (((sigu(i,j,k),i=1,5),j=1,nsigz),k=1,ntemp)
@@ -673,13 +887,13 @@ contains
       enddo
       do j=1,nbin
          l=n1+j+5*nbin
-         if (ihave.eq.1) then
+         if (ihave(it).eq.1) then
             if (lssf.eq.1) then
                a(l)=1
             else
                a(l)=heat(1,ie,it)/sigu(1,1,1)
                endif
-         else if (ihave.eq.2) then
+         else if (ihave(it).eq.2) then
             a(l)=a(l)+(heat(1,ie,it)-heat(2,ie,it)-heat(3,ie,it)-heat(4,ie,it))
             h=heat(2,ie,it)
             if (lssf.eq.1) then
@@ -713,7 +927,7 @@ contains
       !--consistent with mt301, e.g. heatr kkerma=0): unshielded
       !--heating at this energy (all bins = mt301/sigma_t,inf, or
       !--factor 1 with lssf=1), which keeps the average
-      if (ihave.ge.1) then
+      if (ihave(it).ge.1) then
          lhneg=.false.
          do j=1,nbin
             if (a(n1+j+5*nbin).lt.zero) lhneg=.true.
@@ -795,6 +1009,7 @@ contains
    call findf(matd,1,451,nin)
    it=0
   390 continue
+   call skipmt(nskip(it+1),nin,a(iscr))
    call contio(nin,0,0,a(iscr),nb,nw)
    if (math.ne.matd) go to 110
    call contio(0,nout,0,a(iscr),nb,nw)
@@ -879,8 +1094,10 @@ contains
    integer::indep,nis,inow,is,nb,nw,lfw,ner,ier,lru,lrf
    integer::nls,l,njs,j,mode,ll,jnow,n,i,ne,inow1,ir,k,jj
    integer::ist,loc,nwds,ione,itwo,ithree,ii,iovlp,iscr
+   integer::nro,naps,lssf1,int1,idint
    real(kr)::elr,ehr,abn,el,eh,et,spi,ay,awri,enow,elast,enext
    real(kr)::test,enut
+   character(60)::strng
    integer,parameter::ngridu=78
    real(kr),dimension(78)::egridu=(/&
      1.0e1_kr,1.25e1_kr,1.5e1_kr,1.7e1_kr,2.0e1_kr,2.5e1_kr,3.0e1_kr,&
@@ -902,7 +1119,9 @@ contains
    iscr=1
    indep=0
    elr=0
-   ehr=etop
+   lssf1=0
+   int1=0
+   idint=0
    nunr=1
    eunr(1)=etop
 
@@ -934,6 +1153,14 @@ contains
    if (eh.gt.elr) elr=eh
 
    !--read through this sub-section
+   ! energy-dependent scattering radius of a resolved range: the table
+   ! was not skipped (DLA, IAEA, 28 Dec 2026)
+   if (nro.ne.0) then
+      call tab1io(nendf,0,0,a(iscr),nb,nw)
+      do while (nb.ne.0)
+         call moreio(nendf,0,0,a(iscr),nb,nw)
+      enddo
+   endif
    call contio(nendf,0,0,a(iscr),nb,nw)
    nls=n1h
    if (lrf.eq.4.or.lrf.eq.7) then
@@ -970,6 +1197,8 @@ contains
 
    !--read and copy unresolved resonance parameters
   140 continue
+   if (nsect.ge.mxsect) call error('rdf2un',&
+     'too many unresolved ranges','increase mxsect')
    nsect=nsect+1
    isot(nsect)=is
    abnt(nsect)=abn
@@ -978,7 +1207,8 @@ contains
    mode=lrf+4*(lru-1)
    modet(nsect)=mode
    ibaset(nsect)=inow
-   if (eh.lt.ehr) ehr=eh
+   nrot(nsect)=nro
+   napst(nsect)=naps
    ! add el and eh to list of nodes
    ! shade nodes around discontinuities
    et=sigfig(el,7,-1)
@@ -992,15 +1222,16 @@ contains
 
    ! if present, read and store the energy-dependent
    ! scattering radius tab1 data.
+   ! the storage is checked before it is used, here and below
+   ! (DLA, IAEA, 28 Dec 2026)
    if (nro.eq.1) then
+      call ckarry(inow+npage+5)
       call tab1io(nendf,0,0,arry(inow),nb,nw)
       jj=inow+nw
       do while (nb.ne.0)
+         call ckarry(jj+npage-1)
          call moreio(nendf,0,0,arry(jj),nb,nw)
          jj=jj+nw
-         if (jj.gt.jx) then
-            call error('rdf2un','storage in a exceeded',' ')
-         endif
       enddo
       inow=jj
    endif
@@ -1021,6 +1252,7 @@ contains
             awri=c1h
             ll=l1h
             njs=n2h
+            call ckarry(inow+7+5*njs)
             if (l.eq.1) then
                arry(inow)=awri
                arry(inow+1)=ay
@@ -1042,7 +1274,6 @@ contains
                jnow=jnow+6
             enddo
          enddo
-         if (inow.gt.jx) call error('rdf2un','storage exceeded',' ')
          indep=1
          intunr=5
 
@@ -1054,6 +1285,9 @@ contains
          lssf=l1h
          ne=n1h
          nls=n2h
+         if (ne.lt.2) call error('rdf2un',&
+           'less than two energies in an unresolved table',' ')
+         call ckarry(inow+5+ne)
          arry(inow+1)=ay
          arry(inow+2)=spi
          arry(inow+3)=lfw
@@ -1080,6 +1314,7 @@ contains
                inow=inow+6+ne
             endif
             njs=n1h
+            call ckarry(inow+1+njs*(6+ne))
             arry(inow)=njs
             arry(inow+1)=l1h
             inow=inow+2
@@ -1100,7 +1335,6 @@ contains
                inow=inow+6+ne
             enddo
          enddo
-         if (inow.gt.jx) call error('rdf2un','storage exceeded',' ')
          intunr=5
       endif
 
@@ -1111,6 +1345,7 @@ contains
       call contio(nendf,0,0,a(iscr),nb,nw)
       lssf=l1h
       nls=n1h
+      call ckarry(inow+3)
       arry(inow+1)=c2h
       arry(inow+2)=c1h
       arry(inow+3)=n1h
@@ -1133,6 +1368,9 @@ contains
             enddo
             ne=n2h
             intunr=l1h
+            if (ne.lt.2) call error('rdf2un',&
+              'less than two energies in an unresolved table',' ')
+            call ckarry(inow+8+6*ne)
             arry(inow)=c1h
             arry(inow+1)=l1h
             arry(inow+2)=ne
@@ -1145,7 +1383,12 @@ contains
             ! store parameters
             do n=1,ne
                do k=1,6
-                  if (a(jnow+k).le.0.) a(jnow+k)=small
+                  ! a zero competitive (k=3) or fission width stays zero
+                  ! (terpgx, terp1); 1e-12 before (DLA, IAEA, 28 Dec 2026)
+                  if (a(jnow+k).le.0.) then
+                     a(jnow+k)=small
+                     if (k.eq.3.or.k.eq.6) a(jnow+k)=0
+                  endif
                   arry(inow+k-1)=a(jnow+k)
                enddo
                inow=inow+6
@@ -1165,8 +1408,18 @@ contains
             enddo
          enddo
       enddo
-      if (inow.gt.jx) call error('rdf2un','storage exceeded',' ')
    endif
+
+   !--lssf is one flag of the tables: the same in all the ranges.
+   !--interpolation law of the tables: lin-lin where the ranges differ
+   !--(they were those of the last range) (DLA, IAEA, 28 Dec 2026)
+   if (nsect.eq.1) then
+      lssf1=lssf
+      int1=intunr
+   endif
+   if (lssf.ne.lssf1) call error('rdf2un',&
+     'lssf is not the same in all the unresolved ranges',' ')
+   if (intunr.ne.int1) idint=1
    if (ier.lt.ner) go to 115
   110 continue
   300 continue
@@ -1213,12 +1466,24 @@ contains
          elast=eunr(1+i)
       endif
    enddo
+   ! only the overlap with a resolved range is marked.  The energies
+   ! above the lowest of the upper limits were marked too: all those
+   ! of the second of two consecutive ranges.  An energy without any
+   ! unresolved range (gap) stops the run (DLA, IAEA, 28 Dec 2026)
    iovlp=0
    nunr=nunr-2
    do i=2,nunr
       et=eunr(i)
+      ii=0
+      do j=1,nsect
+         if (et.ge.elt(j).and.et.le.eht(j)) ii=1
+      enddo
+      if (ii.eq.0) then
+         write(strng,'(''no resonance parameters at'',1p,e12.5,&
+           &'' eV'')') et
+         call error('rdf2un','gap between two unresolved ranges',strng)
+      endif
       if (et.lt.elr) et=-et
-      if (et.gt.ehr) et=-et
       if (et.lt.0.) iovlp=1
       eunr(i-1)=et
    enddo
@@ -1226,8 +1491,46 @@ contains
    if (iovlp.eq.1) call mess('rdf2un',&
      'resolved-unresolved overlap energies',&
      'marked with minus signs')
+   ! lowest upper limit of the isotopes: message only
+   ehr=etop
+   do i=1,nsect
+      et=0
+      do j=1,nsect
+         if (isot(j).eq.isot(i).and.eht(j).gt.et) et=eht(j)
+      enddo
+      if (et.lt.ehr) ehr=et
+   enddo
+   if (abs(eunr(nunr)).gt.ehr) then
+      write(strng,&
+        '(''unresolved-smooth overlap above e='',1p,e12.4)') ehr
+      call mess('rdf2un',strng,' ')
+   endif
+   if (idint.eq.1) then
+      intunr=2
+      call mess('rdf2un',&
+        'interpolation laws of the unresolved ranges differ',&
+        'lin-lin given in mt152 and mt153')
+   endif
    return
    end subroutine rdf2un
+
+   subroutine ckarry(last)
+   !-------------------------------------------------------------------
+   ! Stop before the last word needed is beyond the storage of the
+   ! unresolved resonance parameters (DLA, IAEA, 28 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   integer::last
+   ! internals
+   character(60)::strng
+
+   if (last.gt.jx) then
+      write(strng,'(''increase jx to more than'',i8)') last
+      call error('rdf2un','storage exceeded',strng)
+   endif
+   return
+   end subroutine ckarry
 
    subroutine ilist2(e,elist,nlist)
    !-------------------------------------------------------------------
@@ -1235,12 +1538,16 @@ contains
    ! Omit duplicate values.  Initial list must be primed with one
    ! energy larger than any others to be added.
    !-------------------------------------------------------------------
+   use util ! provides error
    ! externals
    integer::nlist
    real(kr)::e,elist(*)
    ! internals
    integer::jl,i,idone,j
 
+   ! room in the energy grid (DLA, IAEA, 28 Dec 2026)
+   if (nlist.ge.meunr) call error('ilist2',&
+     'too many ur energy points','increase meunr')
    jl=0
    i=0
    idone=0
@@ -1265,7 +1572,7 @@ contains
    return
    end subroutine ilist2
 
-   subroutine rdf3un(a)
+   subroutine rdf3un(a,matd)
    !-------------------------------------------------------------------
    ! Read unresolved region background cross sections from File 3.
    ! Compute the background cross sections on the unresolved
@@ -1276,17 +1583,16 @@ contains
    use util ! provides mess
    use endf ! provides endf routines and variables
    ! externals
+   integer::matd
    real(kr)::a(*)
    ! internals
-   integer::iscr,nthr,nb,nw,idis,ix,jthr,ibase,ie,icx,kthr,mtc,mtmax
-   real(kr)::e,enext,bkg,sigx,ecomp,total
+   integer::iscr,nthr,nb,nw,idis,jthr,ie,icx,kthr,mtc,mtmax
+   real(kr)::e,enext,bkg,sigx,ecomp
    real(kr),dimension(:),allocatable::thr
-   character(60)::strng1,strng2
-   integer,dimension(4),parameter::mtx=(/1,2,18,102/)
+   real(kr),dimension(:,:),allocatable::bk5
    real(kr),parameter::up=1.00001e0_kr
    real(kr),parameter::dn=.99999e0_kr
    real(kr),parameter::small=1.e-5_kr
-   real(kr),parameter::tol=1.e-6_kr
 
    !--allocate storage
    iscr=1
@@ -1300,11 +1606,8 @@ contains
    sb(1:nunr*4)=0
 
    !--loop over reactions
-   !--saving resonance cross sections
-   !--and reaction thresholds
+   !--saving reaction thresholds
    jthr=0
-   ix=1
-   ibase=1+nunr*(ix-1)-1
    mtmax=891 ! continuum n,2n
    call contio(nendf,0,0,a(iscr),nb,nw)
    do while (mfh.eq.3.and.mth.le.mtmax)
@@ -1323,24 +1626,35 @@ contains
             thr(1+2*(jthr-1))=mth
             thr(2+2*(jthr-1))=enext
          endif
-         !--skip unresolved resonance reaction if required
-         do while (mtx(ix).ne.102.and.mtx(ix).lt.mth)
-            ix=ix+1
-         enddo
-         !--store data is this is one we need
-         if (mth.eq.mtx(ix)) then
-            ibase=1+nunr*(ix-1)-1
-            do ie=1,nunr
-               e=abs(eunr(ie))
-               if (ie.eq.1) e=up*e
-               if (ie.eq.nunr) e=dn*e
-               call gety1(e,enext,idis,sb(ibase+ie),nendf,a(iscr))
-            enddo
-         endif
       endif
       call tosend(nendf,0,0,a(iscr))
       call contio(nendf,0,0,a(iscr),nb,nw)
    enddo
+
+   !--backgrounds: sums of the reactions of file 3.  The total was mt1
+   !--of the evaluation, and the competitive reactions its difference
+   !--with the elastic, fission and capture; where mt1 is not the sum
+   !--of its reactions the tables did not agree with mt1 of the pendf
+   !--tape (lssf=0), and with lssf=1 the difference was taken only
+   !--where a competitive reaction is open (DLA, IAEA, 28 Dec 2026)
+   if (allocated(eunb)) deallocate(eunb,tevl)
+   allocate(eunb(nunr))
+   allocate(tevl(nunr))
+   allocate(bk5(5,nunr))
+   do ie=1,nunr
+      eunb(ie)=abs(eunr(ie))
+   enddo
+   eunb(1)=up*eunb(1)
+   eunb(nunr)=dn*eunb(nunr)
+   call sumbkg(matd,nendf,nunr,eunb,bk5,a(iscr))
+   do ie=1,nunr
+      sb(ie)=bk5(1,ie)+bk5(2,ie)+bk5(3,ie)+bk5(4,ie)
+      sb(nunr+ie)=bk5(2,ie)
+      sb(2*nunr+ie)=bk5(3,ie)
+      sb(3*nunr+ie)=bk5(4,ie)
+      tevl(ie)=bk5(5,ie)
+   enddo
+   deallocate(bk5)
 
    !--output lssf flag
    write(nsyso,'('' evaluation lssf equal to'',i2)') lssf
@@ -1381,58 +1695,38 @@ contains
         &'' absorption competition flag set to '',i3)') iinel,iabso
    endif
 
-   !--sanity check for lssf=1, derive corresponding sb(i) array
-   if (lssf.gt.0) then
-      do ie=1,nunr
-         total=sb(ie)
-         ! modified (DLA, IAEA)
-         sigx=sb(ie)-sb(ie+nunr)-sb(ie+2*nunr)-sb(ie+3*nunr)
-         if (sigx.gt.tol*total) then
-            !--this can only happen if there is competition and above ecomp
-            if (iinel.lt.0.and.iabso.lt.0) then
-               write(strng1,&
-                 '(''total xs greater than its components at e=''&
-                 &,1p,e12.4)') eunr(ie)
-               write(strng2,'(''check evaluation file'')')
-               call mess('purr',strng1,strng2)
-               sb(ie)=total-sigx
-            elseif (eunr(ie).lt.ecomp) then
-               write(strng1,&
-                 '(''total xs greater than its components at e=''&
-                 &,1p,e12.4)') eunr(ie)
-               write(strng2,'(''check evaluation file below competition'')')
-               call mess('purr',strng1,strng2)
-               sb(ie)=total-sigx
-            endif
-         else
-            !--either roundoff or total is smaller than its components
-            if (sigx.lt.-tol*total) then
-               write(strng1,&
-                 '(''total xs less than its components at e=''&
-                 &,1p,e12.4)') eunr(ie)
-               write(strng2,'(''check evaluation file'')')
-               call mess('purr',strng1,strng2)
-            endif
-            sb(ie)=total-sigx
-         endif
-      enddo
-   endif
-
    return
    end subroutine rdf3un
 
-   subroutine rdheat(a,heat,eunr,temp,ntemp,nunr,ihave,matd)
+   integer function iunx(iu,nunx,nunr)
+   !-------------------------------------------------------------------
+   ! Position in the unresolved energy grid (nunr energies) of the
+   ! energy iu of the nunx requested ones: evenly spread, the first
+   ! and the last energy of the grid always included; all of them for
+   ! nunx=nunr (DLA, IAEA, 28 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::iu,nunx,nunr
+
+   iunx=1
+   if (nunx.gt.1) iunx=1&
+     +(2*(iu-1)*(nunr-1)+nunx-1)/(2*(nunx-1))
+   return
+   end function iunx
+
+   subroutine rdheat(a,heat,eunr,nskip,ntemp,nunr,ihave,matd)
    !-------------------------------------------------------------------
    ! Read the total heating (MT=301) and partial heating cross
    ! sections for elastic (302), fission (318), and capture (402)
-   ! from the pendf tape on the unresolved energy grid.
+   ! from the pendf tape on the unresolved energy grid.  nskip:
+   ! materials of the tape to skip before each temperature.
    !-------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso
    use util ! provides repoz
    use endf ! provides endf routines and variables
    ! externals
-   integer::ntemp,nunr,ihave,matd
-   real(kr)::a(*),heat(4,nunr,ntemp),eunr(nunr),temp(ntemp)
+   integer::ntemp,nunr,ihave(ntemp),matd,nskip(ntemp)
+   real(kr)::a(*),heat(4,nunr,ntemp),eunr(nunr)
    ! internals
    integer::iscr,nb,nw,itemp,idis,ix,ie
    real(kr)::enext,h
@@ -1441,11 +1735,13 @@ contains
    !--loop over the temperatures
    call repoz(nin)
    call tpidio(nin,0,0,a(iscr),nb,nw)
+   call findf(matd,1,451,nin)
    itemp=0
    do while (itemp.lt.ntemp)
       itemp=itemp+1
+      call skipmt(nskip(itemp),nin,a(iscr))
       call findf(matd,3,1,nin)
-      ihave=0
+      ihave(itemp)=0
       mth=1
       do while (mth.ne.0)
          call contio(nin,0,0,a(iscr),nb,nw)
@@ -1458,8 +1754,8 @@ contains
             if (ix.gt.0) then
                e=0
                call gety1(e,enext,idis,h,nin,a(iscr))
-               if (ix.eq.1) ihave=1
-               if (ix.gt.1) ihave=2
+               if (ix.eq.1) ihave(itemp)=1
+               if (ix.gt.1) ihave(itemp)=2
                do ie=1,nunr
                   e=abs(eunr(ie))
                   call gety1(e,enext,idis,h,nin,a(iscr))
@@ -1487,7 +1783,7 @@ contains
    real(kr)::ee,tt
    ! internals
    integer::i,isect,mode,inow,lfw,nls,ne,iest,l,njs,ll,j
-   integer::ifst,int,lu,mu,nu,ip,ir,iro,idx
+   integer::ifst,int,lu,mu,nu,ip,ir,iro,idx,nro,naps
    real(kr)::cwaven,k,t,abn,ay,spi,awri,aaa,enx
    real(kr)::rat,aw,aa,e2,ab,rho,rhoc,amux,gxx,amuf,dx,aj
    real(kr)::amun,gnox,ggx,gfx,vl,ps,gj,gnx,tp,gs,gc,gf,temp
@@ -1524,6 +1820,8 @@ contains
 
          !--retrieve starting location in storage for this section
          inow=ibaset(isect)
+         nro=nrot(isect)
+         naps=napst(isect)
 
          !--retrieve nuclide information
          if (nro.eq.1) then
@@ -1619,7 +1917,7 @@ contains
                endif
 
                !--calculate penetrability and phase shifts
-               call unfac2(ll,rho,rhoc,amun,vl,ps)
+               call unfac(ll,rho,rhoc,amun,vl,ps)
                gj=(2*aj+1)/(4*spi+2)
                gnx=gnox*vl*e2*amun
 
@@ -1633,6 +1931,10 @@ contains
                lu=nint(amux)
                mu=nint(amuf)
                nu=nint(amun)
+               ! qp is tabulated for 1 to 4 degrees of freedom, the
+               ! ENDF-6 range (DLA, IAEA, 10 Dec 2026)
+               if (mu.gt.4.or.nu.gt.4.or.lu.gt.4) call error('unresx',&
+                 'degrees of freedom above 4','(ENDF-6: 1 to 4)')
                gnx=gnx/nu
                if (mu.le.0) gfx=0
                if (lu.le.0) gxx=0
@@ -1670,32 +1972,6 @@ contains
 
    return
    end subroutine unresx
-
-   subroutine unfac2(l,rho,rhoc,amun,vl,ps)
-   !-------------------------------------------------------------------
-   ! Calculates the penetrability factor (vl) and phase shift (ps)
-   !-------------------------------------------------------------------
-   ! externals
-   integer::l
-   real(kr)::rho,rhoc,amun,vl,ps
-   ! internals
-   real(kr)::r2,r4
-
-   if (l.eq.0) then
-      vl=amun
-      ps=rhoc
-   else if (l.eq.1) then
-      r2=rho*rho
-      vl=amun*r2/(1+r2)
-      ps=rhoc-atan(rhoc)
-   else if (l.eq.2) then
-      r2=rho*rho
-      r4=r2*r2
-      vl=amun*r4/(9+3*r2+r4)
-      ps=rhoc-atan(3*rhoc/(3-rhoc*rhoc))
-   endif
-   return
-   end subroutine unfac2
 
    subroutine intrf2(e,gfx,iest,ifst,ne,int,a)
    !-------------------------------------------------------------------
@@ -1748,7 +2024,9 @@ contains
       endif
    enddo
    call terp1(a(i1),a(i1+1),a(i2),a(i2+1),e,dx,int)
-   call terp1(a(i1),a(i1+2),a(i2),a(i2+2),e,gxx,int)
+   ! a competitive width that opens from zero: threshold rule
+   ! (DLA, IAEA, 28 Dec 2026)
+   call terpgx(a(i1),a(i1+2),a(i2),a(i2+2),e,gxx,int,ethinl)
    call terp1(a(i1),a(i1+3),a(i2),a(i2+3),e,gnox,int)
    call terp1(a(i1),a(i1+4),a(i2),a(i2+4),e,ggx,int)
    call terp1(a(i1),a(i1+5),a(i2),a(i2+5),e,gfx,int)
@@ -1880,36 +2158,12 @@ contains
    use util ! provides error
    ! externals
    integer::nseqz,nr
-   real(kr)::elow,ehigh,gg,gf,gx,gn,xr,dn
+   real(kr)::elow,ehigh,gg,gf,gx,gn
    real(kr)::er(*),gnr(*),gfr(*),ggr(*),gxr(*),gt(*)
    ! internals
-   integer::nr0,ir,idone,ndf,i,n
+   integer::nr0,ir,idone,ndf,i
    real(kr)::dcon
-   real(kr),dimension(20,4),parameter::chisq=reshape((/&
-     1.31003e-3_kr,9.19501e-3_kr,.0250905e0_kr,.049254e0_kr,&
-     .0820892e0_kr,.124169e0_kr,.176268e0_kr,.239417e0_kr,&
-     .314977e0_kr,.404749e0_kr,.511145e0_kr,.637461e0_kr,&
-     .788315e0_kr,.970419e0_kr,1.194e0_kr,1.47573e0_kr,&
-     1.84547e0_kr,2.36522e0_kr,3.20371e0_kr,5.58201e0_kr,&
-     .0508548e0_kr,.156167e0_kr,.267335e0_kr,.38505e0_kr,&
-     .510131e0_kr,.643564e0_kr,.786543e0_kr,.940541e0_kr,&
-     1.1074e0_kr,1.28947e0_kr,1.48981e0_kr,1.71249e0_kr,&
-     1.96314e0_kr,2.24984e0_kr,2.58473e0_kr,2.98744e0_kr,&
-     3.49278e0_kr,4.17238e0_kr,5.21888e0_kr,7.99146e0_kr,&
-     .206832e0_kr,.470719e0_kr,.691933e0_kr,.901674e0_kr,&
-     1.10868e0_kr,1.31765e0_kr,1.53193e0_kr,1.75444e0_kr,&
-     1.98812e0_kr,2.23621e0_kr,2.50257e0_kr,2.79213e0_kr,&
-     3.11143e0_kr,3.46967e0_kr,3.88053e0_kr,4.36586e0_kr,&
-     4.96417e0_kr,5.75423e0_kr,6.94646e0_kr,10.0048e0_kr,&
-     .459462e0_kr,.893735e0_kr,1.21753e0_kr,1.50872e0_kr,&
-     1.78605e0_kr,2.05854e0_kr,2.33194e0_kr,2.61069e0_kr,&
-     2.89878e0_kr,3.20032e0_kr,3.51995e0_kr,3.86331e0_kr,&
-     4.23776e0_kr,4.65345e0_kr,5.12533e0_kr,5.67712e0_kr,&
-     6.35044e0_kr,7.22996e0_kr,8.541e0_kr,11.8359e0_kr/),(/20,4/))
-   real(kr),parameter::start=19.9999e0_kr
    real(kr),parameter::zero=0.e0_kr
-     real(kr)::rnsum
-     rnsum=0
 
    !--select resonance parameters
    !--until resonance energy is above ehi
@@ -1939,28 +2193,20 @@ contains
       gn=cgn(i)
       ! choose neutron width for ndn degrees of freedom
       ndf=ndfn(i)
-      if (ndf.gt.0) gn=gn/ndf
-      n=int(1+start*rann(kk))
-         rnsum=rnsum+n
-      xr=chisq(n,ndf)
-      gn=gn*xr
+      ! (from the chi-squared distribution: 20 fixed values, the means of
+      ! 20 classes of equal probability, were used; their mean is right
+      ! but not the mean square, 5.6 % low for one degree of freedom, so
+      ! the elastic peaks were low) (DLA, IAEA, 28 Dec 2026)
+      if (ndf.gt.0) gn=gn*chi2r(ndf,kk)/ndf
       ! choose fission width for ndf degrees of freedom
       if (cgf(i).ne.zero.and.ndff(i).ne.0) then
          ndf=ndff(i)
-         if (ndf.gt.0) gf=gf/ndf
-         n=int(1+start*rann(kk))
-         xr=chisq(n,ndf)
-         gf=gf*xr
+         if (ndf.gt.0) gf=gf*chi2r(ndf,kk)/ndf
       endif
       ! choose competitive width for ndx degrees of freedom
       if (cgx(i).ne.zero.and.ndfx(i).ne.0) then
          ndf=ndfx(i)
-         if (ndf.gt.0) gx=gx/ndf
-         dn=20
-         dn=dn-dn/10000
-         n=int(1+dn*rann(kk))
-         xr=chisq(n,ndf)
-         gx=gx*xr
+         if (ndf.gt.0) gx=gx*chi2r(ndf,kk)/ndf
       endif
       gt(ir)=gn+gf+gg+gx
       gnr(ir)=gn/gt(ir)
@@ -1999,10 +2245,14 @@ contains
    real(kr)::a2,a3,temp1,temp2,a4,a5,f1,f2,a6,e1,e2,e3
    real(kr)::tempor,q,q2,hq,hq2,ax,aki,p,p2,hp,hp2,pq,tav
    real(kr)::tvar,eav,evar,fav,fvar,cav,cvar,totf,elsf,capf,fisf
-   real(kr)::efact,cfact,ffact
+   real(kr)::efact,cfact,ffact,dl
    logical::lneg,lclip
    real(kr)::tot,tem,argt,arge,argf,argc,tnorm,enorm
    real(kr)::fnorm,cnorm,denom,den,ttt,sref,dbon,dbmx
+   ! elastic of the samples above the potential scattering, per band;
+   ! exact averages and scaling of the reactions
+   ! (DLA, IAEA, 28 Dec 2026)
+   real(kr)::tabu(nbin,ntemp),aver(4),averu,comp,fact,fmax
    integer::nfl,nb1,kb,jbmx,ibmx
    real(kr),dimension(:,:,:),allocatable::sdir
    character(3),dimension(4),parameter::nmr=(/&
@@ -2022,13 +2272,26 @@ contains
    real(kr),parameter::d5=0.002883894e0_kr
    real(kr),parameter::d6=5.5253437e0_kr
    real(kr),parameter::fifty=50
+   ! mean of the wings outside the windows: elastic, fission, capture
+   ! (DLA, IAEA, 28 Dec 2026)
+   real(kr)::wing(3),wsum
    real(kr),parameter::con1=31.83e0_kr
    real(kr),parameter::con2=20.e0_kr
    real(kr),parameter::break1=.5e0_kr
    real(kr),parameter::break2=3.9e0_kr
    real(kr),parameter::tref=300.e0_kr
+   ! smallest capture and fission fractions of the total compared in
+   ! the lssf=1 file-2/file-3 check (DLA, IAEA, 10 Dec 2026)
+   real(kr),parameter::rcap=1.e-4_kr
+   real(kr),parameter::rfis=1.e-3_kr
    real(kr),parameter::big=1.e6_kr
    real(kr),parameter::sigmin=1.0e-6_kr
+   ! lower limit of a dilute partial of the unresolved range, as
+   ! reconr writes it on the tape (DLA, IAEA, 28 Dec 2026)
+   real(kr),parameter::siglow=1.0e-8_kr
+   ! scaling factor of a reaction of the tables for a message
+   ! (DLA, IAEA, 28 Dec 2026)
+   real(kr),parameter::tolfac=.05e0_kr
    real(kr),parameter::zero=0
    save navoid,binmin,elow
    rpi=sqrt(pi)
@@ -2072,6 +2335,14 @@ contains
    dbart=1/dbarin
    sigx=bkg(1)-bkg(2)-bkg(3)-bkg(4)
    if (sigx.lt.sigmin) sigx=0.0
+   ! lssf=1: file 3 is the entire dilute cross section and file 2 is
+   ! used solely to compute the self-shielding factors (ENDF-6 manual,
+   ! sec. 2.3.1 and 2.4.17), as LANL purr: samples, tables and
+   ! bondarenko values from file 2 only.  The samples are no longer
+   ! rescaled to the file-3 values (that rescaling also scaled the
+   ! fluctuations and changed the factors when the file-2 average and
+   ! file 3 differ); file 3 is only compared with the file-2 average
+   ! (DLA, IAEA, 10 Dec 2026)
    if (lssf.ne.0) then
      sig3(1)=bkg(1)
      sig3(2)=bkg(2)
@@ -2093,19 +2364,37 @@ contains
    ! rule).  A negative fission or capture background gives negative
    ! samples where the resonance part is small (e.g. Cd-106 FENDL-3.2d,
    ! MF3/MT102 -0.01..-0.06 b moved to the elastic): those samples are
-   ! raised to 1e-6 b, as LANL does for the elastic; the other samples
-   ! are not changed.  A total background below the sum of the partial
+   ! raised to 1e-6 b, as LANL does for the elastic; the average is then
+   ! too high and the final scaling to the exact average multiplies all
+   ! the samples.  A total background below the sum of the partial
    ! ones (negative "other" part) is raised to that sum.  lssf=1:
    ! negative file-3 values set to 1e-6 b.  (A positive minimum, not
    ! zero: the tables may be interpolated log-log, intunr=5.)
    lclip=.false.
    if (lssf.eq.0) then
-      if (sig3(3).le.zero.and.bkg(3).lt.zero) ngbk0=ngbk0+1
-      if (sig3(4).le.zero.and.bkg(4).lt.zero) ngbk0=ngbk0+1
+      ! the total background raised to the sum of the partial ones is
+      ! also that of the dilute total, to which the tables are
+      ! normalized (it was computed before the correction, so the
+      ! total of the tables stayed below the sum of the partials)
+      ! (DLA, IAEA, 28 Dec 2026)
       if (bkg(1)-bkg(2)-bkg(3)-bkg(4).lt.-sigmin) then
          bkg(1)=bkg(2)+bkg(3)+bkg(4)
          ngbkx=ngbkx+1
+         sig3(1)=sigi(2)+sigi(3)+sigi(4)+spot+bkg(1)
       endif
+      ! a partial whose file-2 average plus background is not positive
+      ! is raised to the lower limit that reconr writes on the tape,
+      ! and the dilute total with it.  The samples were raised to
+      ! 1e-6 b, but the tables were then normalized to the negative
+      ! value: all the bins negative (DLA, IAEA, 28 Dec 2026)
+      do k=2,4
+         if (sig3(k).lt.zero.or.&
+           (sig3(k).le.zero.and.(k.ne.3.or.bkg(k).lt.zero))) then
+            sig3(1)=sig3(1)+(siglow-sig3(k))
+            sig3(k)=siglow
+            ngbk0=ngbk0+1
+         endif
+      enddo
    else
       lneg=.false.
       do k=2,4
@@ -2115,7 +2404,29 @@ contains
          endif
       enddo
       if (lneg) ngbkl=ngbkl+1
+      !--compare file 3 with the infinitely-dilute file-2 average:
+      !--total (sum of the partials), capture where not negligible,
+      !--fission for fissile sequences (DLA, IAEA, 10 Dec 2026)
+      tot=sigi(2)+sigi(3)+sigi(4)+spot+bkg(1)
+      dl=0
+      if (sig3(1).gt.zero) dl=abs(tot/sig3(1)-1)
+      if (sig3(4).gt.rcap*sig3(1).and.sigi(4).gt.zero)&
+        dl=max(dl,abs(sigi(4)/sig3(4)-1))
+      if (sig3(3).gt.rfis*sig3(1).and.sigi(3).gt.zero)&
+        dl=max(dl,abs(sigi(3)/sig3(3)-1))
+      if (dl.gt.tollssf) nlssf=nlssf+1
+      if (dl.gt.dlssf) then
+         dlssf=dl
+         elssf=e
+      endif
+      !--from here on, the file-2 infinitely-dilute values
+      sig3(1)=tot
+      sig3(2)=sigi(2)+spot
+      sig3(3)=sigi(3)
+      sig3(4)=sigi(4)
    endif
+   ! infinitely-dilute total of the tables
+   sdil=sig3(1)
    do itemp=1,ntemp
       do i=nsig0,1,-1
          do j=1,8
@@ -2154,9 +2465,11 @@ contains
 
    !--loop over temperatures
    do 180 itemp=1,ntemp
-   ctx=cth(k)*sqrt(tref/temp(itemp))
+   ! 0 K computed with tsmall (DLA, IAEA, 10 Dec 2026)
+   ctx=cth(k)*sqrt(tref/max(temp(itemp),tsmall))
 
    !--accumulate contributions to cross sections
+   wing=0
    do 210 jr=1,nr
    chek1=con1*gt(jr)
    chek2=con2/ctx
@@ -2165,9 +2478,27 @@ contains
    delr=chek1+chekn
    elo=er(jr)-delr
    ehi=er(jr)+delr
+   !--each resonance is added only to the samples of its window (elo to
+   !--ehi).  Mean over the energies of the ladder (emin to emax) of the
+   !--part left out, y*c1/x**2 integrated on both sides: capture,
+   !--fission and symmetric part of the elastic; the interference part
+   !--changes sign and cancels in the mean.  Without it 0.5 % of the area
+   !--was missing, mainly between the resonances: shielded capture low
+   !--(DLA, IAEA, 28 Dec 2026)
+   wsum=0
+   if (elo.gt.emin) wsum=wsum&
+     +1/(er(jr)-min(elo,emax))-1/(er(jr)-emin)
+   if (ehi.lt.emax) wsum=wsum&
+     +1/(max(ehi,emin)-er(jr))-1/(emax-er(jr))
+   y=ctx*gt(jr)/2
+   wsum=wsum*csz(k)*gnr(jr)*rpi*y*y*c1/(ctx*ctx*espan)
+   wing(1)=wing(1)+wsum*(cc2p(k)-1+gnr(jr))
+   wing(2)=wing(2)+wsum*gfr(jr)
+   wing(3)=wing(3)+wsum*ggr(jr)
    call fsrch(ehi,es,ne,i7,mfl)
    call fsrch(elo,es,i7,i0,mfl)
-   if (i0.eq.i7) go to 210
+   ! the window may hold only the first sample (DLA, IAEA, 28 Dec 2026)
+   if (i0.eq.i7.and.(es(1).lt.elo.or.es(1).gt.ehi)) go to 210
    it=i7-i0+1
    y=ctx*gt(jr)/2
    yy=y*y
@@ -2192,7 +2523,8 @@ contains
    if (i1.eq.1.and.mfl.eq.2) i1=0
    i1=i1+i0-1
    if (i1.lt.i0) i1=i0-1
-   if (i1.le.i0) go to 240
+   ! one sample here (i1=i0) was skipped (DLA, IAEA, 28 Dec 2026)
+   if (i1.lt.i0) go to 240
    do ie=i0,i1
       x=xs(ie)
       test=x*x+yy
@@ -2441,6 +2773,11 @@ contains
 
    !--close loops over resonances and sequences
   210 continue
+   do ie=1,ne
+      els(itemp,ie)=els(itemp,ie)+wing(1)
+      fis(itemp,ie)=fis(itemp,ie)+wing(2)
+      cap(itemp,ie)=cap(itemp,ie)+wing(3)
+   enddo
   180 continue
   170 continue
 
@@ -2460,23 +2797,8 @@ contains
                lclip=.true.
             endif
          endif
-         if (lssf.ne.0) then
-           if ((sigi(2)+spot).ne.0.0d0) then
-             els(itemp,ie)=els(itemp,ie)/(sigi(2)+spot)*sig3(2)
-           else
-             els(itemp,ie)=sig3(2)
-           endif
-           if (sigi(3).ne.0.0d0) then
-             fis(itemp,ie)=fis(itemp,ie)/sigi(3)*sig3(3)
-           else
-             fis(itemp,ie)=sig3(3)
-           endif
-           if (sigi(4).ne.0.0d0) then
-             cap(itemp,ie)=cap(itemp,ie)/sigi(4)*sig3(4)
-           else
-             cap(itemp,ie)=sig3(4)
-           endif
-         endif
+         ! lssf=1: the samples are not rescaled to file 3 (removed,
+         ! see above) (DLA, IAEA, 10 Dec 2026)
       enddo
    enddo
 
@@ -2591,6 +2913,12 @@ contains
       call fsort(es,ne)
       tmin(itemp)=es(1)
       tmax(itemp)=es(ne)
+      !--other limits of the bins (input iband=1)
+      !--(DLA, IAEA, 28 Dec 2026)
+      if (iband.eq.1) then
+         call bandlm(es,ne,tval(1,itemp),nbin)
+         go to 145
+      endif
       !--more than ffloor*nsamp floored samples: the first bin is
       !--reserved for them and the other nbin-1 bins follow the usual
       !--scheme on the remaining samples; otherwise the usual scheme
@@ -2646,11 +2974,13 @@ contains
          if (i.eq.nb1-2) ibin=ibin+nebin/40
          if (i.eq.nb1-1) ibin=ibin+nebin/200
       enddo
+  145 continue
       tval(nbin,itemp)=big
       do i=1,nbin
          do j=1,5
             tabl(i,j,itemp)=0
          enddo
+         tabu(i,itemp)=0
       enddo
       tsum(itemp)=0
    endif
@@ -2674,8 +3004,11 @@ contains
       tabl(ii,3,itemp)=tabl(ii,3,itemp)+els(itemp,ie)+bkg(2)
       tabl(ii,4,itemp)=tabl(ii,4,itemp)+fis(itemp,ie)+bkg(3)
       tabl(ii,5,itemp)=tabl(ii,5,itemp)+cap(itemp,ie)+bkg(4)
+      tabu(ii,itemp)=tabu(ii,itemp)+&
+        max(els(itemp,ie)+bkg(2)-max(spot+bkg(2),zero),zero)
       do i=1,nsig0
-         tem=sig0(i)/(sig0(i)+tot)
+         ! sigma0=0 computed with s0small (DLA, IAEA, 10 Dec 2026)
+         tem=max(sig0(i),s0small)/(max(sig0(i),s0small)+tot)
          bval(1,i,itemp)=bval(1,i,itemp)+tot*tem
          bval(2,i,itemp)=bval(2,i,itemp)+(els(itemp,ie)+bkg(2))*tem
          bval(3,i,itemp)=bval(3,i,itemp)+(fis(itemp,ie)+bkg(3))*tem
@@ -2768,6 +3101,7 @@ contains
          tabl(i,3,itemp)=tabl(i,3,itemp)/denom
          tabl(i,4,itemp)=tabl(i,4,itemp)/denom
          tabl(i,5,itemp)=tabl(i,5,itemp)/denom
+         tabu(i,itemp)=tabu(i,itemp)/denom
          tabl(i,2,itemp)=tabl(i,2,itemp)-tnorm
          tabl(i,3,itemp)=tabl(i,3,itemp)-enorm
          tabl(i,4,itemp)=tabl(i,4,itemp)-fnorm
@@ -2822,7 +3156,8 @@ contains
       do itemp=1,ntemp
          do j=1,nbin
             if (tabl(j,1,itemp).ne.zero) then
-               den=sig0(i)/(sig0(i)+tabl(j,2,itemp))
+               den=max(sig0(i),s0small)/(max(sig0(i),s0small)&
+                 +tabl(j,2,itemp))
                ttt=tabl(j,1,itemp)
                bval(1,i,itemp)=bval(1,i,itemp)+ttt*tabl(j,2,itemp)*den
                bval(2,i,itemp)=bval(2,i,itemp)+ttt*tabl(j,3,itemp)*den
@@ -2879,24 +3214,89 @@ contains
    endif
    deallocate(sdir)
 
-   !--renormalize probability table and bondarenko
-   !--cross sections to the computed infinitely-dilute values
+   !--scale the probability table to the exact averages (infinitely-
+   !--dilute values): capture and fission with the ratio of the exact
+   !--and the sampled average, the elastic only in its part above the
+   !--potential scattering, which has no statistical error.  The total
+   !--of every band is the sum of its reactions plus the competitive
+   !--ones, the same in all the bands (its average is then exact).
+   !--Every column, the total too, had its own factor, so the total of
+   !--a band was not the sum of its parts (DLA, IAEA, 28 Dec 2026)
+   comp=max(sigi(1)-sigi(2)-sigi(3)-sigi(4),zero)
+   fmax=1
    do itemp=1,ntemp
-      do i=2,5
-         do j=1,nbin
-            l=4*(itemp-1)
-            if (sigf(i-1,1,itemp).ne.0)&
-              tabl(j,i,itemp)=tabl(j,i,itemp)*sigi(i-1)/sigf(i-1,1,itemp)
+      averu=0
+      do k=2,4
+         aver(k)=0
+      enddo
+      do j=1,nbin
+         do k=2,4
+            aver(k)=aver(k)+tabl(j,1,itemp)*tabl(j,k+1,itemp)
          enddo
+         averu=averu+tabl(j,1,itemp)*tabu(j,itemp)
+      enddo
+      do k=2,4
+         fact=1
+         if (aver(k).gt.zero) fact=sigi(k)/aver(k)
+         if (abs(fact-1).gt.abs(fmax-1)) fmax=fact
+         if (k.eq.2.and.averu.gt.zero.and.&
+           averu+sigi(2)-aver(2).ge.zero) then
+            do j=1,nbin
+               tabl(j,3,itemp)=tabl(j,3,itemp)&
+                 +tabu(j,itemp)*(sigi(2)-aver(2))/averu
+            enddo
+         else
+            do j=1,nbin
+               tabl(j,k+1,itemp)=tabl(j,k+1,itemp)*fact
+            enddo
+         endif
+      enddo
+      do j=1,nbin
+         if (tabl(j,1,itemp).gt.zero) tabl(j,2,itemp)=&
+           tabl(j,3,itemp)+tabl(j,4,itemp)+tabl(j,5,itemp)+comp
       enddo
    enddo
+   if (abs(fmax-1).gt.tolfac) then
+      nfacb=nfacb+1
+      if (abs(fmax-1).gt.abs(dfacb-1)) then
+         dfacb=fmax
+         efacb=abs(e)
+      endif
+   endif
+
+   !--bondarenko cross sections from the scaled table: the total is
+   !--also the sum of its parts.  The first sigma0 (infinite) has the
+   !--exact averages (DLA, IAEA, 28 Dec 2026)
    do itemp=1,ntemp
       do i=nsig0,1,-1
+         do j=1,7
+            bval(j,i,itemp)=0
+         enddo
+         do j=1,nbin
+            if (tabl(j,1,itemp).gt.zero) then
+               den=max(sig0(i),s0small)/(max(sig0(i),s0small)&
+                 +tabl(j,2,itemp))
+               ttt=tabl(j,1,itemp)
+               do k=1,4
+                  bval(k,i,itemp)=bval(k,i,itemp)&
+                    +ttt*tabl(j,k+1,itemp)*den
+               enddo
+               bval(5,i,itemp)=bval(5,i,itemp)&
+                 +ttt*tabl(j,2,itemp)*den*den
+               bval(6,i,itemp)=bval(6,i,itemp)+ttt*den
+               bval(7,i,itemp)=bval(7,i,itemp)+ttt*den*den
+            endif
+         enddo
          do j=1,5
             k=j
             if (j.eq.5) k=1
-            if (sigf(j,1,itemp).ne.0)&
-              sigf(j,i,itemp)=sigf(j,i,itemp)*sigi(k)/sigf(j,1,itemp)
+            if (i.eq.1) then
+               sigf(j,i,itemp)=sigi(k)
+            else if (j.eq.5) then
+               sigf(j,i,itemp)=bval(j,i,itemp)/bval(7,i,itemp)
+            else
+               sigf(j,i,itemp)=bval(j,i,itemp)/bval(6,i,itemp)
+            endif
             sigpl(ipl,j,i)=sigf(j,i,1)
          enddo
       enddo
@@ -3231,6 +3631,70 @@ contains
      if (i < r) call quicksort(a,i,r)
    end subroutine quicksort
 
+   subroutine bandlm(es,ne,tval,nbin)
+   !-------------------------------------------------------------------
+   ! Upper limits tval of the probability bins 1 to nbin-1 from the
+   ! sorted totals es(1:ne) of the first ladder (input iband=1): equal
+   ! steps of the half sum of the probability and of the position of
+   ! ln(total) between its 0.05 and 99.95 % points.  With bins of equal
+   ! probability (LANL) most of them are spent where the total hardly
+   ! changes, and in the flanks of the resonances capture and total
+   ! are averaged over more than a factor of two of the total: the
+   ! shielded capture of the table is too high.  When two or more bins
+   ! would fall in samples with the same lowest total (floored, smin),
+   ! those samples have the first bin.  (DLA, IAEA, 28 Dec 2026)
+   !-------------------------------------------------------------------
+   ! externals
+   integer::ne,nbin
+   real(kr)::es(ne),tval(nbin)
+   ! internals
+   integer::nties,nfl,nb1,nrst,i,j,kb
+   real(kr)::a1,a2,u,first
+   real(kr),parameter::eps=1.e-6_kr
+   real(kr),parameter::tiny1=1.e-10_kr
+   real(kr),parameter::plow=.0005_kr
+   real(kr),parameter::zero=0
+   real(kr),parameter::one=1
+
+   first=es(1)*(1+eps)
+   nties=1
+   do while (nties.lt.ne)
+      if (es(nties+1).gt.first) exit
+      nties=nties+1
+   enddo
+   nfl=0
+   if (nties*nbin.ge.4*ne) nfl=1
+   if (nfl.eq.0) nties=0
+   if (nfl.eq.1) tval(1)=first
+   nb1=nbin-nfl
+   nrst=ne-nties
+   a1=0
+   a2=0
+   if (nrst.gt.0) then
+      a1=log(max(es(nties+min(nrst,1+int(plow*nrst))),tiny1))
+      a2=log(max(es(nties+min(nrst,1+int((1-plow)*nrst))),tiny1))
+   endif
+   j=nties+1
+   do i=1,nb1-1
+      kb=i+nfl
+      do while (j.lt.ne)
+         u=real(j-nties-1,kr)/nrst
+         if (a2.gt.a1) u=(u&
+           +min(max((log(max(es(j),tiny1))-a1)/(a2-a1),zero),one))/2
+         if (u*nb1.ge.i) exit
+         j=j+1
+      enddo
+      tval(kb)=es(min(j,ne))
+      ! limits always increasing, the first one above the lowest total
+      if (kb.eq.1) then
+         tval(1)=max(tval(1),first)
+      else if (tval(kb).le.tval(kb-1)) then
+         tval(kb)=tval(kb-1)+abs(tval(kb-1))/20
+      endif
+   enddo
+   return
+   end subroutine bandlm
+
    subroutine fsrch(x,xarray,n,i,k)
    !-------------------------------------------------------------------
    ! Floating-point search routine.
@@ -3258,7 +3722,7 @@ contains
    i2=n
    idone=0
    do while (idone.eq.0)
-      if (i1+1.eq.i2) then
+      if (i1+1.ge.i2) then
          idone=1
       else
          if (x.ge.xarray((i1+i2)/2)) then
@@ -3272,6 +3736,33 @@ contains
    k=1
    return
    end subroutine fsrch
+
+   real(kr) function chi2r(ndf,kk)
+   !-------------------------------------------------------------------
+   ! Random value of the chi-squared distribution with ndf degrees of
+   ! freedom (mean ndf): -2 ln(u) for each pair of them, and the square
+   ! of a normal number for an odd one, -2 ln(u) cos(2 pi v)**2
+   ! (DLA, IAEA, 28 Dec 2026)
+   !-------------------------------------------------------------------
+   use physics ! provides pi
+   ! externals
+   integer::ndf,kk
+   ! internals
+   integer::i
+   real(kr)::u,v
+
+   chi2r=0
+   do i=1,ndf/2
+      u=rann(kk)
+      chi2r=chi2r-2*log(u)
+   enddo
+   if (mod(ndf,2).eq.1) then
+      u=rann(kk)
+      v=rann(kk)
+      chi2r=chi2r-2*log(u)*cos(2*pi*v)**2
+   endif
+   return
+   end function chi2r
 
    real(kr) function rann(idum)
    !-------------------------------------------------------------------

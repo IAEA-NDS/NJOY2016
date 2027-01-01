@@ -7,11 +7,15 @@ module matxsm
    ! global variables
 
    ! equivalenced arrays for CCCC input and output
-   integer::isiza=200000    ! container array size
-   real(k4)::a(200000)      ! reals are 4-byte
-   integer(k4)::ia(200000)  ! integers are 4-byte
-   real(k8)::ha(100000)     ! Hollerith data are 8-byte
-   character(8)::ta(100000) ! text equivalent to Hollerith
+   ! container array: 200000 words were not enough for the vectors of
+   ! a material with 1968 groups (memory error); a larger array only
+   ! changes the number of passes of shufl, not the matxs file
+   ! (DLA, IAEA, 29 Dec 2026)
+   integer,parameter::isiza=1000000   ! container array size
+   real(k4)::a(isiza)         ! reals are 4-byte
+   integer(k4)::ia(isiza)     ! integers are 4-byte
+   real(k8)::ha(isiza/2)      ! Hollerith data are 8-byte
+   character(8)::ta(isiza/2)  ! text equivalent to Hollerith
    integer::mult=2          ! used for counting 8-byte entries
    equivalence(a(1),ia(1),ha(1),ta(1))
 
@@ -32,14 +36,20 @@ module matxsm
    integer::ntype,npart,nholl,nmat,maxw,length
 
    ! file data
-   character(8)::hprt(10),htype(10),hmatn(250)
-   integer::ngrp(10),jinp(10),joutp(10),matno(250),matgg(250)
+   ! limits checked when the input is read (DLA, IAEA, 29 Dec 2026)
+   integer,parameter::mxpart=10   ! particles
+   integer,parameter::mxtype=10   ! data types
+   integer,parameter::mxmat=250   ! materials
+   character(8)::hprt(mxpart),htype(mxtype),hmatn(mxmat)
+   integer::ngrp(mxpart),jinp(mxtype),joutp(mxtype)
+   integer::matno(mxmat),matgg(mxmat)
 
    ! group structure sizes
    integer::ning,noutg
 
    ! reaction names
-   character(8)::hvps(3000),hmtx(3000)
+   integer,parameter::mxreac=3000
+   character(8)::hvps(mxreac),hmtx(mxreac)
 
    ! self-shielding parameters
    integer::iz,iglt
@@ -562,7 +572,9 @@ contains
 
    !--write file identification to nmatx
    nwds=3*mult+1
- ! read(hfile,'(a)') ha(iscrh)
+   ! the first record of a binary file had the name of the first
+   ! material instead of matxs (DLA, IAEA, 29 Dec 2026)
+   ta(iscrh)=hfile
    ha(iscrh+1)=huse(1)
    ha(iscrh+2)=huse(2)
    ia(iscrt+3*mult)=ivers
@@ -676,7 +688,11 @@ contains
                nfg=ia(loc)
                nlg=ia(loc+n1d)
                nw=nlg-nfg+1
-               if (nwds+nw.ge.maxw) then
+               ! a vector of maxw words or more is written alone, without
+               ! the empty 7d record written before it when it was the
+               ! first vector (format: blocks of whole vectors, length
+               ! within maxw) (DLA, IAEA, 4 Dec 2026)
+               if (nwds+nw.ge.maxw.and.nwds.gt.0) then
                   irec3=irec3+1
                   read(nscrt3) (a(ivdat+i-1),i=1,nwds)
                   irec=irec+1
@@ -797,9 +813,11 @@ contains
    ! Read user input.
    !-------------------------------------------------------------------
    use mainio ! provides nsysi,nsyso
+   use util   ! provides error
    ! internals
    integer::lim,i,j,ifih,nwds,loc
    character(72)::text
+   character(60)::strng
 
    !--read file control parameters
    read(nsysi,*) npart,ntype,nholl,nmat
@@ -810,6 +828,17 @@ contains
      &'' nmat ................................. '',i10/&
      &'' maxw ................................. '',i10)')&
      npart,ntype,nholl,nmat,maxw
+
+   ! more particles, data types or materials than the storage gave a
+   ! memory error or a wrong file without a message (DLA, IAEA, 29 Dec 2026)
+   write(strng,'(''limits are'',i3,'' particles,'',i3,&
+     &'' data types,'',i4,'' materials'')') mxpart,mxtype,mxmat
+   if (npart.lt.1.or.npart.gt.mxpart) call error('ruinm',&
+     'number of particles (npart) not allowed',strng)
+   if (ntype.lt.1.or.ntype.gt.mxtype) call error('ruinm',&
+     'number of data types (ntype) not allowed',strng)
+   if (nmat.lt.1.or.nmat.gt.mxmat) call error('ruinm',&
+     'number of materials (nmat) not allowed',strng)
 
    !--load file identification record
    lim=9
@@ -868,6 +897,16 @@ contains
    write(nsyso,'(&
      &'' output particles ..................... '',2x,12i10)')&
      (joutp(i),i=1,ntype)
+   ! (DLA, IAEA, 29 Dec 2026)
+   do i=1,ntype
+      if (jinp(i).lt.1.or.jinp(i).gt.npart.or.&
+        joutp(i).lt.1.or.joutp(i).gt.npart) then
+         write(strng,'(''data type '',a8,'' jinp='',i4,'' joutp='',i4,&
+           &'' npart='',i3)') htype(i),jinp(i),joutp(i),npart
+         call error('ruinm',&
+           'particle number of a data type not in the list',strng)
+      endif
+   enddo
 
    !--read in material names and id numbers
    do i=1,nmat
@@ -921,10 +960,17 @@ contains
    integer::nnmat,iref,mz,nl,ng,max,ig,loc,n1d,ihmatc
    real(kr)::temp,awr,sec
    character(60)::strng
-   integer,parameter::nbmax=2000
+   ! the gendf mf1/mt451 record (title, sigma0 values, neutron and
+   ! gamma group bounds) is read into b: nbmax 2000 -> 20000 for up to
+   ! 9999 groups (with 2000, 2500 groups wrote past b and stopped with
+   ! a segmentation fault); lst1io checks the length (DLA, IAEA,
+   ! 4 Dec 2026)
+   integer,parameter::nbmax=20000
    real(kr)::b(nbmax)
-   real(kr)::sigz(15)
-   integer::noned(15),ntwod(15)
+   ! 15 sigma zeros before, not checked (DLA, IAEA, 29 Dec 2026)
+   integer,parameter::mxsigz=100
+   real(kr)::sigz(mxsigz)
+   integer::noned(mxsigz),ntwod(mxsigz)
    character(8)::htyp
    character(1)::hp
    character(8),parameter::hnt='n     '
@@ -982,6 +1028,12 @@ contains
    nqd=ng1+1
    nqg=ng2+1
    do ip=1,npart
+      ! the numbers of groups of the card must be those of the tape:
+      ! other numbers gave a memory error (neutrons) or a wrong file
+      ! without a message (photons) (DLA, IAEA, 29 Dec 2026)
+      ng=ng1
+      if (ip.gt.1.and.hprt(ip).eq.hgm) ng=ng2
+      call ckgrp(ngrp(ip),ng,hprt(ip),nin)
       if (ip.eq.1.or.hprt(ip).ne.hgm) then
          do i=1,nqd
             a(ndex+nqd-i)=b(iqd-1+i)
@@ -1038,10 +1090,11 @@ contains
    if (hprt(ip1).eq.hhe3) nin=ngen6
    if (hprt(ip1).eq.halph) nin=ngen7
    call repoz(nin)
-   nscr=nscrt1
-   if (nin.lt.0) nscr=-nscrt1
-   nref=nscrt5
-   if (nin.lt.0) nref=-nscrt5
+   ! scratch files always in binary mode: they are read again for
+   ! every sigma zero, and that was most of the time of the module
+   ! with input tapes in text mode (DLA, IAEA, 29 Dec 2026)
+   nscr=-nscrt1
+   nref=-nscrt5
    call openz(nscr,1)
    call openz(nref,1)
    mfv=3
@@ -1074,8 +1127,20 @@ contains
    nz=l2h
    ntw=n2h
    nsh=1
-   call lst1io(nin,0,0,b(ll),nb,nw,nbmax)
+   call lst1io(nin,0,0,b(ll),nb,nw,nbmax-ll+1)
    temp=c1h
+   ! numbers of groups of this material (not for photonuclear data)
+   ! (DLA, IAEA, 29 Dec 2026)
+   if (nin.ne.ngen8) then
+      call ckgrp(ning,l1h,hprt(ip1),nin)
+      if (nin.ne.ngen2.and.hprt(ip2).eq.hgm)&
+        call ckgrp(noutg,l2h,hprt(ip2),nin)
+   endif
+   if (nz.gt.mxsigz) then
+      write(strng,'(''mat='',i4,'' has'',i5,'' sigma zeros, limit'',&
+        &i4)') imat,nz,mxsigz
+      call error('mtxdat','too many sigma zeros',strng)
+   endif
    nnmat=nnmat+1
    nsigz=nz
    do k=1,nsigz
@@ -1099,7 +1164,7 @@ contains
       enddo
    else
       ntw=n2h
-      call lst1io(nin,0,0,b(ll),nb,nw,nbmax)
+      call lst1io(nin,0,0,b(ll),nb,nw,nbmax-ll+1)
       temp=c1h
    endif
 
@@ -1176,7 +1241,21 @@ contains
   410 continue
    call contio(0,nscr,iref,b(1),nb,nw)
    call listio(0,nscr,iref,b(ll),nb,nw)
-   call tosend(nin,nscr,iref,b(1))
+   ! rest of the section, one list record per group up to the last one,
+   ! as moder (tosend cannot change the mode) (DLA, IAEA, 29 Dec 2026)
+   do while (nb.ne.0)
+      call moreio(nin,nscr,iref,b(ll),nb,nw)
+   enddo
+   do while (ig.lt.ng)
+      call listio(nin,nscr,iref,b(ll),nb,nw)
+      ig=n2h
+      do while (nb.ne.0)
+         call moreio(nin,nscr,iref,b(ll),nb,nw)
+      enddo
+   enddo
+   call contio(nin,nscr,iref,b(1),nb,nw)
+   if (mth.ne.0) call error('mtxdat',&
+     'section of the gendf tape without its send record',' ')
    go to 340
   420 continue
    call tosend(nin,0,0,b(1))
@@ -1268,6 +1347,26 @@ contains
    next=imatc
    return
    end subroutine mtxdat
+
+   subroutine ckgrp(ncard,ntape,hpart,ntap)
+   !-------------------------------------------------------------------
+   ! Stop when the number of groups given for a particle in the input
+   ! is not that of the gendf or gamout tape (DLA, IAEA, 29 Dec 2026)
+   !-------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   integer::ncard,ntape,ntap
+   character(8)::hpart
+   ! internals
+   character(60)::strng
+
+   if (ncard.eq.ntape) return
+   write(strng,'(''particle '',a2,'': card'',i6,'' groups, tape'',i4,&
+     &'' has'',i6)') hpart,ncard,ntap,ntape
+   call error('ckgrp','numbers of groups of the card and the tape',&
+     strng)
+   return
+   end subroutine ckgrp
 
    subroutine findg(mat,mf,mt,ntape)
    !-------------------------------------------------------------------
@@ -1473,7 +1572,9 @@ contains
    if (mt.eq.739) write(strng,'(''dcn'')')
    if (mt.ge.740.and.mt.lt.750) write(strng,'(''t0'',i1)') mt-740
    if (mt.ge.750.and.mt.lt.759) write(strng,'(''t'',i2)') mt-740
-   if (mt.eq.759) write(strng,'(''tcd'')')
+   !--triton continuum: 'tcn' as pcn, dcn, hcn, acn (was 'tcd')
+   !  (DLA, IAEA, 4 Dec 2026)
+   if (mt.eq.759) write(strng,'(''tcn'')')
    if (mt.ge.760.and.mt.lt.770) write(strng,'(''h0'',i1)') mt-760
    if (mt.ge.770.and.mt.lt.779) write(strng,'(''h'',i2)') mt-760
    if (mt.eq.779) write(strng,'(''hcn'')')
@@ -1493,7 +1594,8 @@ contains
    if (mt.eq.699) write(strng,'(''dcn'')')
    if (mt.ge.700.and.mt.lt.710) write(strng,'(''t0'',i1)') mt-700
    if (mt.ge.710.and.mt.lt.749) write(strng,'(''t'',i2)') mt-700
-   if (mt.eq.749) write(strng,'(''tcd'')')
+   !--triton continuum: 'tcn' (was 'tcd') (DLA, IAEA, 4 Dec 2026)
+   if (mt.eq.749) write(strng,'(''tcn'')')
    if (mt.ge.750.and.mt.lt.760) write(strng,'(''h0'',i1)') mt-750
    if (mt.ge.760.and.mt.lt.799) write(strng,'(''h'',i2)') mt-750
    if (mt.eq.799) write(strng,'(''hcn'')')
@@ -1550,7 +1652,8 @@ contains
    integer::ivcon,ivdat,i,ig,igr,igw,ig2lo,idref,il
    integer::izam,nl,nz,matr,mfr,mtr,loc,jg2,lout,lin
    integer::j,k,mdex,ivnow,nb,nw,ltot,ng2,n1j,nmove
-   integer::ndex,nfg,nlg,nxsd,n,ihvcon
+   integer::ndex,nfg,nlg,nxsd,n,ihvcon,ng2r,ig2lor
+   real(kr)::sum
    integer,parameter::maxb=30000
    real(kr)::b(maxb)
    character(8)::hchid='chid'
@@ -1578,7 +1681,10 @@ contains
    nwds=ning*n1d
    ivdat=next
    next=ivdat+nwds
-   do i=ivcon,isiza
+   ! stop instead of writing past the storage (DLA, IAEA, 29 Dec 2026)
+   if (n1d.gt.mxreac.or.next-1.gt.isiza) call error('vector',&
+     'storage exceeded, too many vectors times groups',' ')
+   do i=ivcon,next-1
       a(i)=0.0
    enddo
 
@@ -1670,6 +1776,8 @@ contains
    if (iref.ne.0.and.igr.le.ig) then
       idref=loc
       call listio(iref,0,0,b(idref),nb,nw)
+      ng2r=l1h
+      ig2lor=l2h
       igr=n2h
       loc=loc+nw
       do while (nb.ne.0)
@@ -1684,8 +1792,6 @@ contains
 
    !--delayed fission spectrum(chi)
   200 continue
-   ng2=l1h
-   ig2lo=l2h
    do i=2,ng2
       jg2=noutg+1-ig2lo-i+2
       lout=ivdat-1+(n1i-1)*ning+jg2
@@ -1694,6 +1800,23 @@ contains
          a(lout)=b(j+lin)+a(lout)
       enddo
    enddo
+   ! the other submaterials store the difference from the reference,
+   ! as the rest of the vectors (the spectrum itself was stored); ng2
+   ! and ig2lo are those of this submaterial, l1h and l2h are now
+   ! those of the reference (DLA, IAEA, 29 Dec 2026)
+   if (iref.ne.0) then
+      do i=2,ng2r
+         jg2=noutg+1-ig2lor-i+2
+         lout=ivdat-1+(n1i-1)*ning+jg2
+         lin=idref-1+lz+nl*(i-1)
+         sum=0
+         do j=1,nl
+            sum=sum+b(j+lin)
+         enddo
+         a(lout)=a(lout)-sum
+         if (abs(a(lout)).lt.stol*abs(sum)) a(lout)=0
+      enddo
+   endif
    go to 115
 
    !--all other reactions
@@ -1843,7 +1966,9 @@ contains
    do i=1,n1d
       loc=ivcon-1+mult*n1d+i
       nw=ia(loc+n1d)-ia(loc)+1
-      if (nwds+nw.ge.maxw) then
+      ! no empty record before a first vector of maxw words or more
+      ! (DLA, IAEA, 4 Dec 2026)
+      if (nwds+nw.ge.maxw.and.nwds.gt.0) then
          irec3=irec3+1
          write(nscrt3) (a(ivnow+j-1),j=1,nwds)
          ivnow=ivnow+nwds
@@ -1877,7 +2002,7 @@ contains
    ! Produces matrix data and writes it to scratch tape.
    !-------------------------------------------------------------------
    use endf ! provides endf routines and variables
-   use util ! provides openz,repoz,closz
+   use util ! provides openz,repoz,closz,error
    ! externals
    integer::irec3,irec2,mfd,n2d,nscr,nscr2,iref
    character::hp*(*)
@@ -1909,6 +2034,9 @@ contains
    next=ijgll+nwds
    imdat=next
    nhmtx=(imcon-1)/mult+1
+   ! (DLA, IAEA, 29 Dec 2026)
+   if (n2d.gt.mxreac) call error('matrix',&
+     'storage exceeded, too many matrices',' ')
 
    !--loop over matrix partials
    call repoz(nscr)
@@ -1952,9 +2080,6 @@ contains
          call findf(math,mfh,mth,iref)
          call contio(iref,irefr,0,b(1),nb,nw)
       endif
-      do j=imdat,isiza
-         a(j)=0
-      enddo
 
       !--find hollerith names
       call hname(hmtx(i),hp,mth,lr,0)
@@ -2138,6 +2263,7 @@ contains
    integer::kp,jp,np,noloc,j
    integer,parameter::maxb=30000
    real(kr)::b(maxb)
+   real(kr),parameter::stolc=1.e-5_kr
 
    !--loop over records on input tape
    ng2z=0
@@ -2150,6 +2276,7 @@ contains
    nsb=0
    i=i0-1
    idone=0
+   imax=i0-1
    do while (i.lt.noutg.and.idone.eq.0)
       i=i+1
       n=jg1hi(i)-jg1lo(i)+1
@@ -2168,6 +2295,17 @@ contains
       endif
    enddo
    if (idone.eq.0) imax=noutg
+   if (imax.lt.i0) call error('shufl',&
+     'storage exceeded, band of a final group too long',' ')
+
+   ! clear the storage before each pass: it was cleared only once for
+   ! the whole matrix, and the elements without data inside a band kept
+   ! the words of the pass before (h1 elastic with 361 groups, p5: sum
+   ! of a row 4.5 times the cross section) (DLA, IAEA, 29 Dec 2026)
+   nwds=min(nwds,isiza-imdat+1)
+   do i=imdat,imdat+nwds-1
+      a(i)=0
+   enddo
 
    !--read the head record
    irinp=1
@@ -2206,12 +2344,39 @@ contains
          call moreio(iref,0,0,b(loc),nb,nw)
          loc=loc+nw
       enddo
+      ! reference constant spectrum (ig=0 record, read after the ig=0
+      ! record of this submaterial): store the difference (see comment
+      ! at 135) (DLA, IAEA, 3 Dec 2026)
+      if (igr.eq.0) then
+         do ik=1,ng2r
+            jg2=noutg-ig2lor-ik+2
+            a(icdat-1+jg2)=a(icdat-1+jg2)-b(idref+lz+nz*(ik-1))
+            if (abs(a(icdat-1+jg2)).lt.stolc*abs(b(idref+lz+nz*(ik-1))))&
+              a(icdat-1+jg2)=0
+         enddo
+      endif
    endif
 
    !--store constant sub-block if present
    if (ig.eq.0) go to 135
    if (ig2lo.eq.0) go to 140
    go to 145
+   ! constant sub-block (10d record): spectrum (ig=0 record, here) and
+   ! production (ig2lo=0 records, at 140).  Their product gives the
+   ! matrix elements of the jconst lowest source groups.  As for the
+   ! vectors and the matrix sub-blocks (145-240), the submaterials other
+   ! than the reference one (first temperature, infinite dilution) store
+   ! the difference from the reference, word by word, for both spectrum
+   ! and production (MATXS format, applied literally: the reader adds
+   ! the differences to the reference spectrum and production and then
+   ! multiplies); differences below stolc=1e-5 of the reference value
+   ! are set to zero (below the 6-digit MATXS precision of the reference
+   ! value; groupr writes the spectrum of each sigma0 with last-digit
+   ! differences, up to 4e-6).  LANL NJOY2016 stored the shielded
+   ! values as they are (no difference).  TRANSX does not use these
+   ! quantities (only the infinite-dilution constant sub-block; shielded
+   ! fission comes from the nftot vectors).  E.g. FENDL-3.2d U-234 nftot
+   ! at sigma0=1e4,3e3,1e3 (DLA, IAEA, 3 Dec 2026)
   135 do ik=1,ng2
       jg2=noutg-ig2lo-ik+2
       ! modified (IAEA, D. Lopez Aldama, dlopezaldama@gmail.com)
@@ -2221,6 +2386,13 @@ contains
   140 jconst=ig
    jg1=ning+1-ig
    a(icdat-1+noutg+jg1)=b(irinp+lz+nz+iz-1)
+   ! difference from the reference production (see comment at 135)
+   ! (DLA, IAEA, 3 Dec 2026)
+   if (iref.ne.0.and.igr.eq.ig.and.ig2lor.eq.0) then
+      a(icdat-1+noutg+jg1)=a(icdat-1+noutg+jg1)-b(idref+lz+nz)
+      if (abs(a(icdat-1+noutg+jg1)).lt.stolc*abs(b(idref+lz+nz)))&
+        a(icdat-1+noutg+jg1)=0
+   endif
    go to 240
 
    !--store matrix sub-blocks
@@ -2351,6 +2523,10 @@ contains
    if (nin.lt.0) go to 140
    call contio(nin,0,0,a,nb1,nw1)
    nw=6+n1h
+   ! record longer than the array: stop instead of writing past it
+   ! (DLA, IAEA, 4 Dec 2026)
+   if (nw.gt.namax) call error('lst1io',&
+     'mf1/mt451 record longer than the storage (too many groups)',' ')
    ng=l1h
    if (ng.eq.0) ng=l2h
    if (ntw.eq.0) go to 130

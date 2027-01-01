@@ -258,27 +258,42 @@ contains
    ! coefficients or MF6/LAW=2 sections from File 6 with Legendre
    ! coefficients and converts them into tabulated distributions
    ! adjusted to have a cummulative sum of 1.
+   !
+   ! A Legendre expansion that becomes negative (truncated or rounded
+   ! series) was raised to a small positive value and renormalized,
+   ! which changes its mean cosine: the elastic recoil energy of the
+   ! ACE file was 2.3 times that of the evaluation for FENDL-3.2d
+   ! U-238 at 30 MeV and 3.3 times for N-14 at 150 MeV.  Now the
+   ! negative values are removed keeping the mean cosine and the
+   ! second moment of the evaluation (legfit in mathm, the rule of
+   ! heatr and groupr).  Expansions without negative values: as
+   ! before.  (DLA, IAEA, 20 Dec 2026)
    !-------------------------------------------------------------------
    use util ! provides error,mess
-   use mathm ! provides legndr
+   use mathm ! provides legndr,legfit,legtlt
    use endf ! provides endf routines and variables
    ! externals
    real(kr)::a(*)
    ! internals
-   integer::nord,j,negs,ii,i,idone,nn,jj,k
+   integer::nord,j,ii,i,idone,nn,jj,k
    integer,parameter::maxang=7000
    integer,parameter::imax=24
    integer,parameter::ipmax=65
    real(kr)::e,dy,dm,xm,ym,yt,test,xl,yl,check,dco,f,diff
    real(kr)::aco(maxang),cprob(maxang),cumm(maxang)
    real(kr)::x(imax),y(imax),p(ipmax),fl(ipmax)
+   ! correction of the negative values (DLA, IAEA, 20 Dec 2026)
+   integer::kept
+   real(kr)::flx(ipmax+1),tl(5),area
+   real(kr),parameter::aneg=1.e-3_kr
    character(32)::strng
    real(kr),parameter::one=1.e0_kr
    real(kr),parameter::half=.5e0_kr
    real(kr),parameter::tenth=.1e0_kr
    real(kr),parameter::tol1=0.0002e0_kr
    real(kr),parameter::tol2=0.002e0_kr
-   real(kr),parameter::pmin=1.e-10_kr
+   ! the value of legpos in mathm (it was 1.e-10) (DLA, IAEA, 20 Dec 2026)
+   real(kr),parameter::pmin=1.e-12_kr
    real(kr),parameter::zero=0
 
    !--get the legendre coefficients
@@ -298,9 +313,27 @@ contains
       fl(1)=0
    endif
 
+   ! correction of an expansion with negative values: factor tl
+   ! (DLA, IAEA, 20 Dec 2026)
+   flx(1)=1
+   do j=1,nord
+      flx(j+1)=fl(j)
+   enddo
+   call legfit(flx,nord+1,tl,kept,area)
+   if (kept.ge.0.and.(area.gt.aneg.or.kept.eq.0)) then
+      write(strng,'(''mt='',i3,'' e='',1p,e10.3,'' area'',e8.1)')&
+        mth,e,area
+      if (kept.gt.0) then
+         call mess('ptleg2','negative probs removed, mean cosine kept',&
+           strng)
+      else
+         call mess('ptleg2',&
+           'negative probs removed, mean cosine not possible',strng)
+      endif
+   endif
+
    !--use adaptive reconstruction of the angular distribution
    !--use tight tolerances to avoid misconvergences
-   negs=0
    ii=0
    cumm(1)=0
    ! prime the adaptive stack
@@ -311,12 +344,14 @@ contains
    do j=1,nord
       y(2)=y(2)+half*(2*j+1)*fl(j)*p(j+1)
    enddo
+   if (kept.ge.0) y(2)=legtlt(y(2),x(2),tl)
    x(1)=1
    y(1)=half
    call legndr(x(1),p,nord)
    do j=1,nord
       y(1)=y(1)+half*(2*j+1)*fl(j)*p(j+1)
    enddo
+   if (kept.ge.0) y(1)=legtlt(y(1),x(1),tl)
    ! carry out the adaptive reconstruction
    do while (i.gt.0)
       dy=0
@@ -331,6 +366,7 @@ contains
             do j=1,nord
                yt=yt+half*(2*j+1)*fl(j)*p(j+1)
             enddo
+            if (kept.ge.0) yt=legtlt(yt,xm,tl)
             test=tol1*abs(yt)+one/1000000
             dy=abs(yt-ym)
             if (dm.gt.tenth) dy=2*test
@@ -352,10 +388,7 @@ contains
          ii=ii+1
          if (ii.gt.maxang) call error('ptleg2','too many angles',' ')
          aco(ii)=x(i)
-         if (y(i).lt.pmin) then
-            y(i)=pmin
-            negs=negs+1
-         endif
+         if (y(i).lt.pmin) y(i)=pmin
          cprob(ii)=y(i)
          if (ii.gt.1) cumm(ii)=cumm(ii-1)+half*(x(i)-xl)*(y(i)+yl)
          xl=x(i)
@@ -363,10 +396,6 @@ contains
          i=i-1
       endif
    enddo
-   if (negs.gt.0) then
-      write(strng,'(i4,'' for mt='',i3,'' e='',1p,e10.3)') negs,mth,e
-      call mess('ptleg2','negative probs found',strng)
-   endif
    nn=ii-1
 
    !--now thin the distribution to a coarser tolerance

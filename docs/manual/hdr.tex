@@ -1,0 +1,15 @@
+\usepackage{fvextra}
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,commandchars=\\\{\}}
+\fvset{breaklines=true,breakanywhere=true,fontsize=\footnotesize}
+\usepackage{float}
+\floatplacement{figure}{H}
+\usepackage{caption}\captionsetup{labelformat=empty}
+% long lines of the code blocks (listings) are wrapped at a blank (DLA, IAEA, 8 Dec 2026)
+\RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines=true,breakanywhere=false,fontsize=\small}
+% unicode-math (xelatex) gives the Greek letters catcode 12 at \begin{document}, after the .aux file has been read;
+% a heading with Greek letters then makes LaTeX ask for a rerun after every run. Same catcode before the .aux is read
+% (DLA, IAEA, 22 Dec 2026)
+\ifdefined\XeTeXrevision
+\AddToHook{begindocument/before}{\count255="0300 \loop\ifnum\count255<"0400
+  \ifnum\catcode\count255=11 \catcode\count255=12 \fi\advance\count255 1 \repeat}
+\fi
