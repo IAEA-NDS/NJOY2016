@@ -25,7 +25,9 @@ module acefc
      iurpt,nud,dndat,ldnd,dnd,jxsd(2),ptype,ntro,ploct
 
    ! index of sections
-   integer,parameter::nxcmax=1000
+   ! largest number of sections known 738, ENDF/B-VIII.1 Pt-194 (1000
+   ! before) (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::nxcmax=2000
    integer::nxc,mfs(nxcmax),mts(nxcmax),ncs(nxcmax)
 
    ! scratch units
@@ -83,7 +85,9 @@ module acefc
    integer,public::no61=0
 
    ! photon production reactions
-   integer,parameter::maxpp=250
+   ! largest number known 135, ENDF/B-VIII.1 Pt-194 (250 before)
+   ! (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::maxpp=500
    integer::ntrpp,nf12s,mf12s(maxpp),nf16s,mf16s(maxpp)
 
    ! storage for reaction thresholds and gamma discontinuities
@@ -321,7 +325,9 @@ contains
    real(kr)::b(350)
    real(kr),dimension(:),allocatable::scr
    real(kr),dimension(:),allocatable::dict,dictp
-   integer,parameter::ngmtmx=500
+   ! largest number known 174, ENDF/B-VIII.1 Pt-194 (500 before)
+   ! (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::ngmtmx=1000
    integer,parameter::itape=11
    real(kr),parameter::etop=1.e10_kr
    real(kr),parameter::elo=1.e-5_kr
@@ -344,6 +350,12 @@ contains
    nsh=0
    nsc=0
    itab=0
+   ! one tape for the two inputs is not possible: the two are read in
+   ! turns; the ace file had no particle production and no message
+   ! (DLA, IAEA, 31 Dec 2026)
+   if (iabs(nendf).eq.iabs(npend)) call error('first',&
+     'the endf and the pendf tape are the same unit',&
+     'make a copy of the tape with moder')
    call repoz(nendf)
    call repoz(npend)
    call repoz(nout)
@@ -410,9 +422,9 @@ contains
    do while (nb.ne.0)
       call moreio(nendf,0,0,scr,nb,nw)
    enddo
-   ! read dictionary.
-   nw=nx*6
-   allocate(dict(nw))
+   ! the sections are read on the tape: the directory of mf1 is not
+   ! reliable (DLA, IAEA, 31 Dec 2026)
+   call secdic(nendf,matd,nx,15,dict,nw)
    ! modified (DLA, IAEA)
    if (iverf .ge. 6) then
        mpmin=600
@@ -463,9 +475,8 @@ contains
    if (npend.gt.0) ncds=nwd+2
    if (npend.lt.0) ncds=nwd/17+2
    ncs(nxc)=ncds
-   nw=nx
+   nw=size(dict)
    if (nw.ne.0) then
-      call dictio(nendf,0,0,dict,nb,nw)
       nprod=0
       do i=1,nw,6
          mfd=nint(dict(i+2))
@@ -513,6 +524,9 @@ contains
             if (mfd.eq.15.and.iopp.ne.0) mf1x(3)=mf1x(3)+1
             if (iopp.ne.0.and.&
                 ((mfd.eq.12.and.mtd.ne.460).or.(mfd.eq.13))) then
+               ! checked after writing before (DLA, IAEA, 31 Dec 2026)
+               if (ngmt.ge.ngmtmx) call error('first',&
+                 'too many photon production sections','increase ngmtmx')
                ngmt=ngmt+1
                gmt(ngmt)=mfd*1000+mtd
             endif
@@ -680,6 +694,9 @@ contains
 
    !--finished with file 2.
    call afend(nout,0)
+   ! (DLA, IAEA, 31 Dec 2026) not checked before (the same in
+   ! tabize and gamout)
+   if (nxc+2.gt.nxcmax) call error('first','nxc.gt.nxcmax.',' ')
    nxc=nxc+1
    mfs(nxc)=2
    mts(nxc)=mtt
@@ -1008,6 +1025,7 @@ contains
    if (allocated(scr)) deallocate(scr)
    allocate(scr(maxscr))
    nxc=nxc+1
+   if (nxc.gt.nxcmax) call error('tabize','nxc.gt.nxcmax.',' ')
    mfs(nxc)=1
    mts(nxc)=mti
    ncs(nxc)=0
@@ -2026,6 +2044,8 @@ contains
             call asend(nscr,0)
             isave=iold
             nxc=nxc+1
+            ! (DLA, IAEA, 31 Dec 2026) not checked before
+            if (nxc.gt.nxcmax) call error('unionx','nxc.gt.nxcmax.',' ')
             mfs(nxc)=mfh
             mts(nxc)=mtn
             ncs(nxc)=3+(np+2)/3
@@ -5184,6 +5204,10 @@ contains
                   mfh=16
                   n16=n16+1
                   if (mth.ge.600) nf16s=nf16s+1
+                  ! (DLA, IAEA, 31 Dec 2026) not checked before
+                  if (nf16s.gt.maxpp.or.ngmt.ge.size(gmt))&
+                    call error('convr','too many photon sections',&
+                    'increase maxpp or ngmtmx')
                   if (mth.ge.600) mf16s(nf16s)=mth
                   ngmt=ngmt+1
                   gmt(ngmt)=1000*mfh+mth
@@ -5379,6 +5403,7 @@ contains
       mth=1
       call contio(0,nout,0,scr,nb,nw)
       nxc=nxc+1
+      if (nxc.gt.nxcmax) call error('gamout','nxc.gt.nxcmax.',' ')
       mfs(nxc)=mfh
       mts(nxc)=mth
       ncs(nxc)=1
@@ -5636,6 +5661,7 @@ contains
       ncds=ncds+1+(nbin+5)/6
    enddo
    nxc=nxc+1
+   if (nxc.gt.nxcmax) call error('gamout','nxc.gt.nxcmax.',' ')
    mfs(nxc)=mfh
    mts(nxc)=mth
    ncs(nxc)=ncds

@@ -28,7 +28,9 @@ module samm
    integer::ngroup,mchan,nres,npp,ntriag,npar,lllmax,kkxlmn,nback
    integer::nrext,nparr,nerm
    integer,dimension(12)::ngroupm,nppm,nresm
-   integer,parameter::lllmaxx=10
+   ! (2*l+1 Legendre coefficients: 10 was not enough for l=5)
+   ! (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::lllmaxx=21
    real(kr)::awr,su
 
    integer,dimension(:,:),allocatable::nchan
@@ -317,6 +319,9 @@ contains
                   enddo
                enddo
             enddo
+            ! (DLA, IAEA, 31 Dec 2026) size of nchan and igx
+            if (ng.gt.size(nchan,1)) call error('s2sammy',&
+              'too many spin groups','increase nchan and igx')
             ngroupm(ier)=ng
             if (ng.gt.ngroup) ngroup=ng
 
@@ -420,6 +425,9 @@ contains
                   enddo
                enddo
             enddo
+            ! (DLA, IAEA, 31 Dec 2026) size of nchan and igx
+            if (ng.gt.size(nchan,1)) call error('s2sammy',&
+              'too many spin groups','increase nchan and igx')
             ngroupm(ier)=ng
             if (ng.gt.ngroup) ngroup=ng
 
@@ -503,6 +511,12 @@ contains
             !--read the list of particle-pair descriptions
             call listio(nin,0,0,res(jnow),nb,nw)
             kpp=l1h
+            ! sizes of nchan and mmtres (they were not checked)
+            ! (DLA, IAEA, 31 Dec 2026)
+            if (nls.gt.size(nchan,1).or.kpp.gt.size(mmtres).or.&
+              ier.gt.size(nchan,2)) call error('s2sammy',&
+              'too many spin groups, particle pairs or ranges',&
+              'increase nchan or mmtres')
             do ipp=1,kpp
                mmtres(ipp)=nint(res(jnow+15+12*(ipp-1)))
             enddo
@@ -641,7 +655,7 @@ contains
    real(kr)::pari,parl,capj,capjmx,c,awri,apl,aptru,apeff,spinjj
    real(kr)::gamf,gamf2,s1,s2,hw,ehalf,ell,x,gamx,qx
    real(kr),dimension(:),allocatable::a
-   integer,dimension(20)::igx
+   integer,dimension(100)::igx  ! 20 before (DLA, IAEA, 31 Dec 2026)
    integer,dimension(:),allocatable::idum
    real(kr),dimension(2)::s
    real(kr),parameter::zero=0
@@ -3607,6 +3621,15 @@ contains
       f=x*Y-20*a2*y+a2*x*(90-4*a2)
       x=x*a
 
+   else if (l.eq.5) then
+      ! Phi5 (DLA, IAEA, 31 Dec 2026)
+      a2=a*a
+      a4=a2*a2
+      x=945-105*a2+a4
+      y=945-420*a2+15*a4
+      f=x*y-(210*a2-4*a4)*y+a2*x*(840-60*a2)
+      x=x*a
+
    else
       call genpsf(a,l,p,dp,ss,ds,x,f,y)
    endif
@@ -3702,6 +3725,23 @@ contains
                ds*r*(3150+r2*(540+r2*(60+r2*8)))/d
       endif
 
+   else if (l.eq.5) then
+      ! closed form of the recursion of the ENDF-6 manual, Table D.1
+      ! (DLA, IAEA, 31 Dec 2026)
+      r2=r*r
+      r4=r2*r2
+      r8=r4*r4
+      d=893025+r2*(99225+r2*(6300+r2*(315+r2*(15+r2))))
+      hh=r*r8*r2/d
+      dp=(r8*r2/d)*(11-(99225+r2*(12600+r2*(945+r2*(60+r2*5))))&
+        *2*(r2/d))
+      if (ishift.gt.0) then
+         ds=(4465125+r2*(396900+r2*(18900+r2*(630+15*r2))))/d
+         gg=-ds-bound
+         ds=-r*(793800+r2*(75600+r2*(3780+120*r2)))/d+&
+               ds*r*(198450+r2*(25200+r2*(1890+r2*(120+10*r2))))/d
+      endif
+
    else
       call genpsf(rho,l,hh,dp,s,ds,x,db,y)
       if (ishift.gt.0) gg=S - bound
@@ -3780,6 +3820,14 @@ contains
    dpp=(a8/d)*(9-(1575+a2*(270+a2*(30+a2*4)))*2*(a2/d))
    !--ppp = P(L), dpp = partial(P) wrt rho; for L=4
 
+   ! (DLA, IAEA, 31 Dec 2026) the next line was missing (LANL
+   ! NJOY2016.80 too; it is there in pgh): dss was not defined, and the
+   ! penetrability, the shift factor and the phase of l=5 and above
+   ! were wrong (with dss=0 the penetrability of l=5 is 3.2 times the
+   ! right one at small rho).  No evaluation of ENDF/B-VIII.1, JEFF-4.0,
+   ! JENDL-5 or FENDL-3.2d has neutron channels above l=4 (the alpha
+   ! channel with l=5 of JEFF-4.0 O-16 uses the Coulomb functions)
+   dss=(44100+a2*(4725+a2*(270+10*a2)))/d
    sss=-dss
    dss=-60*a*(157.5d0+a2*(18+a2))/d+dss*a*(3150+a2*(540+a2*(60+a2*8)))/d
    !--sss = S(L), dss = partial(S) wrt rho; for L=4
@@ -3795,7 +3843,10 @@ contains
    yyx=yyy-qqq*X
    qqx=qqq+x*yyy
    d=qqx*(qqq*dx*yyy+dqq*x)
-   dqx=(dqq+dx*yyy**2)*yyx+d
+   ! divided by yyy: the derivative of the phase was multiplied by yyy
+   ! (105 at small rho) for each step above l=4 (LANL NJOY2016.80 too)
+   ! (DLA, IAEA, 31 Dec 2026)
+   dqx=((dqq+dx*yyy**2)*yyx+d)/yyy
 
    d=els**2+ppp**2
    ppx=a2*ppp/d
@@ -3875,8 +3926,16 @@ contains
       d=11025+a2*(1575+a2*(135+a2*(10+a2)))
       pf=a*a8/d
 
+   else if (l.eq.5) then
+      ! P5 (DLA, IAEA, 31 Dec 2026)
+      a2=a*a
+      a4=a2*a2
+      a8=a4*a4
+      d=893025+a2*(99225+a2*(6300+a2*(315+a2*(15+a2))))
+      pf=a*a8*a2/d
+
    else
-      ! PL for L > 4
+      ! PL for L > 5
       call genpsf(rho,l,p,dp,s,ds,qq,db,yy)
       pf=p
 

@@ -14,7 +14,9 @@ module heatm
    integer,parameter::nbuf=1000
    integer,parameter::nqamax=30
    integer,parameter::ilmax=200
-   integer,parameter::maxmf6=320
+   ! largest number of sections known 269, JENDL-5 As-72 (320 before)
+   ! (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::maxmf6=600
 
    ! global variables
    integer::matd,mgam,npk,mtp(50),nqa,mta(nqamax),mt303,mt19
@@ -200,7 +202,7 @@ module heatm
    real(kr)::break
    real(kr)::qdel,etabmax
    integer::mt103,mt104,mt105,mt106,mt107,mt16
-   integer::miss4(250),nmiss4
+   integer::miss4(500),nmiss4  ! 250 before (DLA, IAEA, 31 Dec 2026)
    integer::i6,mt6(maxmf6),i6g,mt6no(maxmf6),mt6bad(maxmf6)
    integer::i6p,mt6yp(maxmf6)
    ! File 3 and File 12/13 sections (phless)
@@ -1311,7 +1313,7 @@ contains
    real(kr)::zar,awrr,e,enext,y,yld,test,efix
    real(kr)::c(ncrec)
    character(60)::strng
-   real(kr),dimension(:),allocatable::scr
+   real(kr),dimension(:),allocatable::scr,dic
    ! File 6 yield buffer: 5248 words needed in NDLIB (JENDL-5 MT201-207
    ! preprocessed) (DLA, IAEA, 5 Nov 2026)
    integer,parameter::nwscr6=15000
@@ -1391,12 +1393,13 @@ contains
    enddo
    if (iverf.ge.5) nx=n2h
    deallocate(scr)
-   nw=6*nx
-   if (nw.lt.npage+50) nw=npage+50
-   allocate(scr(nw))
-   nw=nx
+   ! the sections are read on the tape: the directory of mf1 is not
+   ! reliable (DLA, IAEA, 31 Dec 2026)
+   call secdic(nendf,matd,nx,15,dic,nw)
+   allocate(scr(max(nw,npage+50)))
+   scr(1:nw)=dic(1:nw)
+   deallocate(dic)
    if (nw.ne.0) then
-      call dictio(nendf,0,0,scr,nb,nw)
       i=1
       ifini=0
       do while (i.le.nw.and.ifini.eq.0)
@@ -1442,6 +1445,9 @@ contains
                              &''mf4 and 6 missing, '',&
                              &''isotropy assumed for mt '',i3)') mtd
                            call mess('hinit',strng,' ')
+                           ! (DLA, IAEA, 31 Dec 2026) not checked before
+                           if (nmiss4.ge.size(miss4)) call error('hinit',&
+                             'too many reactions without mf4 or mf6',' ')
                            nmiss4=nmiss4+1
                            miss4(nmiss4)=mtd
                         endif
@@ -1473,6 +1479,9 @@ contains
                              &''mf4 and 6 missing, '',&
                              &''isotropy assumed for mt '',i3)') mtd
                            call mess('hinit',strng,' ')
+                           ! (DLA, IAEA, 31 Dec 2026) not checked before
+                           if (nmiss4.ge.size(miss4)) call error('hinit',&
+                             'too many reactions without mf4 or mf6',' ')
                            nmiss4=nmiss4+1
                            miss4(nmiss4)=mtd
                         endif
@@ -1481,15 +1490,17 @@ contains
                else
                   if (mfd.eq.5) then
                      if (mtd.eq.19) i519=1
-                     if (n5mt.lt.maxmf5) then
-                        n5mt=n5mt+1
-                        mt5l(n5mt)=mtd
-                     endif
+                     ! more than maxmf5 were left out without a message
+                     ! (the same in mf4) (DLA, IAEA, 31 Dec 2026)
+                     if (n5mt.ge.maxmf5) call error('hinit',&
+                       'too many mf5 reactions','increase maxmf5')
+                     n5mt=n5mt+1
+                     mt5l(n5mt)=mtd
                   else if (mfd.eq.4) then
-                     if (n4mt.lt.maxmf5) then
-                        n4mt=n4mt+1
-                        mt4l(n4mt)=mtd
-                     endif
+                     if (n4mt.ge.maxmf5) call error('hinit',&
+                       'too many mf4 reactions','increase maxmf5')
+                     n4mt=n4mt+1
+                     mt4l(n4mt)=mtd
                   else if (mfd.eq.6) then
                      i6=i6+1
                      if (i6.gt.maxmf6) call error('hinit',&

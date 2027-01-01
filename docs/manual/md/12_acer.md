@@ -63,6 +63,12 @@ FENDL-3.2d is processed with card 6 `1 1 1 0 0 1` for incident protons and deute
 - **Photonuclear limitations (as NJOY2016).** The energy balance of sections without recoil uses E + QI: where the photons of a continuum section carry excitation above QI, the heating can be negative (IAEA/PD2019 Co-59 MT91 at 12.75–20.5 MeV); MT5 sections with Q = 0 count the separation energies as heat; the mean energies of centre-of-mass LAW=1 tables with Legendre coefficients are taken as laboratory energies.
 - **Photo-atomic (`iopt`=4).** The transition energies of the atomic relaxation are the differences of the binding energies of the subshells involved; the file values are only compared with them (message above 10^−3^; closed transitions listed). The fluorescence energy subtracted from the heating is weighted with the K- and L-shell fractions of the photoelectric effect, as MCNP samples it: K term (Z ≥ 12) by 1 − ρ~K~, L term (Z > 30) by 1 − ρ~Lt~. With EPDL2025/EADL2025 the heating for Z = 12–100 agrees within 0 to +6 % with a cascade reference above the L1 edge (NJOY2016: down to −62 %). The fractions of the photoelectric effect in the L1, L2 and L3 subshells, used for the L fluorescence, are (1 − ρ~1~), ρ~1~(1 − ρ~2~) and ρ~1~ρ~2~(1 − ρ~3~), normalized (vers(28Dec26); the yields of NJOY2016 are 8 to 13 % high).
 
-## 12.5 Size of the ACE array
+## 12.5 Input tapes and sizes
+
+- **Sections of the evaluation.** They are read on the ENDF tape, not in the directory of MF1/MT451 (Chapter 2).
+- **One tape for the two inputs.** For `iopt` = 1 the ENDF and the PENDF tape must be different units: ACER stops with an error when the same one is given twice (charged particles without RECONR: make a copy of the tape with MODER). Photonuclear data (`iopt` = 5) can use the same tape.
+- **Sizes.** 2000 sections, 1000 photon-production sections; the largest needs known are 738 and 174 (ENDF/B-VIII.1 Pt-194).
+
+**Size of the ACE array.**
 
 `nxss` 5×10^7^ → 10^8^ and index formats i9, for evaluations with large File 6 data.

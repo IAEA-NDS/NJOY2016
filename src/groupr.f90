@@ -7451,7 +7451,10 @@ contains
    allocate(unr(1))
    return
   100 continue
-   ntmp=10000
+   ! (10000 before: a table of unresr or purr with 300 energies and 10
+   ! background cross sections has 15310 words)
+   ! (DLA, IAEA, 31 Dec 2026)
+   ntmp=50000
    allocate(tmp(ntmp))
    mfd=2
    mtd=152
@@ -7488,7 +7491,7 @@ contains
    nunr=nint(tmp(6))
    l=l+nw
    do while (nb.ne.0)
-      if (l.gt.ntmp)&
+      if (l+npage.gt.ntmp)&
         call error('stounr','storage exceeded.',' ')
       call moreio(ntape,0,0,tmp(l),nb,nw)
       l=l+nw

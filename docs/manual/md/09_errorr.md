@@ -2,14 +2,16 @@
 
 ERRORR is the module with the largest changes. Every covariance file is processed differently from NJOY2016.80: MF31 (ν̄), MF32 + MF33 (resonance parameters and cross sections), MF34 (angular distributions), MF35 (energy distributions) and MF40 (radionuclide production). The processed covariance matrices are checked, and new optional entries give Doppler-broadened resonance sensitivities, all the laboratory Legendre moments of an angular distribution, and the covariance of the Legendre components σ·a~l~ of the differential cross section. With the default input the output tape has the same sections and layout as in NJOY2016.80; the numbers change only where an issue was fixed.
 
+**Infinite dilution only.** ERRORR gives the covariances of the infinitely dilute cross sections. It is not intended for the covariances of self-shielded cross sections: a GENDF tape given as input must have infinitely dilute averages (only its first σ~0~ is used), and the resonance covariances of MF32 are used accordingly (Section 9.4).
+
 ## 9.1 Summary of changes
 
 | File | Issues fixed (always active) | New input |
 |:--|:----------|:-----|
 | All | Covariance sections taken from the tape, not only from the MF1/MT451 dictionary; union-group averages from the PENDF with Gauss–Legendre panels (the trapezoid was about 1 % high on the fusion tail of iwt=6); temperature and dilution of the GENDF and PENDF checked; relative covariances divided by σ·σ′ without the 10^−20^ floor; checks of every processed matrix and of every pair of reactions (Section 9.8); with both a PENDF and a GENDF tape, the PENDF shape inside each GENDF group normalized to the GENDF averages (Section 9.2) | `ireg`=1, 2 (card 7) |
 | MF31 | ν̄ weighted with σ~f~·φ (it was φ); no GENDF tape required; spontaneous fission printed only | – |
-| MF32 + MF33 | Total–partial terms of MT1; SAMMY (LRF=7) cross-reaction matrices (they were transposed), URR part and LCOMP=1 spin groups; MT1 derived from the MF33 partials when it is missing; relative sensitivities at the temperature of the run; group averages of the ERRORJ derivatives; step and grid of the resonance-energy derivative; scattering radius and NLS; SLBW (LRF=1) cross sections | `ndop`, `npg` (card 3) |
-| MF34 | Covariance of the laboratory μ̄ (MT251) by any path: frame of MF34 (LCT) used, all Legendre orders and cross terms, weighting with σ~el~·φ, negative μ̄ kept; first inelastic level (MT51) | `legord` > 1, `mt34`, `il0` (card 7) |
+| MF32 + MF33 | Total–partial terms of MT1; SAMMY (LRF=7) cross-reaction matrices (they were transposed), LCOMP=1 spin groups; resolved range: resonances of MF32 identified in MF2, all the sensitivities with the parameters of MF2 on a grid that resolves every resonance (Section 9.4); contribution of MF32 to MT3; covariances above the energy range of the derivation formulas; unresolved range: MF32 only where MF33 gives no variance, with the average parameters of MF2 (Section 9.4); MT1 derived from the MF33 partials when it is missing; relative sensitivities at the temperature of the run; group averages of the ERRORJ derivatives; step and grid of the resonance-energy derivative; scattering radius and NLS; SLBW (LRF=1) cross sections | `ndop`, `npg` (card 3) |
+| MF34 | Covariance of the laboratory μ̄ (MT251) by any path: frame of MF34 (LCT) used, all Legendre orders and cross terms, weighting with σ~el~·φ, negative μ̄ kept; first inelastic level (MT51), its laboratory moments calculated at every energy | `legord` > 1, `mt34`, `il0` (card 7) |
 | MF35 | χ at the incident energy `efmean`; zero-sum test; spectra from MF6 (LAW=1 and LAW=7); absolute values down to 10^−38^; χ of a GENDF tape on any user groups (Section 9.7) | – |
 | MF40 | Several subsections (final states) per MT; product identification as in the GROUPR GENDF tape; flux of the groups without an MT1 record | – |
 
@@ -27,6 +29,7 @@ card 7   iread mfcov irespr legord ifissp efmean dap ►ireg ►mt34 ►il0
          (cards 4-6 for ENDF/B-IV, 8-13 as in NJOY2016)
 ```
 
+**Card 2, `ign`.** `ign`=19 is the ECCO 33-group structure, as in GROUPR; `ign`=−1 reads the groups of the user (cards 12a and 12b) and adds the energies of the covariance file. The ERRORR chapter of the NJOY2016 manual still gives this second meaning to `ign`=19 in some places, but it was changed in NJOY2016.57. A message says it. NJOY2016.80 also imposed `iwt`=6 with `ign`=19; now the weight function asked for is used.
 **Card 1.** For `mfcov`=31, `ngout`=0 is now allowed: ν̄ comes from MF1 and σ~f~ from the PENDF tape `npend`. For `mfcov`=34, `ngout` is optional for any MF4 representation.
 
 ERRORR works on a union grid: the user groups plus all the energies of the covariance file. Even when GROUPR and ERRORR use the same groups, each user group is split into several union groups with different evaluated covariances, and the collapse to the user group weights them with σ·φ. With a GENDF tape alone, σ is taken constant in each GENDF group and φ proportional to the width of the union group: the group averages are exact, but the collapsed covariances are an approximation, poor where σ changes much inside a group (thresholds, resonances). For JENDL-3.3 U-238 in the LANL 30 groups (`iwt`=6, the data of NJOY test 17) the relative standard deviations differ from the PENDF ones by up to 39 % for MT102 and up to 89 % for the threshold reactions MT51–MT91; for the ENDF/B-VIII.0 U-235 laboratory μ̄ by up to 8 % (`iwt`=3). The tapes can be combined as follows (`mfcov`=33 and 34):
@@ -37,9 +40,9 @@ ERRORR works on a union grid: the user groups plus all the energies of the covar
 | GENDF only | GENDF | σ constant in each GENDF group, φ proportional to the width (NJOY2016 result); a message is given |
 | PENDF + GENDF | GENDF | PENDF shape of σ and φ inside each GENDF group, normalized to the GENDF averages |
 
-With both tapes (not with `iread`=2) the result equals the PENDF one within 10^−6^ when both tapes come from the same data and weight, and the group averages are those of the GENDF tape (for instance self-shielded or computed with another weight function). The PENDF tape should therefore always be given; MF31 follows the same rule (Section 9.3).
+With both tapes (not with `iread`=2) the result equals the PENDF one within 10^−6^ when both tapes come from the same data and weight, and the group averages are those of the GENDF tape (for instance computed with another weight function). The PENDF tape should therefore always be given; MF31 follows the same rule (Section 9.3).
 
-**Card 3** is read from its own line, so that the new entries never take the next card when card 3 has no `/`.
+**Card 3** and **card 7** are read from their own line, so that the new entries never take the next card when the card has no `/`. Values that are not given keep their defaults.
 
 - `ndop` — Doppler broadening of the MF32 sensitivities (Section 9.4). 0: sensitivities at 0 K, relative covariance at 0 K (default). > 0: sensitivities broadened to `tempin` with the free-gas kernel of BROADR, extended to ± `ndop` Doppler widths. < 0: `ndop`=6, `npg`=20.
 - `npg` — minimum number of integration points per group when `ndop` > 0 (default 20, at most 100).
@@ -47,7 +50,7 @@ With both tapes (not with `iread`=2) the result equals the PENDF one within 10^�
 **Card 7.**
 
 - `legord` — for `mfcov`=34, the highest laboratory Legendre order of the output. 1 (default) gives MT251, the laboratory μ̄, as in NJOY2016. > 1 adds the moments a~l~, l = 1…`legord`, and all their covariance blocks (MT291). `ifissp` is not used for `mfcov`=34.
-- `ireg` (8th entry) — 0: invalid matrices are reported only (default). 1: the joint matrix of the independent reactions (`mfcov`=31, 33, 40) or of the Legendre orders (`mfcov`=34) is regularized by an eigenvalue shift. 2: the same matrix is replaced by its nearest correlation matrix (Section 9.8, Example 8.5). Not applied for `mfcov`=35. Whatever `ireg`, the correlations |r| > 1 between every pair of reactions are listed.
+- `ireg` (8th entry) — 0: invalid matrices are reported only (default). 1: the joint matrix of the independent reactions (`mfcov`=31, 33, 40) or of the Legendre orders (`mfcov`=34) is regularized by an eigenvalue shift. 2: the same matrix is replaced by its nearest correlation matrix (Section 9.8, Example 9.5). Not applied for `mfcov`=35. Whatever `ireg`, the correlations |r| > 1 between every pair of reactions are listed.
 - `mt34` (9th entry) — reaction of MF34 to process: 2 (elastic, output MT251, default) or 51 (first inelastic level, output MT254).
 - `il0` (10th entry) — use of the MF34 blocks with L=0 (magnitude–shape covariances): 0 not used (default); 1 the (0,l) blocks are written in MT291; 2 covariance of σ·a~l~ (Section 9.6), which needs two ERRORR runs.
 
@@ -92,12 +95,127 @@ W~G~ is integrated with 6-point Gauss–Legendre in √E over sub-intervals of o
 
 The method was checked against brute-force derivatives (a resonance parameter changed in MF2, then RECONR, BROADR and GROUPR at the same temperature) for 263 cases of 12 nuclides at 0–1200 K.
 
+### Resolved range: sensitivities to the parameters of MF2
+
+The covariances of the group cross sections are
+
+$$\mathrm{cov}(\sigma_{x,g},\sigma_{y,g'})=\sum_{i,j}\frac{\partial\sigma_{x,g}}{\partial p_i}\,\mathrm{cov}(p_i,p_j)\,\frac{\partial\sigma_{y,g'}}{\partial p_j}, \qquad \text{added to those of MF33 (ENDF-102, Section 32.3, item 3c).}$$
+
+In the range of the formalisms LRF=1, 2 and 3 (LCOMP=0, 1 and 2; LRF=7 uses the SAMMY routines) the sensitivities are calculated as follows:
+
+- **Identification.** Every resonance of MF32 is found in MF2 by its energy (relative difference 10^−5^, ENDF-102, Section 32.3) and J, by l when MF32 gives it, and by the closest widths when several resonances of MF2 agree; two resonances of MF32 never take the same one of MF2. The previous search stopped at the first resonance with the same energy and J: resonances given with the same energy in two l-values took the parameters of the wrong one (Pb-208, Ne-22, Y-89, Ti-49).
+- **Parameters.** All the parameters, and AP, NAPS, SPI and AWRI, are those of MF2. MF32 gives only the uncertainties and the correlations.
+- **Resonances of MF32 that are not in MF2.** ENDF-102 asks for the same energy in both files. Where it is not, the only reason that leads to a rule is rounding, or a former version of the same set: the nearest resonance of MF2 with the same J (and l, when MF32 gives it) that is not used is taken, when it is closer than half the distance of that resonance to its neighbours of the same J (and l), and than half its energy; of two resonances of MF32 near the same one, the closest. The others are left out, because they have no effect on the cross sections, which are calculated with MF2. Messages give both numbers, and the bound levels among those left out (their uncertainty near thermal is not used); the listing gives every resonance. Cases: U-236, Pu-238, Am-243 and Sm-151 of JEFF-4.0 and Np-237 of JENDL-5 (rounded or older energies; 44 of the 356 resonances of Am-243, and one of Np-237, have none near) and Ce-140 of JEFF-4.0 (a resonance given twice, with two spins). NJOY2016 takes them as isolated resonances with the parameters of MF32 for LCOMP=0, and stops for LCOMP=1 and 2.
+- **Cross sections.** The sensitivities are derivatives of the cross section with all the resonances of the same l, J and channel spin, so the interference between levels is included for every LCOMP (it was not for LCOMP=0).
+- **Energy grid.** The derivative of a narrow resonance with respect to its energy or widths changes sign inside the resonance. The common grid of every (l, J) group has steps of 1/6 of the width at the centre of each resonance, growing with the distance; the resonance that is perturbed has steps of 1/50 of its width within 20 widths. With LRF=1 and 2 the level shift of a bound level (E~r~ < 0, l > 0) can produce a narrow peak at a positive energy, where E~r~′(E) = E; the grid has energies there too (seven files with MF32: Ar-36, Ar-39, Xe-135m and O-17 of JEFF-4.0; Pm-144, Pm-146 and Tb-158 of ENDF/B-VIII.1). With LRF=3 two levels of the same l and J closer than their widths give one broad and one narrow pole of the collision matrix, and the capture has a peak with the width of the narrow one (Kr-86 of JEFF-4.0: neutron widths of 1260 and 2140 eV at 567.3 and 567.5 keV, narrow pole of 11 eV); the grid has energies at the narrow poles. The energies are symmetric around the perturbed resonance, because the derivative with respect to E~r~ is the difference of two nearly equal lobes: its integral is about Γ/E~r~ of one of them. The group averages are the exact integrals of these linear tables.
+- **Scattering radius.** The contribution is the derivative (a central difference of at most 1 % of the radius) times the uncertainty. With NAPS=0 the uncertainty of AP does not change the penetrability radius. 79 files of JEFF-4.0 give DAP equal to AP, probably AP written in the place of DAP (in the other files DAP is 10 % of AP or less, with few exceptions). The value of the file is used, as the format says: their elastic uncertainties are of about 200 % at low energy (P-33: 233 %; before, 676 %, calculated with twice the radius). A message says it, and *dap* of card 7 replaces the value of the file (P-33 with *dap*=0.05: 11.7 %).
+- **Correlation records outside the matrix.** Records of LCOMP=2 with an index larger than the number of parameters (14 files of JEFF-4.0) are not used, with a message.
+- **Groups.** User groups that end inside the resonance range are allowed.
+
+The method was compared with an independent calculation of the same expression (derivatives of the MF2 cross sections on their own grids, programmed apart) in the files with resolved MF32 of ENDF/B-VIII.1, JEFF-4.0 and JENDL-5: 635 files, all the pairs of MT1, MT2, MT18 and MT102. The largest difference, relative to the product of the standard deviations, is below 0.1 % in 619 files and below 2 % in all of them. Relative standard deviations before and after:
+
+| Material, reaction, energy | Before | This version |
+|:--|:--|:--|
+| Pb-208 (ENDF/B-VIII.1), MT2, thermal | 2.25 % | 0.175 % |
+| V-49 (ENDF/B-VIII.1), MT2, thermal | 116 % | 82.3 % |
+| P-33 (JEFF-4.0, DAP = AP), MT2, thermal | 676 % | 233 % |
+| Ne-22 (JEFF-4.0), MT102, 15–25 keV | 18.7 % | 4.32 % |
+| Pu-240 (JENDL-5), MT18, below 0.1 eV | 23.6 % | 21.2 % |
+| Pt-192 (JEFF-4.0, 1825 resonances) | stop | processed (6 min) |
+
+### Nonelastic cross section and charged-particle channels
+
+- **MT3.** MF32 is added to the covariances of MT3 (nonelastic) as the sum of fission and radiative capture, in both resonance ranges. Before, only MT1, MT2, MT18 and MT102 received it, and the uncertainty of MT3 was that of MF33 alone, which is zero in the resonance range of most evaluations (Pt-194 of JEFF-4.0).
+- **LRF=7 with charged particles.** When MF33 gives the covariances of the total channel (MT103–MT107) and not of the levels, the contribution of the level channel of MF2 is added to the total channel.
+
+### Energies outside the derivation formulas
+
+**Pairs of reactions.** The covariances of two reactions of the same material are used once. ENDF-102 (Section 33.3.1) says that only the subsections with MT1 ≥ MT need to be given. The other order is not forbidden, but MT1 ≥ MT is the recommended practice, and most processing codes assume it. A pair given only with MT1 < MT is used, transposed; a pair already read, in either order, is not used again. A message gives the number of both. Np-237 of ENDF/B-VIII.1 and JEFF-4.0 gives 22 pairs with MT1 < MT: the correlations of MT1 with the partials were zero (total–capture 0.91 now). Be-9 of JEFF-4.0 gives 130 pairs in both orders, and they were added twice (correlations two times too large; elastic scattering at 1.35–20 MeV 1.26 % instead of 1.15 %).
+
+A reaction may be derived in MF33 from others by formulas (NC sub-subsections, LTY=0) valid in an energy range. The covariances of all the reactions above the highest range were lost: the relative standard deviation of the fission cross section of Pu-240 (JENDL-5) above 20 MeV was 0.02 %, and is now 3.1 %, the value of MF33. The same was found in the fission of U-235, U-238, Pu-239 and Pu-241 of JENDL-5 and in U-233 of JEFF-4.0.
+
+ENDF-102 (Section 33.2) asks for formulas whose components have their own covariance data. In five files a component is itself derived in the same energy range, and it entered with zero covariance (the same in NJOY2016.80). The formula is now expanded until all its components have their own data, because a formula means that the evaluator wants the covariances *as if this expression were valid*. Only the coefficients that combine the covariances change; the cross sections are those of the PENDF or GENDF tape. A message gives the reaction, the component and the energies; two formulas that need each other are an error. Elastic scattering of Pb-204 (ENDF/B-VIII.1) at 6.5–8 MeV: 8.1 % before, 10.0 % now. In O-16 of ENDF/B-VIII.1 the formula of MT1 (MT2 + MT800 up to 150 MeV) is not the sum of the open reactions: the covariances of MT4 and MT5 that depend on it are not reliable (evaluation issue).
+
+**Reactions of MF33 without MF3.** Cl-35, Cl-37 and Cr-50 of JEFF-4.0 give covariances for reactions that have no cross section in MF3 (12, 13 and 1 reactions). With a PENDF tape ERRORR stopped (the same in NJOY2016.80). Now they are treated as with a GENDF tape: zero cross section, zero covariances and a message for each reaction; the rest of the file is processed. The reaction is not removed, because a formula may use it (MT22 in the MT4 of Cr-50).
+
+**Components of the formulas without covariances.** If a component of a formula (LTY=0) has a cross section but no covariances in the file, or if its MT is not an integer, ERRORR stops: taking the component as zero would give wrong uncertainties of the derived reaction. All these components are now listed (before, only the first one), and an MT such as 1.02 is no longer rounded to MT1 without a message. The only case in ENDF/B-VIII.1, JEFF-4.0 and JENDL-5 is Fe-57 of JEFF-4.0: MT3, 22, 28 and 107 are not in its MF33 and MT102 is written 1.02. The reactions without formulas can still be processed with `iread`=1 (MT16, 51, 91, 102 and 103 of Fe-57).
+
+**Other corrections of the same review** (the first four are also in NJOY2016.80):
+
+- Weight function `iwt`=9 and 10: up to 20 MeV as in GROUPR; it ended at 17 MeV, and with a PENDF tape the groups above had zero cross sections and covariances (Fe-56, 17.33–19.64 MeV, elastic scattering 0 instead of 0.98 b).
+- More than 2501 groups with MF32: the run ended in a crash.
+- GENDF tape with the sections in any order: the sections that came after a file with a higher number were lost (`6 2/` before `3/`: all the cross sections zero; `3 251` after `6 2/`: stop).
+- GENDF tape finer than the user groups: flux of the whole user group in the group that contains a threshold (Al-27 inelastic scattering: 1.43 times the right value in one group) and μ̄ of MT251 weighted with σ·φ (1.3 % in O-16).
+- Listing of the contribution of MF32: the pairs elastic–fission, elastic–capture and fission–capture were wrong or missing (the output tape was right).
+- MF33 subsections in any order of MT1. A reaction given twice in a formula: the coefficients are added.
+
+**Reactions chosen by the user (`iread`=1).** As in NJOY2016.80, the formulas of the file (NC sub-subsections with LTY=0) are not used: the user must ask for all the reactions of the formula and give the energy ranges and coefficients (cards 8–9), in increasing order of MT. A reaction that the file derives with a formula, asked without it, has zero covariances in that range: 280 of the 919 files with MF33 of ENDF/B-VIII.1, JEFF-4.0 and JENDL-5 have one (mostly MT4, MT1 and MT2). ERRORR now gives a message with these reactions and lists their formulas; with `iread`=0 the formulas are used.
+
+**Data that are not coded.** ERRORR now stops with a message, instead of giving wrong numbers, for: formulas with LTY=1, 2 or 3 and weights of the standard different from 1; MF34 with LB=0 or 8 in the centre-of-mass system; MF34 with missing (*l*, *l*~1~) blocks when `il0`≥1; more than one LRF=7 range or isotope in MF32; an unresolved range of MF2 before the range of MF32 of another isotope; user coefficients (card 9) with a non-zero coefficient of the derived reaction itself. No file of ENDF/B-VIII.1, JEFF-4.0 or JENDL-5 has them.
+
+### Unresolved range: MF33, and MF32 only where MF33 is zero
+
+ENDF-102 (2023), Section 32.3 ("Obtaining Cross Section Covariances From File 32 and File 33", p. 271), treats the two resonance ranges in a different way:
+
+- **Resolved range** (item 3c): the covariances derived from MF32 are summed with those of MF33. ERRORR always does it.
+- **Unresolved range** (item 4): MF33 represents the covariances of the average cross sections at infinite dilution (4a); the parameter covariances of MF32 are combined with it to obtain the covariances of self-shielded cross sections (4b). Section 32.1 (p. 251) asks for the unresolved range to be given entirely by MF33, unless self-shielding is of practical significance.
+
+This agrees with the meaning of the flag LSSF of MF2 (Section 2.3.1, p. 78). With LSSF=1 MF3 is the whole dilute cross section and MF2 serves only for the self-shielding factors, so the dilute cross section does not depend on the unresolved parameters.
+
+The rule of ERRORR, energy by energy and reaction by reaction (MT2, MT18, MT102), is:
+
+| MF33 in the unresolved range | Covariance of the group cross sections |
+|:------|:-----|
+| gives a variance | MF33 alone |
+| zero, or no section | MF32, the only information of the evaluation |
+
+MT1 is the sum of its parts, except where MF33 gives MT1 itself. A reaction that MF33 derives by a formula (NC sub-subsections, LTY=0) follows the same formula with the parts of MF32. Sub-subsections with LB=8 or LB=9 (short-range components) do not count as a variance. A message and a table in the listing give the reactions and the fraction of the range where MF32 is used.
+
+The relative covariances of MF32 are those of the average parameters of MF2 (Section 32.2.4), which may depend on energy. The sensitivities are therefore calculated with the parameters of MF2, by central differences,
+
+$$\frac{\partial\sigma_x}{\partial\ln p}=\begin{cases}\dfrac{\partial\sigma_x^{\mathrm{MF2}}}{\partial\ln p} & \text{LSSF}=0\\ \sigma_x^{\mathrm{MF3}}\,\dfrac{\partial\ln\sigma_x^{\mathrm{MF2}}}{\partial\ln p} & \text{LSSF}=1\end{cases} \qquad (9.5)$$
+
+with the same average cross sections, interpolation laws and competitive widths as RECONR, PURR and UNRESR. The sequences of MF32 are found in MF2 by l and J; an l-block with a J that is not in MF2 is taken in the order of MF2, with a message.
+
+**Difference with NJOY2016.80.** NJOY2016.80 and the earlier versions of this code do not read LSSF, always add MF32 to MF33 in the unresolved range, and take the parameters written in MF32. In ENDF/B-VIII.1 and JEFF-4.0:
+
+| Case | MF32 always added, parameters of MF32 | This version |
+|:------|:-----|:-----|
+| Eu-153 (JEFF-4.0), MT2, 197–935 eV | 37 000 % | 26 % (MF33) |
+| Eu-153 (JEFF-4.0), MT102, 197–935 eV | 15.7 % | 10.5 % (MF33) |
+| Th-232, MT102, 4–8.9 keV (only in MF32) | 1.51 % | 1.54 % (MF32) |
+| Rh-103 (ENDF/B-VIII.1), MT102, 8–12 keV (only in MF32) | none in NJOY2016.80 (SAMMY method) | 4.3 % (MF32) |
+
+**Open point.** The manual does not say literally that MF32 is not added at infinite dilution, nor what to do where MF33 is zero. NJOY has always added it, and the evaluators have made their own interpretation, probably some of them counting on that sum. The files show two ways:
+
+- *MF32 is the evaluation and MF33 is zero* in the resonance ranges: U-238 and Pu-239 of JENDL-3.3 (MF33 of MT18 and MT102 is zero up to the end of the unresolved range and starts there; MT2 is given by a formula), Rh-103 of ENDF/B-VIII.1, and the capture of Th-232.
+- *MF33 is complete and MF32 has generic values*: 475 of the 480 files of ENDF/B-VIII.1 and JEFF-4.0 with an unresolved range in MF32 give the same numbers there (1 % for D, 10 % for Γ~n~^0^, no correlations). MF33 keeps the same relative covariance just above the unresolved range, where MF32 does not act, in 450 of 462 files (MT2).
+
+In the first case the rule gives the sum. In the second it gives MF33: an evaluator who counted on the sum would have reduced MF33 in the unresolved range, and it is not reduced; always adding MF32 would count a generic uncertainty on top of a complete one.
+
+**MF32 shorter than MF2.** MF32 may end below MF2 (ENDF-102 32.3, item 1b), and outside its ranges the covariance is that of MF33 alone (item 1). Where MF33 is zero there, the reactions have no uncertainty: ERRORR changes nothing and gives a message with the reactions and the energies, because the zero is of the evaluation. In the present libraries: Ne-20, Mg-25 and S-33 (part of the resolved range) and Na-24, P-32, Zr-95 and Tc-98 (MF32 ends at 0.01 eV) of JEFF-4.0; the unresolved range of Dy-156, Dy-158, Dy-160 to Dy-164 and Ce-142, and part of that of Pt-190 to Pt-198, of ENDF/B-VIII.1.
+
+**MF32 without MF33.** For the files that give MF32 but no MF33, the auxiliary option `nendf`=999 copies the ENDF tape and adds MF33 sections with zero covariances:
+
+```
+errorr
+ 999 /
+ 20 21 /           input and output ENDF tapes (ASCII)
+ 2 /               one MT per card (at most 5), ending with 0
+ 102 /
+ 0 /
+```
+
+The new tape is the ENDF tape of a normal ERRORR run, where the covariances come from MF32 alone.
+
 ### Other changes
 
 - **MT1 derived when missing.** When MF33 has no MT1 but has MT2, and its partials give at least 99 % of σ~1~ at 0.0253 eV, MT1 is added as the sum of the partials. A message gives, per group, the fraction of σ~1~ covered by reactions with covariances.
 - **Total and partials.** The MF32 contribution is added to the covariances of MT1 with MT2, MT18 and MT102, which were zero in the resolved range.
 - **Scattering radius.** NLS is taken from MF2; AP and the APL are changed together by their uncertainties (fully correlated, as in NJOY2016; ENDF-6 gives no correlation between DAP and the DAPi).
-- **Resonance energy.** The finite-difference step is min(10^−4^ E~r~, 0.01 Γ), and the grid is refined to Γ/50 within 20 Γ of E~r~. The previous step was larger than the width of narrow resonances, and the E~r~ sensitivities could be wrong by orders of magnitude.
+- **Resonance energy.** The finite-difference step is min(10^−4^ E~r~, 0.01 Γ). The step of NJOY2016.80 was larger than the width of narrow resonances, and the E~r~ sensitivities could be wrong by orders of magnitude.
+- **Groups above the evaluation.** User groups above the highest energy of the evaluation have zero cross sections and covariances (they gave NaN on the output tape).
+- **Gas production.** MF33 sections of MT203–MT206 are processed as those of MT207 (Li-7 of ENDF/B-VIII.1).
 
 ## 9.5 MF34: Legendre moments in the laboratory system
 
@@ -105,15 +223,15 @@ The method was checked against brute-force derivatives (a resonance parameter ch
 
 MT251 is the laboratory μ̄ of the elastic scattering, as in GROUPR. It is now obtained by any path (with or without a GENDF tape) and for any frame of MF4 and MF34. When MF34 is given in the centre-of-mass system, the laboratory moments are linear combinations of the centre-of-mass ones:
 
-$$a_l^{\mathrm{lab}}(E)=\sum_{m} U_{lm}(E)\,a_m^{\mathrm{cm}}(E),\qquad U_{lm}=\frac{2m+1}{2}\int_{-1}^{1}P_l\big(\mu_L(\mu_c)\big)\,P_m(\mu_c)\,d\mu_c, \qquad (9.5)$$
+$$a_l^{\mathrm{lab}}(E)=\sum_{m} U_{lm}(E)\,a_m^{\mathrm{cm}}(E),\qquad U_{lm}=\frac{2m+1}{2}\int_{-1}^{1}P_l\big(\mu_L(\mu_c)\big)\,P_m(\mu_c)\,d\mu_c, \qquad (9.6)$$
 
-with the exact two-body relation μ~L~(μ~c~) (for MT51 with the kinematics of the level). The covariance is transformed with all the MF34 orders and their cross terms:
+with the exact two-body relation μ~L~(μ~c~) (for MT51 with the kinematics of the level). The centre-of-mass moments are interpolated between the energies of MF4 and converted at each energy of the integration. For an inelastic level the conversion changes from μ̄~lab~ = 1 at the threshold to a few hundredths within less than one percent in energy: interpolating the laboratory moments between the energies of MF4, as in the first version of this option, gave μ̄ = 0.60 instead of 0.026 for the first level of W-184 between 111 and 117 keV. The covariance is transformed with all the MF34 orders and their cross terms:
 
-$$\mathbf{C}^{\mathrm{lab}}=\mathbf{U}\,\mathbf{C}^{\mathrm{cm}}\,\mathbf{U}^{T}. \qquad (9.6)$$
+$$\mathbf{C}^{\mathrm{lab}}=\mathbf{U}\,\mathbf{C}^{\mathrm{cm}}\,\mathbf{U}^{T}. \qquad (9.7)$$
 
 The group moments are weighted with σ·φ, as GROUPR does for MT251:
 
-$$a_l(G)=\frac{\int_G \sigma(E)\,a_l^{\mathrm{lab}}(E)\,\phi(E)\,dE}{\int_G \sigma(E)\,\phi(E)\,dE}. \qquad (9.7)$$
+$$a_l(G)=\frac{\int_G \sigma(E)\,a_l^{\mathrm{lab}}(E)\,\phi(E)\,dE}{\int_G \sigma(E)\,\phi(E)\,dE}. \qquad (9.8)$$
 
 NJOY2016.80 chose the frame by the path: with a GENDF tape a centre-of-mass covariance was applied to the laboratory μ̄ (overestimated by μ̄~lab~/(U~11~a~1~), a factor up to 52 for JEFF-3.3 Fe-56), and without it the moments were weighted with φ only. Negative μ̄ values were set to zero. The PENDF tape should be given: with the GENDF alone σ is taken as constant inside each user group.
 
@@ -123,7 +241,7 @@ With `legord` > 1 the output tape has, besides MT251, the moments a~l~, l = 1…
 
 ENDF-102 [2] gives the magnitude–shape covariances of MF34 with a~0~, although a~0~ = 1; the (0,0) blocks are null because the cross-section covariances are in MF33. ERRORR interprets the perturbation of a~0~ as the relative change of the cross section, δa~0~ = δσ/σ, the same in both frames. With `il0`=1 the blocks
 
-$$\mathrm{cov}\big(a_0,a_l^{\mathrm{lab}}\big)=\sum_{k\ge1}U_{lk}\,\mathrm{cov}\big(a_0,a_k^{\mathrm{cm}}\big) \qquad (9.8)$$
+$$\mathrm{cov}\big(a_0,a_l^{\mathrm{lab}}\big)=\sum_{k\ge1}U_{lk}\,\mathrm{cov}\big(a_0,a_k^{\mathrm{cm}}\big) \qquad (9.9)$$
 
 are written in MT291 before the (l,l′) blocks.
 
@@ -133,23 +251,23 @@ are written in MT291 before the (l,l′) blocks.
 
 The Legendre components of the differential cross section,
 
-$$s_l(E)=\sigma(E)\,a_l(E),\qquad \frac{d\sigma}{d\Omega}=\frac{\sigma}{2\pi}\sum_l\frac{2l+1}{2}\,a_l\,P_l(\mu), \qquad (9.9)$$
+$$s_l(E)=\sigma(E)\,a_l(E),\qquad \frac{d\sigma}{d\Omega}=\frac{\sigma}{2\pi}\sum_l\frac{2l+1}{2}\,a_l\,P_l(\mu), \qquad (9.10)$$
 
 are what a transport calculation uses (s~0~ = σ, s~1~ = σμ̄). Their uncertainty combines three sources: the cross section (MF33 and MF32), the angular distribution (MF34 (l,l′) blocks), and the correlation between them (MF34 (0,l) blocks). To first order, with x = δσ/σ,
 
-$$\delta s_l=\sigma\,\big(a_l\,x+\delta a_l\big), \qquad (9.10)$$
+$$\delta s_l=\sigma\,\big(a_l\,x+\delta a_l\big), \qquad (9.11)$$
 
-$$\mathrm{cov}\big(s_l(u),s_{l'}(v)\big)=\sigma_u\sigma_v\Big[a_l a_{l'}\,C(x,x)+a_l\,C(x,\delta a_{l'})+a_{l'}\,C(\delta a_l,x)+C(\delta a_l,\delta a_{l'})\Big]. \qquad (9.11)$$
+$$\mathrm{cov}\big(s_l(u),s_{l'}(v)\big)=\sigma_u\sigma_v\Big[a_l a_{l'}\,C(x,x)+a_l\,C(x,\delta a_{l'})+a_{l'}\,C(\delta a_l,x)+C(\delta a_l,\delta a_{l'})\Big]. \qquad (9.12)$$
 
-C(x,x) comes from MF33 (and MF32), C(x,δa~l~) from the (0,l) blocks (Eq. 9.8) and C(δa~l~,δa~l′~) from the (l,l′) blocks (Eq. 9.6).
+C(x,x) comes from MF33 (and MF32), C(x,δa~l~) from the (0,l) blocks (Eq. 9.9) and C(δa~l~,δa~l′~) from the (l,l′) blocks (Eq. 9.7).
 
 ### Combination on the union grid
 
-The terms of Eq. (9.11) vary inside a user group where σ and a~l~ vary. They are therefore combined on the union grid u (all the energies of MF33, MF34 and the user groups) and only then collapsed to the user groups G:
+The terms of Eq. (9.12) vary inside a user group where σ and a~l~ vary. They are therefore combined on the union grid u (all the energies of MF33, MF34 and the user groups) and only then collapsed to the user groups G:
 
-$$S_l(G)=\frac{\sum_{u\in G}w_u\,a_l(u)}{\phi_G},\qquad \mathrm{cov}\big(S_l(G),S_{l'}(G')\big)=\frac{\sum_{u\in G}\sum_{v\in G'}w_u\,w_v\,[\,\cdots]_{uv}}{\phi_G\,\phi_{G'}}, \qquad (9.12)$$
+$$S_l(G)=\frac{\sum_{u\in G}w_u\,a_l(u)}{\phi_G},\qquad \mathrm{cov}\big(S_l(G),S_{l'}(G')\big)=\frac{\sum_{u\in G}\sum_{v\in G'}w_u\,w_v\,[\,\cdots]_{uv}}{\phi_G\,\phi_{G'}}, \qquad (9.13)$$
 
-where w~u~ = ∫~u~ σφ dE, φ~G~ = ∫~G~ φ dE, and [⋯]~uv~ is the bracket of Eq. (9.11). The combination in the user groups instead would differ by up to 0.29 of sd·sd′ in wide groups where a~l~ varies (tests with ENDF/B-VIII.0 U-235 and U-238, ENDF/B-VIII.1 Mn-55).
+where w~u~ = ∫~u~ σφ dE, φ~G~ = ∫~G~ φ dE, and [⋯]~uv~ is the bracket of Eq. (9.12). The combination in the user groups instead would differ by up to 0.29 of sd·sd′ in wide groups where a~l~ varies (tests with ENDF/B-VIII.0 U-235 and U-238, ENDF/B-VIII.1 Mn-55).
 
 ### Two chained runs
 
@@ -160,7 +278,7 @@ The MF33 machinery of ERRORR (derived reactions, lumped reactions, MF32) is used
 
 ### Output and listing
 
-The output tape has MF3/MT295 (`mt34`=2) or MT296 (`mt34`=51) with S~l~(G), l = 0…`legord`, in barns, and MF34/MT295 (296) with all the blocks (l,l′), 0 ≤ l ≤ l′ (Appendix A). MT291 (292) then also includes l=0: a~0~ = 1 in MF3 and, in MF34, the (0,0) block, which is the relative covariance of σ. The listing gives, per group, the relative standard deviation of S~0~ and S~1~ and the fractions of the variance of S~1~ that come from the cross section, the cross terms and the shape terms of Eq. (9.11).
+The output tape has MF3/MT295 (`mt34`=2) or MT296 (`mt34`=51) with S~l~(G), l = 0…`legord`, in barns, and MF34/MT295 (296) with all the blocks (l,l′), 0 ≤ l ≤ l′ (Appendix A). MT291 (292) then also includes l=0: a~0~ = 1 in MF3 and, in MF34, the (0,0) block, which is the relative covariance of σ. The listing gives, per group, the relative standard deviation of S~0~ and S~1~ and the fractions of the variance of S~1~ that come from the cross section, the cross terms and the shape terms of Eq. (9.12).
 
 In ENDF/B-VIII.0 U-235 (MT2, LANL 30 groups) the cross terms give 27–84 % of the variance of S~1~, and in U-238 up to 51 % (Appendix B). In ENDF/B-VIII.1 the (0,l) blocks of U-235 and U-238 are numerically zero (≤ 3.5×10^−18^); `il0`=2 then adds only the MF33 term to the `il0`=0 result. No other evaluation in ENDF/B-VIII.1, JEFF-4.0, JENDL-5, FENDL-3.2 or TENDL-2025 has L=0 blocks.
 
@@ -170,7 +288,7 @@ In ENDF/B-VIII.0 U-235 (MT2, LANL 30 groups) the cross terms give 27–84 % of t
 
 The χ of the GENDF tape (MF6/MT18 matrix of GROUPR) is a probability per group, not a cross section. Each GENDF group is now shared among the union groups it overlaps in proportion to the overlap width, the χ of a user group is the sum of its union groups, and the MF35 covariance, a covariance of the spectrum density, is collapsed with the union-group widths:
 
-$$\chi_G=\sum_{u\in G}\chi_u,\qquad \mathrm{cov}(\chi_G,\chi_{G'})=\sum_{u\in G}\sum_{v\in G'}C_{uv}\,\Delta E_u\,\Delta E_v. \qquad (9.15)$$
+$$\chi_G=\sum_{u\in G}\chi_u,\qquad \mathrm{cov}(\chi_G,\chi_{G'})=\sum_{u\in G}\sum_{v\in G'}C_{uv}\,\Delta E_u\,\Delta E_v. \qquad (9.16)$$
 
 NJOY2016.80 gave each union group the χ of the whole GENDF group and averaged them with the flux; it was right only when the user groups are the GENDF groups (the usual case, where the results are unchanged). With the MF35 energies as output groups (`ign`=−1) and a LANL 30-group GENDF tape, χ summed 20.6 for ENDF/B-VIII.0 U-235 and the standard deviations were 10 times too low; with a GENDF tape finer than the output groups only the first GENDF group of each union group was counted (χ summed 0.16).
 
@@ -180,7 +298,7 @@ NJOY2016.80 gave each union group the χ of the whole GENDF group and averaged t
 
 For every `mfcov`, before each matrix is written, ERRORR checks the diagonal block of each reaction: negative variances, correlations |r| > 1, and the eigenvalues λ of the correlation matrix R of the groups with a positive variance. The block is invalid (not positive semi-definite) if
 
-$$\lambda_{\min}<-\varepsilon\,\lambda_{\max},\qquad \varepsilon=10^{-3}. \qquad (9.13)$$
+$$\lambda_{\min}<-\varepsilon\,\lambda_{\max},\qquad \varepsilon=10^{-3}. \qquad (9.14)$$
 
 The results are printed, and a message "invalid covariance matrix (evaluation issue), values not changed" is given. A group collapse cannot make a valid matrix invalid, so an invalid group matrix means an invalid evaluated matrix.
 
@@ -190,19 +308,19 @@ When the output tape is complete (`mfcov`=31, 33, 40), ERRORR checks the blocks 
 
 ### Regularization (`ireg`=1 and 2)
 
-With `ireg`=1 or 2 the joint correlation matrix R is built from the output tape: for `mfcov`=31, 33 and 40 the independent reactions, all their user groups with a positive variance, cross-reaction blocks included (at most 15000 rows); for `mfcov`=34 the Legendre orders l ≥ 1 of the reaction (the (0,l) blocks of `il0` are not changed). Negative variances are taken in absolute value and the correlations |r| > 1 are set to ±1. If R is invalid, Eq. (9.13), it is replaced by R′:
+With `ireg`=1 or 2 the joint correlation matrix R is built from the output tape: for `mfcov`=31, 33 and 40 the independent reactions, all their user groups with a positive variance, cross-reaction blocks included (at most 15000 rows); for `mfcov`=34 the Legendre orders l ≥ 1 of the reaction (the (0,l) blocks of `il0` are not changed). Negative variances are taken in absolute value and the correlations |r| > 1 are set to ±1. If the lowest eigenvalue of R is below −10^−5^, it is replaced by R′ (the round-off of the seven digits of the tapes gives −10^−6^ or less in absolute value). Before, only the matrices invalid by Eq. (9.14) were replaced, and those with small negative eigenvalues stayed as they were, not positive definite, although `ireg` was requested: 14 of 93 joint MF33 matrices and about 80 % of the MF34 matrices of one order in samples of ENDF/B-VIII.1, JEFF-4.0 and JENDL-5.
 
 - `ireg`=1, eigenvalue shift:
 
-$$\mathbf{R}'=\frac{\mathbf{R}+\delta\,\mathbf{I}}{1+\delta},\qquad \delta=-\lambda_{\min}+\varepsilon\,\lambda_{\max}. \qquad (9.14)$$
+$$\mathbf{R}'=\frac{\mathbf{R}+\delta\,\mathbf{I}}{1+\delta},\qquad \delta=x+\min\left(x,\ \varepsilon\,\lambda_{\max}\right),\quad x=-\lambda_{\min}. \qquad (9.15)$$
 
-  Every correlation, of each reaction with itself and between reactions, is divided by 1+δ. It is fast (one eigenvalue calculation) and δ measures how far the evaluated matrix is from a valid one; a message warns when δ > 1, that is, when more than half of every correlation is removed.
+  The shift grows with the defect x without a step; for an invalid matrix it is x + ελ~max~, as before. Every correlation, of each reaction with itself and between reactions, is divided by 1+δ (for instance 1.046 in Ca-41 and 1.0015 in Ni-64 of JEFF-4.0, 1.0005 in Th-227 of JENDL-5, with x = 0.023, 0.0007 and 0.0002). It is fast (one eigenvalue calculation) and δ measures how far the evaluated matrix is from a valid one; a message warns when δ > 1, that is, when more than half of every correlation is removed.
 
 - `ireg`=2, nearest correlation matrix (N. J. Higham, IMA J. Numer. Anal. 22 (2002) 329):
 
-$$\mathbf{R}'=\arg\min\big\|\mathbf{X}-\mathbf{R}\big\|_F,\qquad X_{ii}=1,\quad \lambda_{\min}(\mathbf{X})\ge\eta,\quad X_{ij}=0\ \text{where}\ R_{ij}=0. \qquad (9.16)$$
+$$\mathbf{R}'=\arg\min\big\|\mathbf{X}-\mathbf{R}\big\|_F,\qquad X_{ii}=1,\quad \lambda_{\min}(\mathbf{X})\ge\eta,\quad X_{ij}=0\ \text{where}\ R_{ij}=0. \qquad (9.17)$$
 
-  The correlations change mostly where R is invalid, and the correlations that are zero in the evaluation stay zero: no correlation is created where the evaluator gave none (they could not be written either, the output tape has no subsection for them). The floor is η = 10^−3^, that is 10^−3^ times the mean eigenvalue of a correlation matrix (the eigenvalues of R add up to its number of rows). It is computed by alternating projections with Anderson acceleration (N. J. Higham and N. Strabic, Numer. Algorithms 72 (2016) 1021), each iteration an eigen-decomposition of R, until the relative change per iteration is below 10^−4^, at most 100 iterations and 5000 rows (larger: `ireg`=1, message). If eigenvalues below η remain in the last iterate, it is shifted as in Eq. (9.14) (zeros kept); when the iterations did not converge, a message says that the matrix is to be used with caution. The listing gives the iterations, the distance ‖R′−R‖~F~, the largest change of a correlation and the final shift; for 500 rows or more the terminal shows the time of the first iteration and the progress every 25 iterations. Typical times: ENDF/B-VIII.0 U-235 and U-238 in the VITAMIN-J 211 groups of FENDL-3.2 (1296 and 1228 rows), 63 and 34 iterations, about 3 and 1.5 minutes for the regularization; U-235 on the evaluator grid (`ign`=−1, 3117 rows, lowest eigenvalue −295), 60 iterations and about one hour, keeping a median 79 % of the evaluated correlations, against 0.3 % with `ireg`=1.
+  The correlations change mostly where R is invalid, and the correlations that are zero in the evaluation stay zero: no correlation is created where the evaluator gave none (they could not be written either, the output tape has no subsection for them). The floor is η = 10^−3^, that is 10^−3^ times the mean eigenvalue of a correlation matrix (the eigenvalues of R add up to its number of rows). It is computed by alternating projections with Anderson acceleration (N. J. Higham and N. Strabic, Numer. Algorithms 72 (2016) 1021), each iteration an eigen-decomposition of R, until the relative change per iteration is below 10^−4^, at most 100 iterations and 5000 rows (larger: `ireg`=1, message). If eigenvalues below η remain in the last iterate, it is shifted as in Eq. (9.15) (zeros kept); when the iterations did not converge, a message says that the matrix is to be used with caution. The listing gives the iterations, the distance ‖R′−R‖~F~, the largest change of a correlation and the final shift; for 500 rows or more the terminal shows the time of the first iteration and the progress every 25 iterations. Typical times: ENDF/B-VIII.0 U-235 and U-238 in the VITAMIN-J 211 groups of FENDL-3.2 (1296 and 1228 rows), 63 and 34 iterations, about 3 and 1.5 minutes for the regularization; U-235 on the evaluator grid (`ign`=−1, 3117 rows, lowest eigenvalue −295), 60 iterations and about one hour, keeping a median 79 % of the evaluated correlations, against 0.3 % with `ireg`=1.
 
 In both cases the variances and the group averages do not change, and the output tape is rewritten. The result is a valid matrix for the user, not a corrected evaluation; the messages say so. Derived reactions, sums of other reactions (NC sub-subsections with LTY = 0, for example MT4 = MT51 + MT851, or MT1 when ERRORR adds it), are not in R: their covariance is a linear combination of those of their parts and adds no information (the full matrix has the same negative eigenvalues), while with them in R the same defect would be counted several times. Their blocks are rebuilt from the regularized independent ones, C~D~ = T C′~I~ T^T^ and C~DI~ = T C′~I~, so they remain exactly the sums of their parts. In the joint check the values |r| > 1 of their blocks are listed as inherited, and the message counts the pairs of independent reactions. Non-zero NI data given for a derived reaction in the energy range of its NC formula are not used there; ERRORR gives a message (evaluation issue). Above 15000 rows (about 1.8 GB for the matrix) the matrix is not regularized and a message is given. `ireg` is not applied for `mfcov`=35 (the zero-sum rule) nor to the intermediate tape of `mfcov`=33 with `il0`=2 (regularized in the `mfcov`=34 run).
 
@@ -216,7 +334,7 @@ Before vers(10Dec26), `ireg`=1 regularized each reaction alone (its block with i
 
 ## 9.9 Examples
 
-### Example 8.1: MF33 with Doppler-broadened MF32 sensitivities
+### Example 9.1: MF33 with Doppler-broadened MF32 sensitivities
 
 ```
 errorr
@@ -226,23 +344,23 @@ errorr
  0 33 1 1 /
 ```
 
-### Example 8.2: laboratory Legendre moments of the elastic scattering
+### Example 9.2: laboratory Legendre moments of the elastic scattering
 
 ```
 errorr
  -21 -22 0 26 0 0 /
- 2631 17 6 1 0 /              Fe-56, absolute covariances (irelco=0 advised)
+ 2631 17 6 1 0 /              Fe-56 (JENDL-5), absolute covariances (irelco=0 advised)
  0 0. /
  0 34 1 3 1 /                 legord=3: MT251 and MT291 (a1, a2, a3)
 ```
 
-### Example 8.3: first inelastic level
+### Example 9.3: first inelastic level
 
 ```
  0 34 1 1 1 0. 0. 0 51 /      mt34=51: MT254 (laboratory mu-bar of MT51)
 ```
 
-### Example 8.4: covariance of σ·a~l~ (`il0`=2)
+### Example 9.4: covariance of σ·a~l~ (`il0`=2)
 
 ENDF/B-VIII.0 U-235, LANL 30 groups, elastic, orders 0–2:
 
@@ -274,7 +392,7 @@ Tape 27 has MT251, MT291 (l = 0–2) and MT295 (S~0~ = σ~el~, S~1~, S~2~). Run 
 
 ![Figure 9.2. As Figure 9.1 for S~1~ = σ~el~·a~1~ (MT295, `il0`=2): the relative standard deviation includes the MF33 and MF32 uncertainty of σ~el~ and the MF34 cross terms.](fig/errorr_u235_mt295_l1.png){width=15cm}
 
-### Example 8.5: joint check and regularization (`ireg`=1 and 2)
+### Example 9.5: joint check and regularization (`ireg`=1 and 2)
 
 ENDF/B-VIII.0 U-235 (no MF32), MF33 in the LANL 30 groups, with `ireg`=0, 1 and 2:
 

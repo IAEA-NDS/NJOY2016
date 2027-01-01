@@ -1,6 +1,8 @@
 module unresm
    ! module to provide unresr for NJOY2016
    use locale
+   use mathm, only: unfac
+   ! (shared by reconr, unresr, purr and errorr) (DLA, IAEA, 31 Dec 2026)
    implicit none
    private
    public unresr
@@ -45,7 +47,13 @@ module unresm
    real(kr),parameter::trov=0.3e0_kr
    ! size of the unresolved energy grid eunr (moved here from unresr
    ! for the check in ilist, DLA, IAEA, 10 Dec 2026)
-   integer,parameter::maxeunr=150
+   ! (150 before; largest need known 139, JEFF-4.0 Eu-152)
+   ! (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::maxeunr=300
+   ! scratch storage: a table of ne energies needs 12+6*ne words, not
+   ! checked before (1000 words, 164 energies: the memory was
+   ! overwritten, LANL too) (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::maxscr=5000
    ! method for the self-shielded cross sections (input iurm; DLA,
    ! IAEA, 10 Dec 2026): 0 etox (LANL), 1 Laplace (exponential
    ! moments with GOE level statistics, no ladder sampling)
@@ -253,7 +261,7 @@ contains
    ! (it was forced to 2; purr uses it) and with the end interval
    ! outside their grid (the previous values were kept); l up to 4
    ! (ENDF-6 manual, Appendix D); degrees of freedom above 4 and more
-   ! than 150 energies stop with an error.
+   ! than 300 energies stop with an error.
    ! Messages (values unchanged): sigma0 plus the effective background
    ! <= 0; 1-yj or 1-yk <= 0.001; (<Gamma>+Delta)/D > 0.3 for a
    ! sequence with at least 5% of the largest strength gj*<Gn>/D
@@ -298,8 +306,10 @@ contains
    integer,dimension(:),allocatable::nskip
    real(kr)::pfmx,efmx,s0all(40)
    logical::lw153
-   integer,parameter::maxscr=1000
-   integer,parameter::maxarry=10000
+   ! 10000 before; largest need known 9882 words, JEFF-4.0 Eu-152 with
+   ! l up to 2; l up to 5 needs about 3.5 times more
+   ! (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::maxarry=40000
 
    !--initialize
    nscr=10
@@ -1136,9 +1146,17 @@ contains
    ! loop over l states
    do l=1,nls
       call listio(nendf,0,0,scr,nb,nw)
+      loc=1+nw
+      do while (nb.ne.0)
+         if (loc+npage.gt.maxscr) call error('rdunf2',&
+           'table too long for scr','increase maxscr')
+         call moreio(nendf,0,0,scr(loc),nb,nw)
+         loc=loc+nw
+      enddo
       awri=c1h
       ll=l1h
       njs=n2h
+      call ckarr(inow+8+5*njs,jx)
       if (l.eq.1) then
          arry(inow)=awri
          arry(inow+1)=ay
@@ -1172,6 +1190,7 @@ contains
    lssf=l1h
    ne=n1h
    nls=n2h
+   call ckarr(inow+6+ne,jx)
    arry(inow+1)=ay
    arry(inow+2)=spi
    arry(inow+3)=lfw
@@ -1203,6 +1222,7 @@ contains
          inow=inow+6+ne
       endif
       njs=n1h
+      call ckarr(inow+2+njs*(6+ne),jx)
       arry(inow)=njs
       arry(inow+1)=l1h
       inow=inow+2
@@ -1233,6 +1253,7 @@ contains
    call contio(nendf,0,0,scr,nb,nw)
    lssf=l1h
    nls=n1h
+   call ckarr(inow+4,jx)
    arry(inow+1)=c2h
    arry(inow+2)=c1h
    arry(inow+3)=n1h
@@ -1250,10 +1271,13 @@ contains
          call listio(nendf,0,0,scr,nb,nw)
          loc=1+nw
          do while (nb.ne.0)
+            if (loc+npage.gt.maxscr) call error('rdunf2',&
+              'table too long for scr','increase maxscr')
             call moreio(nendf,0,0,scr(loc),nb,nw)
             loc=loc+nw
          enddo
          ne=n2h
+         call ckarr(inow+9+6*ne,jx)
          arry(inow)=c1h
          arry(inow+1)=l1h
          intunr=l1h
@@ -1354,6 +1378,25 @@ contains
    endif
    return
    end subroutine rdunf2
+
+   subroutine ckarr(last,jx)
+   !--------------------------------------------------------------------
+   ! Stop before the last word needed is beyond the storage of the
+   ! unresolved parameters (the check was made after writing), as
+   ! ckarry in purr (DLA, IAEA, 31 Dec 2026)
+   !--------------------------------------------------------------------
+   use util ! provides error
+   ! externals
+   integer::last,jx
+   ! internals
+   character(60)::strng
+
+   if (last.gt.jx) then
+      write(strng,'(''increase maxarry to more than'',i8)') last
+      call error('rdunf2','storage exceeded',strng)
+   endif
+   return
+   end subroutine ckarr
 
    subroutine ilist(e,elist,nlist)
    !--------------------------------------------------------------------
@@ -1708,7 +1751,7 @@ contains
    ll=nint(arry(inow+1))
 
    !--calculate penetrability and phase shifts
-   call uunfac(ll,rho,rhoc,one,vl,ps)
+   call unfac(ll,rho,rhoc,one,vl,ps)
    inow=inow+2
    do 250 j=1,njs
 
@@ -4638,52 +4681,6 @@ contains
    endif
    return
    end subroutine uchk
-
-   subroutine uunfac(l,rho,rhoc,amun,vl,ps)
-   !-------------------------------------------------------------------
-   ! Calculates the penetrability factor (vl) and phase shift (ps).
-   !-------------------------------------------------------------------
-   use util ! provides error
-   ! externals
-   integer::l
-   real(kr)::rho,rhoc,amun,vl,ps
-   ! locals
-   real(kr)::r2,r4
-
-   r2=rho*rho
-   if (l.eq.0) then
-      vl=amun
-      ps=rhoc
-   else if (l.eq.1) then
-      vl=amun*r2/(1+r2)
-      vl=amun*r2/(1+r2)
-      ps=rhoc-atan(rhoc)
-   else if (l.eq.2) then
-      r4=r2*r2
-      vl=amun*r4/(9+3*r2+r4)
-      ps=rhoc-atan(3*rhoc/(3-rhoc*rhoc))
-   else if (l.eq.3) then
-      ! l=3 (f wave) was computed with the l=2 formulas; ENDF-6
-      ! manual, Appendix D, eqs. D.12 and D.13 (DLA, IAEA, 10 Dec 2026)
-      r4=r2*r2
-      vl=amun*r4*r2/(225+45*r2+6*r4+r4*r2)
-      ps=rhoc-atan(rhoc*(15-rhoc*rhoc)/(15-6*rhoc*rhoc))
-   else if (l.eq.4) then
-      ! l=4 (g wave), as in the ENDF-6 manual, Appendix D (R-matrix
-      ! penetrability and phase shift, same formulas); no evaluated
-      ! file with l=4 unresolved sequences is known (DLA, IAEA, 10 Dec
-      ! 2026); shift factor (not used here):
-      ! s4=-(44100+4725 r2+270 r4+10 r6)/(11025+1575 r2+135 r4+10 r6+r8)
-      r2=rho*rho
-      r4=r2*r2
-      vl=amun*r4*r4/(11025+1575*r2+135*r4+10*r4*r2+r4*r4)
-      ps=rhoc-atan(rhoc*(105-10*rhoc*rhoc)/(105-45*rhoc*rhoc+rhoc**4))
-   else
-      call error('uunfac','unresolved l above 4',&
-        'not available (ENDF-6 manual, Appendix D)')
-   endif
-   return
-   end subroutine uunfac
 
    subroutine intrf(e,gfx,iest,ifst,ne,int,a)
    !-------------------------------------------------------------------

@@ -285,7 +285,7 @@ This appendix reproduces the input instructions written as comments at the begin
  (it was forced to 2; purr uses it) and with the end interval
  outside their grid (the previous values were kept); l up to 4
  (ENDF-6 manual, Appendix D); degrees of freedom above 4 and more
- than 150 energies stop with an error.
+ than 300 energies stop with an error.
  Messages (values unchanged): sigma0 plus the effective background
  <= 0; 1-yj or 1-yk <= 0.001; (<Gamma>+Delta)/D > 0.3 for a
  sequence with at least 5% of the largest strength gj*<Gn>/D
@@ -873,6 +873,8 @@ This appendix reproduces the input instructions written as comments at the begin
 
   card 1
     nendf   unit for endf tape
+            (nendf=999: auxiliary option, see "option 999" after
+             the weight function options)
     npend   unit for pendf tape
     ngout   unit for input group xsec (gendf) tape
             (if zero, group xsecs will be calculated)
@@ -914,8 +916,18 @@ This appendix reproduces the input instructions written as comments at the begin
     irelco  covariance form (0/1=absolute/relative) (default=1)
 
   card 3    (*** REQUIRED for njoy2012 and later ***)
-    mprint  print option for group averaging (0/1=min (default)/max)
+    mprint  print option for group averaging (0/1=min/max)
+            (default=0)
     tempin  temperature (default=300)
+    ndop    (DLA, IAEA, 2 Dec 2026) doppler broadening of the mf32
+            sensitivities of the resolved range (default=0)
+            0 = sensitivities at 0 K, relative covariance of 0 K
+            >0 = broadened to tempin with the free-gas kernel to
+                 +-ndop doppler widths
+            <0 = ndop=6 and npg=20
+    npg     minimum number of integration points per group for
+            ndop>0 (default=20, at most 100)
+            (cards 3 and 7 are read from their own line)
 
 ---for endf/b version 4 (iverf=4) only--------------------------
 
@@ -937,13 +949,18 @@ This appendix reproduces the input instructions written as comments at the begin
             processed (default=33).
             note--contribution to group cross section
             covariances from resonance-parameter uncertainties
-            (mf=32) is included when mfcov=33 is specified.
+            (mf=32) is included when mfcov=33 is specified: always
+            in the resolved range; in the unresolved range only
+            where mf33 gives no variance (infinite dilution,
+            ENDF-102 32.3, item 4a) (DLA, IAEA, 30 Dec 2026).
             (mf=-33) high speed calc for test case
             (mf=333) hight speed calc for test case (faster)
     irespr  processing for resonance parameter covariances
             (mf=32) (default=1)
-            0 = area sensitivity method
-            1 = 1% sensitivity method
+            0 = area sensitivity method: not available for the
+                present formats, irespr=1 is used with a message
+            1 = sensitivities by differences (errorj, or sammy
+                routines), whatever the name "1% method"
     l       Legendre order for reaction MT (default=1)
             (if mfcov is not 34, legord is ignored)
             (modified (DLA, IAEA, 1 Dec 2026): for mfcov=34, l is
@@ -993,9 +1010,10 @@ This appendix reproduces the input instructions written as comments at the begin
             0 = none, warning only (default, lanl values)
             1 = eigenvalue shift of the joint correlation matrix
                 R (rows with variance>0, at most 15000):
-                R'=(R+delta*I)/(1+delta), delta=-lowest+epsreg*
-                largest (epsreg=1e-3): variances unchanged, every
-                correlation divided by 1+delta.
+                R'=(R+delta*I)/(1+delta), delta=x+min(x,epsreg*
+                largest), x=-lowest eigenvalue (epsreg=1e-3):
+                variances unchanged, every correlation divided by
+                1+delta.
             2 = nearest correlation matrix (Higham): the
                 correlation matrix nearest to R (Frobenius norm)
                 with eigenvalues not below 1e-3 (the mean
@@ -1009,6 +1027,10 @@ This appendix reproduces the input instructions written as comments at the begin
                 iterate is shifted as in ireg=1 (zeros kept); not
                 converged: warning, matrix to use with caution.
                 Progress on the terminal every 25 iterations.
+            Both: done when the lowest eigenvalue is below -1e-5
+            (round-off; before it was -epsreg*largest, so that
+            matrices with small negative eigenvalues were left as
+            they were: DLA, IAEA, 31 Dec 2026).
             Both: negative variances first taken in absolute
             value (listed) and correlations |r|>1 clipped to +-1;
             the output tape is rewritten.  Joint matrix: for
@@ -1073,8 +1095,13 @@ This appendix reproduces the input instructions written as comments at the begin
     nmt     no. mts to be processed
     nek     no. derived cross section energy ranges
             (if zero, all xsecs are independent)
+            (DLA, IAEA, 31 Dec 2026) the formulas of the file
+            (lty=0) are not used with iread=1: a reaction derived
+            in the file has zero covariances in their range unless
+            they are given here with all their reactions; a message
+            and the list of formulas say it.  iread=0 uses them.
   card 8a
-    mts     nmt mts
+    mts     nmt mts, in increasing order
   card 8b   (omit if nek=0)
     ek      nek+1 derived cross section energy bounds
   card 9    (omit if nek=0)
@@ -1171,6 +1198,16 @@ This appendix reproduces the input instructions written as comments at the begin
       10           claw with t-dependent thermal part
       11           vitamin-e weight function (ornl-5505)
       12           vit-e with t-dep thermal part
+
+ ---option 999------------------------------------------------------
+
+  nendf=999 on card 1 does not calculate covariances: it copies an
+  ascii endf tape and adds mf33 sections with zero covariances, for
+  files that give the resonance parameter covariances (mf32) but no
+  mf33 (LANL manual, repository test 20).  The new tape is then the
+  nendf of a normal errorr run.  Cards after card 1:
+    nitape notape    units of the input and output endf tapes
+    mt               one per card, at most 5, ending with 0
 
 --------------------------------------------------------------------
 ```

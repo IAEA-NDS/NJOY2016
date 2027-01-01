@@ -1,6 +1,8 @@
 module purm
    ! provides subroutine purr for NJOY2016
    use locale
+   use mathm, only: unfac
+   ! (shared by reconr, unresr, purr and errorr) (DLA, IAEA, 31 Dec 2026)
    implicit none
    private
    public purr
@@ -99,9 +101,10 @@ module purm
    real(kr),dimension(:),allocatable::tmin,tmax,tsum
 
    ! storage array for unresolved resonance parameters
-   ! (largest need known: 9814 words, JEFF-4.0 Eu-152; 10000 before)
-   ! (DLA, IAEA, 28 Dec 2026)
-   integer,parameter::jx=20000
+   ! (largest need known: 9882 words, JEFF-4.0 Eu-152, l up to 2; l up
+   ! to 5 needs about 3.5 times more; 20000 before)
+   ! (DLA, IAEA, 28 and 31 Dec 2026)
+   integer,parameter::jx=40000
    real(kr),dimension(:),allocatable::arry
 
    ! optional plots
@@ -1914,7 +1917,7 @@ contains
                endif
 
                !--calculate penetrability and phase shifts
-               call unfac2(ll,rho,rhoc,amun,vl,ps)
+               call unfac(ll,rho,rhoc,amun,vl,ps)
                gj=(2*aj+1)/(4*spi+2)
                gnx=gnox*vl*e2*amun
 
@@ -1969,54 +1972,6 @@ contains
 
    return
    end subroutine unresx
-
-   subroutine unfac2(l,rho,rhoc,amun,vl,ps)
-   !-------------------------------------------------------------------
-   ! Calculates the penetrability factor (vl) and phase shift (ps)
-   !-------------------------------------------------------------------
-   use util ! provides error
-   ! externals
-   integer::l
-   real(kr)::rho,rhoc,amun,vl,ps
-   ! internals
-   real(kr)::r2,r4
-
-   if (l.eq.0) then
-      vl=amun
-      ps=rhoc
-   else if (l.eq.1) then
-      r2=rho*rho
-      vl=amun*r2/(1+r2)
-      ps=rhoc-atan(rhoc)
-   else if (l.eq.2) then
-      r2=rho*rho
-      r4=r2*r2
-      vl=amun*r4/(9+3*r2+r4)
-      ps=rhoc-atan(3*rhoc/(3-rhoc*rhoc))
-   else if (l.eq.3) then
-      ! l=3 (f wave): vl and ps were not computed (the values of the
-      ! previous sequence were kept); ENDF-6 manual, Appendix D, eqs.
-      ! D.12 and D.13 (DLA, IAEA, 10 Dec 2026)
-      r2=rho*rho
-      r4=r2*r2
-      vl=amun*r4*r2/(225+45*r2+6*r4+r4*r2)
-      ps=rhoc-atan(rhoc*(15-rhoc*rhoc)/(15-6*rhoc*rhoc))
-   else if (l.eq.4) then
-      ! l=4 (g wave), as in the ENDF-6 manual, Appendix D (R-matrix
-      ! penetrability and phase shift, same formulas); no evaluated
-      ! file with l=4 unresolved sequences is known (DLA, IAEA, 10 Dec
-      ! 2026); shift factor (not used here):
-      ! s4=-(44100+4725 r2+270 r4+10 r6)/(11025+1575 r2+135 r4+10 r6+r8)
-      r2=rho*rho
-      r4=r2*r2
-      vl=amun*r4*r4/(11025+1575*r2+135*r4+10*r4*r2+r4*r4)
-      ps=rhoc-atan(rhoc*(105-10*rhoc*rhoc)/(105-45*rhoc*rhoc+rhoc**4))
-   else
-      call error('unfac2','unresolved l above 4',&
-        'not available (ENDF-6 manual, Appendix D)')
-   endif
-   return
-   end subroutine unfac2
 
    subroutine intrf2(e,gfx,iest,ifst,ne,int,a)
    !-------------------------------------------------------------------

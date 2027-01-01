@@ -38,7 +38,11 @@ particles, neutrons per fission, equal light products, check run; GROUPR: spectr
 flux read from tape (NJOY2016 issues). Eleventh part of the same version: MATXSR: fine group structures, delayed spectra, checks of
 the input and speed; GAMINR: incoherent scattering of light elements (NJOY2016 issues); GROUPR: norm of the elastic matrices of heavy nuclides. Twelfth part of the same version:
 ACER: photon sections of File 13 with nodes very close to each other in the energy grid (NJOY2016 issue). Thirteenth part of the same version:
-HEATR and BROADR: nodes that are not needed in the energy grid.
+HEATR and BROADR: nodes that are not needed in the energy grid. Fourteenth part of
+the same version: ERRORR: resonance parameter covariances (File 32) in the resolved and unresolved ranges, nonelastic cross section, energies above the
+derivation formulas, runs in the same job and input options (NJOY2016 issues). Fifteenth part of the same version: RECONR, HEATR, GASPR and ACER: sections of the
+evaluation read on the tape instead of the directory of File 1; MODER: number of directory cards; ACER: one tape given twice; VIEWR: long curves and logarithmic axes; RECONR, UNRESR, PURR, ERRORR and SAMM: orbital
+angular momentum up to l = 5; ERRORR: pairs of reactions, formulas and resonances of File 32 that are not in File 2 (NJOY2016 issues); larger arrays, all checked.
 
   - heatr tabsq6 (MT102 with File 6 photons and no recoil distribution): the continuum photons had twice their
     weight against the discrete photons, and histogram spectra (LEP=1) were taken lin-lin. Heating and damage
@@ -622,6 +626,37 @@ HEATR and BROADR: nodes that are not needed in the energy grid.
     energy (p + He-3 below 100 keV: it was zero, and constant since the correction of the first energy in this version).
   - broadr, groupr: two protections without effect on the results, found with a diagnostic build (array bounds, uninitialized reals).
   - Tests 15, 16, 17, 20, 31, 37 and 82: reference tapes updated (BROADR, nodes that are not needed).
+  - errorr, resolved range: every resonance of File 32 is identified in File 2 (energy within 1e-5, J, l, closest widths) and all the sensitivities are those of the
+    parameters of File 2, with the interference between the levels of the same l, J and channel spin, on energy grids that resolve every resonance. Resonances
+    with the same energy and J in two l-values took the parameters of the wrong one (Pb-208 of ENDF/B-VIII.1: thermal elastic 2.25 % instead of 0.175 %),
+    and a different NAPS in the two files was mixed. Files with more than 1400 resonances and groups that end inside the range are processed.
+  - errorr, unresolved range at infinite dilution: File 32 is added only where File 33 gives no variance of the reaction (ENDF-102, Section 32.3, item 4), with the average
+    parameters of File 2. NJOY2016.80 always adds it. The manual does not say it literally and the evaluators have made their own interpretation: see the
+    ERRORR chapter of the manual.
+  - errorr: the nonelastic cross section (MT3) receives the contribution of File 32 (fission and capture).
+  - errorr: the covariances of all the reactions above the energy range of the derivation formulas were lost (fission of U and Pu of JENDL-5 above 20 MeV).
+  - errorr, first inelastic level (mt34=51): laboratory moments calculated at every energy; the mean cosine just above the threshold was up to 50 times too high.
+  - errorr: several runs in one job, a PENDF and a GENDF tape for materials without MT1 in File 33 or with more than 300 groups, a GENDF tape with iread=1,
+    weight cards (iwt=1 and 4) with mfcov=34, repeated energies, MT203-206 and binary output tapes with ireg=1 or 2 stopped or lost data. ign=19 does not change the
+    weight function. Groups above the evaluation have zero covariances. Law LB=4.
+  - endf: correlation records (INTG) with six digits.
+  - Tests 15, 16 and 17: reference tapes updated.
+  - reconr, heatr, gaspr, acer: the sections of the evaluation are read on the tape; the directory of MF1/MT451 is only compared with them, with a message. With an incomplete
+    directory reconr stopped without a message, acer wrote files without photons or particles and gaspr lost gas production. Nothing changes when the directory is right.
+    d + He-3 of ENDF/B-VIII.0 (test 62) has no directory: its ACE file now has the production of protons, helions and alphas.
+  - moder: MF1/MT451 is copied to its end and the number of directory cards (NXC) is corrected, with a message; the next section could be lost.
+  - viewr: a curve with more than 50000 points is truncated with a message (it was drawn wrong); zero or negative values on logarithmic axes, automatic limits included (the run did
+    not end, or NaN in the PostScript); automatic limits of a constant curve.
+  - acer: error when the same unit is given for the ENDF and the PENDF tape (incident neutrons and charged particles).
+  - reconr, unresr, purr, errorr: penetrability, shift and phase factors for l = 0 to 5 with the same routines; samm: recursion above l = 4. No present evaluation needs them.
+  - errorr: a resonance of File 32 that is not in File 2 takes the nearest one with the same J, at less than half the distance to its neighbours; the others are left out, with messages.
+  - errorr, File 33: every pair of reactions is used once, in any order; formulas whose components are derived in the same range are expanded; reactions without a cross
+    section give zero, with a message; the components of a formula without covariances are listed.
+  - errorr: iwt=9 and 10 up to 20 MeV; more than 2501 groups with File 32; GENDF sections in any order; thresholds and mean cosines from a GENDF tape finer than the groups;
+    ireg=1 and 2 act when the lowest eigenvalue is below -1e-5; messages for resonance ranges of File 2 that File 32 does not cover.
+  - Larger arrays in heatr, acer, unresr, purr, groupr and samm; all of them are checked and stop with a message.
+  - Tests 05 (C-12 of ENDF/B-V: MT91 of File 33 derived from MT51, itself derived, at 7.887-8.296 MeV) and 62: reference tapes updated.
+
 
 ## NJOY2016.80+ (IAEA-NDS, 27 December 2026)
 Update of the IAEA Nuclear Data Section version (D. Lopez Aldama, dlopezaldama@gmail.com), vers 27Dec26. GROUPR:

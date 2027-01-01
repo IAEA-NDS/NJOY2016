@@ -1,6 +1,8 @@
 module reconm
    ! Module to provide reconr for NJOY2016
    use locale
+   use mathm, only: facts,facphi,unfac
+   ! (shared by reconr, unresr, purr and errorr) (DLA, IAEA, 31 Dec 2026)
    implicit none
    private
    public reconr
@@ -45,8 +47,11 @@ module reconm
    real(kr),dimension(:),allocatable::eunr
    real(kr),dimension(:),allocatable::res
    real(kr),dimension(:,:),allocatable::tr,ti
-   real(kr),dimension(:),allocatable::dict
    integer,dimension(:),allocatable::mfs,mts,ncs
+   ! sections of the material read on the tape, files 2 to 23: file,
+   ! reaction, cards (rdsect of endf) (DLA, IAEA, 31 Dec 2026)
+   integer::nsd
+   integer,dimension(:),allocatable::mfd,mtd,ncd
    real(kr),dimension(:),allocatable::sunr
 
    integer,parameter::maxunr=500
@@ -298,7 +303,11 @@ contains
             call moreio(nin,0,0,scr,nb,nw)
          enddo
          if (iverf.ne.4) nx=n2h
-         call anlyzd(nin,nx)
+         ! the sections are read on the tape: the directory of mf1 is
+         ! not reliable (DLA, IAEA, 31 Dec 2026)
+         call rdsect(nin,mata,nx,2,23,mfd,mtd,ncd,nsd)
+         call anlyzd
+         call findf(mata,1,451,nin)
          call tofend(nin,0,0,scr)
 
          !--scan file 2 to check whether sammy method is needed.
@@ -575,23 +584,16 @@ contains
    return
    end subroutine ruina
 
-   subroutine anlyzd(nin,nx)
+   subroutine anlyzd
    !-------------------------------------------------------------------
-   ! Analyze the dictionary, initialize quantities for new
-   ! dictionary, and select desired redundant reactions.
+   ! Analyze the sections of the tape (rdsect), initialize quantities
+   ! for the new dictionary, and select desired redundant reactions.
+   ! The dictionary of mf1 was used before (DLA, IAEA, 31 Dec 2026).
    !-------------------------------------------------------------------
-   use endf ! provides dictio
+   use endf ! provides iverf
    use util ! provides error
-   ! externals
-   integer::nin,nx
    ! internals
-   integer::nb,nw,i,j,igam,nxn,mfi,mti,i2,j1,mtsave
-
-   !--read in old dictionary.
-   nw=6*nx
-   allocate(dict(nw))
-   nw=nx
-   call dictio(nin,0,0,dict,nb,nw)
+   integer::i,j,igam,nxn,mfi,mti,i2,j1,mtsave
 
    !--select desired redundant reactions.
    igam=0
@@ -631,13 +633,13 @@ contains
        m4max=798
    endif
    mtr522=0
-   do i=1,nw,6
+   do i=1,nsd
       if (nmtr.ge.nmtmax)&
         call error('anlyzd','too many redundant reactions.',' ')
-      mfi=nint(dict(i+2))
-      mti=nint(dict(i+3))
+      mfi=mfd(i)
+      mti=mtd(i)
       if (mfi.eq.2.and. mti.eq.151) then
-          maxres=12*nint(dict(i+4))
+          maxres=12*ncd(i)
       else if (mfi.eq.3) then
          nxn=nxn+1
          if (nsub.eq.10) then
@@ -690,7 +692,6 @@ contains
          nxn=nxn+1
       else if (mfi.eq.12) then
          nxn=nxn+1
-         mti=nint(dict(i+3))
          if (mti.eq.3.and.mtr3.eq.0) then
            nmtr=nmtr+1
            mtr(nmtr)=3
@@ -711,7 +712,6 @@ contains
             nmtr=1
          endif
          if (mtr522.eq.0) then
-            mti=nint(dict(i+3))
             if (mti.ge.534.and.mti.le.572) then
                nmtr=nmtr+1
                mtr(nmtr)=522
@@ -744,7 +744,6 @@ contains
    endif
 
    !--initialize new dictionary.
-   deallocate(dict)
    nxn=nxn+4
    allocate(mfs(nxn))
    allocate(mts(nxn))
@@ -1711,46 +1710,6 @@ contains
    n=m
    return
    end subroutine order
-
-   subroutine facts (l,rho,se,pe)
-   !-------------------------------------------------------------------
-   ! Calculates penetration and shift factors
-   !-------------------------------------------------------------------
-   ! externals
-   integer::l
-   real(kr)::rho,se,pe
-   ! internals
-   real(kr)::den,r2,r4,r6,r8
-
-   r2=rho*rho
-   if (l.eq.0) then
-      se=0
-      pe=rho
-   else if (l.eq.1) then
-      den=1+r2
-      pe=r2*rho/den
-      se=-1/den
-   else if (l.eq.2) then
-      r4=r2*r2
-      den=3*r2+r4+9
-      pe=r4*rho/den
-      se=-(18+3*r2)/den
-   else if (l.eq.3) then
-      r4=r2*r2
-      r6=r4*r2
-      den=225+45*r2+6*r4+r6
-      pe=r6*rho/den
-      se=-(675+90*r2+6*r4)/den
-   else if (l.eq.4) then
-      r4=r2*r2
-      r6=r4*r2
-      r8=r4*r4
-      den=11025+1575*r2+135*r4+10*r6+r8
-      pe=r8*rho/den
-      se=-(44100+4725*r2+270*r4+10*r6)/den
-   endif
-   return
-   end subroutine facts
 
    subroutine genunr(nin,intunr)
    !-------------------------------------------------------------------
@@ -3377,7 +3336,11 @@ contains
    real(kr)::phi,cos2p,sin2p,sum,fl,ajmin,ajmax,aj,diff
    real(kr)::er,gn,gg,gf,ser,per,gc,erp,edelt,gne,gx,gtt
    real(kr)::x,comfac,rper,add
-   real(kr)::sigj(10,2),gj(10)
+   ! a target with spin i has up to 2*l+2 values of j for each l (12
+   ! for l=5; the arrays had 10, not checked)
+   ! (DLA, IAEA, 31 Dec 2026)
+   integer,parameter::mxj=30
+   real(kr)::sigj(mxj,2),gj(mxj)
    real(kr),parameter::rc1=.123e0_kr
    real(kr),parameter::rc2=.08e0_kr
    real(kr),parameter::third=.333333333e0_kr
@@ -3458,6 +3421,8 @@ contains
       ajmin=abs(abs(spi-fl)-half)
       ajmax=spi+fl+half
       nj=nint(ajmax-ajmin+1)
+      if (nj.gt.mxj) call error('csmlbw',&
+        'too many values of j for one l','increase mxj')
       aj=ajmin
       do i=1,nj
          gj(i)=(2*aj+1)/den
@@ -4991,81 +4956,6 @@ contains
    return
    end subroutine csaa
 
-   subroutine facphi(l,rho,phi)
-   !-------------------------------------------------------------------
-   ! Calculates phase shift.
-   !-------------------------------------------------------------------
-   ! externals
-   integer::l
-   real(kr)::rho,phi
-   ! internals
-   real(kr)::r2,r4,top,bot
-   real(kr),parameter::test=1.e-6_kr
-
-   r2=rho*rho
-   if (l.eq.0) then
-      phi=rho
-   else if (l.eq.1) then
-      phi=rho-atan(rho)
-   else if (l.eq.2)then
-      phi=rho-atan(3*rho/(3-r2))
-      if ((phi/rho).lt.test) phi=0
-   else if (l.eq.3) then
-      phi=rho-atan((15*rho-rho*r2)/(15-6*r2))
-      if ((phi/rho).lt.test) phi=0
-   else
-      r4=r2*r2
-      top=105*rho-10*r2*rho
-      bot=105-45*r2+r4
-      phi=rho-atan(top/bot)
-      if ((phi/rho).lt.test) phi=0
-   endif
-   return
-   end subroutine facphi
-
-   subroutine unfac(l,rho,rhoc,amun,vl,ps)
-   !-------------------------------------------------------------------
-   ! Calculates the penetrability factor (vl) and phase shift (ps).
-   !-------------------------------------------------------------------
-   use util ! provides error
-   ! externals
-   integer::l
-   real(kr)::rho,rhoc,amun,vl,ps
-   ! internals
-   real(kr)::r2,r4
-
-   r2=rho*rho
-   if (l.eq.0) then
-      vl=amun
-      ps=rhoc
-   else if (l.eq.1) then
-      vl=amun*r2/(1+r2)
-      ps=rhoc-atan(rhoc)
-   else if (l.eq.2) then
-      r4=r2*r2
-      vl=amun*r4/(9+3*r2+r4)
-      ps=rhoc-atan(3*rhoc/(3-rhoc*rhoc))
-   else if (l.eq.3) then
-      ! l=3 (f wave): vl and ps were not set (the values of the previous
-      ! sequence were kept and vl was multiplied again by sqrt(e) at
-      ! every J); ENDF-6 manual, Appendix D, as in purr and unresr
-      ! (FENDL-3.2d Fe-58) (DLA, IAEA, 26 Dec 2026)
-      r4=r2*r2
-      vl=amun*r4*r2/(225+45*r2+6*r4+r4*r2)
-      ps=rhoc-atan(rhoc*(15-rhoc*rhoc)/(15-6*rhoc*rhoc))
-   else if (l.eq.4) then
-      ! l=4 (g wave), same appendix; no evaluated file with l=4
-      ! unresolved sequences is known (DLA, IAEA, 26 Dec 2026)
-      r4=r2*r2
-      vl=amun*r4*r4/(11025+1575*r2+135*r4+10*r4*r2+r4*r4)
-      ps=rhoc-atan(rhoc*(105-10*rhoc*rhoc)/(105-45*rhoc*rhoc+rhoc**4))
-   else
-      call error('unfac','unresolved l above 4',&
-        'not available (ENDF-6 manual, Appendix D)')
-   endif
-   return
-   end subroutine unfac
-
    subroutine gnrl(galpha,gbeta,gamma,mu,nu,lamda,s,df,id)
    !-------------------------------------------------------------------
    ! Calculates fluctuation integrals for unresolved resonances.
@@ -5505,6 +5395,9 @@ contains
    if (ith.eq.0) ith=1
    if (ith.gt.1) ith=ith-1
    if (iss.eq.nss) nxc=nxc+1
+   ! (DLA, IAEA, 31 Dec 2026)
+   if (nxc.gt.size(mfs)) call error('emerge',&
+     'more sections than read on the tape by rdsect',' ')
    mfs(nxc)=mfh
    mts(nxc)=mth
    if (iss.eq.nss) ncs(nxc)=1
